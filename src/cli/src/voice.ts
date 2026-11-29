@@ -91,6 +91,21 @@ export async function voiceMoves(runId: string): Promise<string> {
   refreshVersion(dir);
   return rules;
 }
+type TrovePage = { pageNum?: number; content?: string; part?: number; parts?: number };
+type TroveGet = { items?: Array<{ pages?: TrovePage[]; next?: { pages?: string; part?: number } | null }> };
+// `trove items get` returns a page over 20,000 bytes in parts; follow `next` until the whole book is read.
+export function readTroveItem(id: string, run: (args: string[]) => string): string {
+  let text = '';
+  let args = ['items', 'get', id, '--json', '--no-session'];
+  for (let guard = 0; guard < 500; guard++) {
+    const item = (JSON.parse(run(args)) as TroveGet).items?.[0];
+    for (const page of item?.pages ?? []) text += page.content ?? '';
+    const next = item?.next;
+    if (!next?.pages) return text;
+    args = ['items', 'get', `${id}:${next.pages.split(/[,-]/)[0]}`, '--part', String(next.part ?? 1), '--json', '--no-session'];
+  }
+  throw new AwError('ERROR', 'voice.pull', 'Trove item has too many parts to read');
+}
 export function voiceSync(direction: 'push' | 'pull'): string {
   const dir = store(); mkdirSync(dir, { recursive: true });
   try {
@@ -102,11 +117,16 @@ export function voiceSync(direction: 'push' | 'pull'): string {
     const readStore = (): Record<string, string> => Object.fromEntries(names.map(name => [name, existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '']));
     const writeStore = (files: Record<string, string>): void => { for (const name of names) writeFileSync(join(dir, name), files[name] ?? ''); };
     const local = readStore();
-    const previousVersion = (local['profile.json'] ? JSON.parse(local['profile.json']) as { voiceVersion?: string } : {}).voiceVersion;
-    const currentVersion = refreshVersion(dir);
-    if (currentVersion !== previousVersion) writeFileSync(join(dir, 'CHANGELOG.jsonl'), `${local['CHANGELOG.jsonl'] ?? ''}${JSON.stringify({ voiceVersion: currentVersion, at: new Date().toISOString() })}\n`);
-    local['profile.json'] = readFileSync(join(dir, 'profile.json'), 'utf8');
-    local['CHANGELOG.jsonl'] = readFileSync(join(dir, 'CHANGELOG.jsonl'), 'utf8');
+    // A first pull on a new machine has no local store yet: there is no version to refresh, so take the remote as is.
+    if (local['profile.json']) {
+      const previousVersion = (JSON.parse(local['profile.json']) as { voiceVersion?: string }).voiceVersion;
+      const currentVersion = refreshVersion(dir);
+      if (currentVersion !== previousVersion) writeFileSync(join(dir, 'CHANGELOG.jsonl'), `${local['CHANGELOG.jsonl'] ?? ''}${JSON.stringify({ voiceVersion: currentVersion, at: new Date().toISOString() })}\n`);
+      local['profile.json'] = readFileSync(join(dir, 'profile.json'), 'utf8');
+      local['CHANGELOG.jsonl'] = readFileSync(join(dir, 'CHANGELOG.jsonl'), 'utf8');
+    } else if (direction === 'push') {
+      throw new AwError('ERROR', 'voice.push', 'no local voice store to push — run: aw voice pull (or /academic-writer:setup voice)');
+    }
     const localProfile = local['profile.json'] ? JSON.parse(local['profile.json']) as { voiceVersion?: string } : {};
     const listingText = execFileSync('trove', ['items', 'list', '--json'], { encoding: 'utf8', env: allowedEnv(process.env, 'trove') });
     const listing = JSON.parse(listingText) as { items?: Array<{ id?: string; title?: string }> };
@@ -114,7 +134,7 @@ export function voiceSync(direction: 'push' | 'pull'): string {
     if (direction === 'pull' && !item?.id) throw new AwError('ERROR', 'voice.pull', 'no Trove voice store found');
     let remote: Record<string, string> | undefined;
     if (item?.id) {
-      const text = execFileSync('trove', ['items', 'get', item.id], { encoding: 'utf8', env: allowedEnv(process.env, 'trove') });
+      const text = readTroveItem(item.id, args => execFileSync('trove', args, { encoding: 'utf8', env: allowedEnv(process.env, 'trove') }));
       remote = JSON.parse(text) as Record<string, string>;
     }
     if (direction === 'pull') {
