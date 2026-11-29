@@ -48165,6 +48165,18 @@ async function voiceMoves(runId2) {
   refreshVersion(dir);
   return rules;
 }
+function readTroveItem(id, run) {
+  let text4 = "";
+  let args2 = ["items", "get", id, "--json", "--no-session"];
+  for (let guard = 0; guard < 500; guard++) {
+    const item = JSON.parse(run(args2)).items?.[0];
+    for (const page of item?.pages ?? []) text4 += page.content ?? "";
+    const next = item?.next;
+    if (!next?.pages) return text4;
+    args2 = ["items", "get", `${id}:${next.pages.split(/[,-]/)[0]}`, "--part", String(next.part ?? 1), "--json", "--no-session"];
+  }
+  throw new AwError("ERROR", "voice.pull", "Trove item has too many parts to read");
+}
 function voiceSync(direction) {
   const dir = store();
   mkdirSync5(dir, { recursive: true });
@@ -48179,12 +48191,16 @@ function voiceSync(direction) {
       for (const name of names) writeFileSync3(join12(dir, name), files[name] ?? "");
     };
     const local = readStore();
-    const previousVersion = (local["profile.json"] ? JSON.parse(local["profile.json"]) : {}).voiceVersion;
-    const currentVersion = refreshVersion(dir);
-    if (currentVersion !== previousVersion) writeFileSync3(join12(dir, "CHANGELOG.jsonl"), `${local["CHANGELOG.jsonl"] ?? ""}${JSON.stringify({ voiceVersion: currentVersion, at: (/* @__PURE__ */ new Date()).toISOString() })}
+    if (local["profile.json"]) {
+      const previousVersion = JSON.parse(local["profile.json"]).voiceVersion;
+      const currentVersion = refreshVersion(dir);
+      if (currentVersion !== previousVersion) writeFileSync3(join12(dir, "CHANGELOG.jsonl"), `${local["CHANGELOG.jsonl"] ?? ""}${JSON.stringify({ voiceVersion: currentVersion, at: (/* @__PURE__ */ new Date()).toISOString() })}
 `);
-    local["profile.json"] = readFileSync8(join12(dir, "profile.json"), "utf8");
-    local["CHANGELOG.jsonl"] = readFileSync8(join12(dir, "CHANGELOG.jsonl"), "utf8");
+      local["profile.json"] = readFileSync8(join12(dir, "profile.json"), "utf8");
+      local["CHANGELOG.jsonl"] = readFileSync8(join12(dir, "CHANGELOG.jsonl"), "utf8");
+    } else if (direction === "push") {
+      throw new AwError("ERROR", "voice.push", "no local voice store to push \u2014 run: aw voice pull (or /academic-writer:setup voice)");
+    }
     const localProfile = local["profile.json"] ? JSON.parse(local["profile.json"]) : {};
     const listingText = execFileSync("trove", ["items", "list", "--json"], { encoding: "utf8", env: allowedEnv(process.env, "trove") });
     const listing = JSON.parse(listingText);
@@ -48192,7 +48208,7 @@ function voiceSync(direction) {
     if (direction === "pull" && !item?.id) throw new AwError("ERROR", "voice.pull", "no Trove voice store found");
     let remote;
     if (item?.id) {
-      const text4 = execFileSync("trove", ["items", "get", item.id], { encoding: "utf8", env: allowedEnv(process.env, "trove") });
+      const text4 = readTroveItem(item.id, (args2) => execFileSync("trove", args2, { encoding: "utf8", env: allowedEnv(process.env, "trove") }));
       remote = JSON.parse(text4);
     }
     if (direction === "pull") {
