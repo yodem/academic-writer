@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Local convenience check — NOT the gate.
 #
-# The gate is .github/workflows/release.yml, which runs the same script plus the
-# full pytest suite against the bumped tree before it tags and publishes. A local
+# The gate is .github/workflows/ci.yml (and release.yml before a release). A local
 # hook is bypassable with --no-verify and is not installed on a fresh clone, so it
-# can never be the thing standing between a drift and a release. The plugin's own
-# Trove audit recorded a prior 804-line suite that rotted exactly that way.
+# can never be the thing standing between a drift and a release.
 #
-# Enable with:  npm run hooks:install     (sets core.hooksPath to .githooks)
+# Enable with:  npm run hooks:install     (sets core.hooksPath to .githooks, this repo only)
 set -euo pipefail
 
 REPO="$(git rev-parse --show-toplevel)"
@@ -20,3 +18,5 @@ if ! python3 scripts/version-sync.py --check; then
   echo "  skip: git commit --no-verify   (CI will still fail)"
   exit 1
 fi
+
+scripts/verify --fast

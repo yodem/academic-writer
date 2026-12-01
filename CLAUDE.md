@@ -1,3 +1,5 @@
+@AGENTS.md
+
 # Academic Helper — Claude Code Conventions
 
 - Read docs/README.md first.
