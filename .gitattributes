@@ -6,6 +6,7 @@
 *.py text eol=lf
 .githooks/* text eol=lf
 scripts/*.example text eol=lf
+scripts/verify text eol=lf
 
 # Extensionless scripts (source and the built copies under plugins/).
 src/bin/aw-python text eol=lf

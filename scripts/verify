@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# One command that answers "does this repo pass?": lint, tests, build.
+#   scripts/verify          full run (lint, tests, build)
+#   scripts/verify --fast   lint and the quickest test subset only (the pre-commit hook uses this)
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+FAST=0
+case "${1:-}" in
+  "") ;;
+  --fast) FAST=1 ;;
+  *) echo "usage: scripts/verify [--fast]" >&2; exit 2 ;;
+esac
+
+STAGE="setup"
+fail() { echo "verify: FAIL $STAGE"; exit 1; }
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || { echo "verify: missing tool $1" >&2; fail; }
+}
+need_dir() {
+  [ -d "$1" ] || { echo "verify: missing tool $1 (run: $2)" >&2; fail; }
+}
+# Run a command; a nonzero exit fails the current stage.
+step() { echo "+ $*"; "$@" || fail; }
+
+# Run pytest, require a passing run with more than 0 tests collected.
+run_pytest() {
+  local out status=0 n
+  out="$(python3 -m pytest -q "$@" 2>&1)" || status=$?
+  echo "$out"
+  [ "$status" -eq 0 ] || fail
+  n="$(echo "$out" | sed -n -E 's/.* ([0-9]+) passed.*/\1/p;s/^([0-9]+) passed.*/\1/p' | tail -1)"
+  if [ -z "$n" ] || [ "$n" -eq 0 ]; then
+    echo "verify: 0 tests collected" >&2
+    fail
+  fi
+}
+
+need git
+need python3
+need node
+need npm
+need jq
+python3 -c "import pytest" 2>/dev/null || { echo "verify: missing tool pytest (pip install -r requirements-dev.txt)" >&2; fail; }
+need_dir src/hooks/node_modules "cd src/hooks && npm ci"
+need_dir src/cli/node_modules "cd src/cli && npm ci"
+
+# --- lint: the repo's static gates (same commands as .github/workflows/ci.yml) ---
+STAGE="lint"
+echo "verify: lint"
+step python3 scripts/version-sync.py --check
+step bash scripts/check-no-private-refs.sh
+step python3 scripts/check-brand.py --surface all
+if [ "$FAST" -eq 0 ]; then
+  step bash scripts/check-version-consistency.sh
+  step python3 scripts/gen-brand-tokens.py --check
+  step python3 scripts/gen-about.py --check
+  step npm run typecheck
+  step npm run typecheck:cli
+fi
+
+# --- tests ---
+STAGE="tests"
+echo "verify: tests"
+if [ "$FAST" -eq 1 ]; then
+  run_pytest tests/test_plugin_structure.py
+else
+  # tests need the compiled hook bundle (src/hooks/dist is gitignored)
+  step npm run build:hooks
+  run_pytest tests
+  # aw CLI tests (node --test): require a nonzero pass count
+  cli_out="$(npm run test:cli 2>&1)" || { echo "$cli_out"; fail; }
+  echo "$cli_out"
+  cli_n="$(echo "$cli_out" | sed -n -E 's/^# pass ([0-9]+)$/\1/p' | tail -1)"
+  if [ -z "$cli_n" ] || [ "$cli_n" -eq 0 ]; then
+    echo "verify: 0 tests collected" >&2
+    fail
+  fi
+fi
+
+# --- build ---
+if [ "$FAST" -eq 1 ]; then
+  echo "verify: build skipped (--fast)"
+else
+  STAGE="build"
+  echo "verify: build"
+  step npm run build
+fi
+
+echo "verify: PASS"
