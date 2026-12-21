@@ -11,8 +11,8 @@ MARKUP = re.compile(r"[\[\]<>{}*_#]")
 
 
 def pronounce(text: str, engine: str, lang: str) -> str:
-    """Hook for the pronunciation list (a later step); for now it returns the text unchanged."""
-    return text
+    """Respell listed words (see references/podcast-pronunciation.json) before the voice reads them."""
+    return wcommon.pronounce(text, engine, lang)
 
 
 def clean_text(text: str, lang: str = "en") -> str:

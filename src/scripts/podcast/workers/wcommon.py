@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -93,6 +94,34 @@ def worker_main(fn: Callable[[Dict[str, Any]], List[int]], argv: Optional[Sequen
         return 1
     write_result(job, {"durationsMs": [int(d) for d in durations]})
     return 0
+
+
+# ------------------------------------------------------------------ pronunciation list
+
+def pronunciation_file() -> Path:
+    """The pronunciation list, found the same way in the source and the built plugin:
+    scripts/podcast/workers -> ../../../skills/write/references/podcast-pronunciation.json."""
+    return PODCAST_DIR.parent.parent / "skills" / "write" / "references" / "podcast-pronunciation.json"
+
+
+def pronounce(text: str, engine: str, lang: str, path: Optional[Path] = None) -> str:
+    """Respell whole words from the pronunciation list for this engine and language.
+
+    A missing or unreadable list, or no entries, leaves the text unchanged. The match is case-sensitive and
+    never touches part of a longer word ("Kantian" keeps its letters when "Kant" is listed).
+    """
+    try:
+        data = json.loads((path or pronunciation_file()).read_text(encoding="utf-8"))
+        table = data[engine][lang]
+    except (OSError, ValueError, KeyError, TypeError):
+        return text
+    if not isinstance(table, dict):
+        return text
+    for written in sorted(table, key=len, reverse=True):
+        if not written:
+            continue
+        text = re.sub(r"(?<!\w)" + re.escape(written) + r"(?!\w)", lambda _m, r=str(table[written]): r, text)
+    return text
 
 
 # ------------------------------------------------------------------ audio helpers
