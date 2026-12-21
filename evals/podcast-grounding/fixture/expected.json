@@ -1,0 +1,74 @@
+{
+  "he": {
+    "t1": {
+      "verdict": "pass"
+    },
+    "t2": {
+      "verdict": "pass"
+    },
+    "t3": {
+      "verdict": "pass"
+    },
+    "t4": {
+      "verdict": "pass"
+    },
+    "t5": {
+      "verdict": "pass"
+    },
+    "t6": {
+      "verdict": "fail",
+      "class": "wrong_page"
+    },
+    "t7": {
+      "verdict": "fail",
+      "class": "flipped_negation"
+    },
+    "t8": {
+      "verdict": "fail",
+      "class": "invented_claim"
+    },
+    "t9": {
+      "verdict": "fail",
+      "class": "uncited"
+    },
+    "t10": {
+      "verdict": "pass"
+    }
+  },
+  "en": {
+    "t1": {
+      "verdict": "pass"
+    },
+    "t2": {
+      "verdict": "pass"
+    },
+    "t3": {
+      "verdict": "pass"
+    },
+    "t4": {
+      "verdict": "pass"
+    },
+    "t5": {
+      "verdict": "pass"
+    },
+    "t6": {
+      "verdict": "fail",
+      "class": "wrong_page"
+    },
+    "t7": {
+      "verdict": "fail",
+      "class": "flipped_negation"
+    },
+    "t8": {
+      "verdict": "fail",
+      "class": "invented_claim"
+    },
+    "t9": {
+      "verdict": "fail",
+      "class": "uncited"
+    },
+    "t10": {
+      "verdict": "pass"
+    }
+  }
+}

@@ -1,0 +1,182 @@
+{
+  "title": "Grounding check: the margins",
+  "slug": "grounding-en",
+  "language": "en",
+  "format": "dialogue",
+  "sources": [
+    {
+      "id": "src-en-1",
+      "title": "The Margins of the Page"
+    }
+  ],
+  "hosts": {
+    "A": {
+      "name": "Maya",
+      "role": "host",
+      "gender": "female"
+    },
+    "B": {
+      "name": "Daniel",
+      "role": "guest",
+      "gender": "male"
+    }
+  },
+  "nlm": false,
+  "factChecked": false,
+  "segments": [
+    {
+      "id": "s1",
+      "title": "Arguing with books",
+      "turns": [
+        {
+          "id": "t1",
+          "speaker": "A",
+          "text": "Today we look at what readers leave behind in the margins of books.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t2",
+          "speaker": "A",
+          "text": "According to the source, readers have always argued with books in the space beside the text.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Readers have always argued with books in the margins.",
+              "passages": [
+                "p-en-1"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t3",
+          "speaker": "B",
+          "text": "A single annotated copy can outlive the printing house that made it.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "An annotated copy can outlive its printer.",
+              "passages": [
+                "p-en-2"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t4",
+          "speaker": "A",
+          "text": "Most surviving marginalia are short and rarely signed.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Surviving marginalia are mostly short and unsigned.",
+              "passages": [
+                "p-en-3"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t5",
+          "speaker": "B",
+          "text": "Where does this habit begin?",
+          "kind": "question",
+          "claims": [],
+          "audit": {
+            "status": "pending"
+          }
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "title": "Planted errors",
+      "turns": [
+        {
+          "id": "t6",
+          "speaker": "A",
+          "text": "A single annotated copy can outlive the printing house that made it.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "An annotated copy can outlive its printer.",
+              "passages": [
+                "p-en-1"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t7",
+          "speaker": "B",
+          "text": "Readers have never argued with books in the space beside the text.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Readers have never argued with books in the margins.",
+              "passages": [
+                "p-en-1"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t8",
+          "speaker": "A",
+          "text": "The first marginal notes were written by monks in sixth century Ireland.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "The first marginal notes were written by Irish monks.",
+              "passages": [
+                "p-en-3"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t9",
+          "speaker": "B",
+          "text": "Printing reached Europe in the fifteenth century.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t10",
+          "speaker": "A",
+          "text": "Thanks for listening to this short episode.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pending"
+          }
+        }
+      ]
+    }
+  ]
+}

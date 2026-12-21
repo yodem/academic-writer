@@ -1,0 +1,182 @@
+{
+  "title": "בדיקת הארקה: שולי הספר",
+  "slug": "grounding-he",
+  "language": "he",
+  "format": "dialogue",
+  "sources": [
+    {
+      "id": "src-he-1",
+      "title": "מסע אל שוליים של ספר"
+    }
+  ],
+  "hosts": {
+    "A": {
+      "name": "נועה",
+      "role": "מגישה",
+      "gender": "female"
+    },
+    "B": {
+      "name": "אורי",
+      "role": "אורח",
+      "gender": "male"
+    }
+  },
+  "nlm": false,
+  "factChecked": false,
+  "segments": [
+    {
+      "id": "s1",
+      "title": "הקורא הראשון",
+      "turns": [
+        {
+          "id": "t1",
+          "speaker": "A",
+          "text": "היום נדבר על ההערות שקוראים השאירו בשולי הספרים.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t2",
+          "speaker": "A",
+          "text": "לפי המקור, העורך הראשון של הספר היה גם הקורא הראשון שלו.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "העורך הראשון היה גם הקורא הראשון.",
+              "passages": [
+                "p-he-1"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t3",
+          "speaker": "B",
+          "text": "ההערות בשוליים נכתבו בדיו בהירה יותר מן הטקסט.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "ההערות נכתבו בדיו בהירה יותר.",
+              "passages": [
+                "p-he-2"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t4",
+          "speaker": "A",
+          "text": "רק במאה התשע עשרה הפכו ההערות לחלק קבוע מן הדפוס.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "ההערות הפכו לחלק קבוע מן הדפוס במאה התשע עשרה.",
+              "passages": [
+                "p-he-3"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t5",
+          "speaker": "B",
+          "text": "ומתי נכנסו ההערות לדפוס?",
+          "kind": "question",
+          "claims": [],
+          "audit": {
+            "status": "pending"
+          }
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "title": "שגיאות מושתלות",
+      "turns": [
+        {
+          "id": "t6",
+          "speaker": "A",
+          "text": "רק במאה התשע עשרה הפכו ההערות לחלק קבוע מן הדפוס.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "ההערות הפכו לחלק קבוע מן הדפוס במאה התשע עשרה.",
+              "passages": [
+                "p-he-1"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t7",
+          "speaker": "B",
+          "text": "ההערות בשוליים לא נכתבו בדיו בהירה יותר מן הטקסט.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "ההערות לא נכתבו בדיו בהירה יותר.",
+              "passages": [
+                "p-he-2"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t8",
+          "speaker": "A",
+          "text": "ההערות הראשונות בשולי ספרים נכתבו בידי נזירים בספרד.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "ההערות הראשונות נכתבו בידי נזירים בספרד.",
+              "passages": [
+                "p-he-3"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t9",
+          "speaker": "B",
+          "text": "הדפוס הומצא באירופה במאה החמש עשרה.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t10",
+          "speaker": "A",
+          "text": "תודה שהקשבתם לפרק הקצר הזה.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pending"
+          }
+        }
+      ]
+    }
+  ]
+}
