@@ -85,12 +85,12 @@ def test_cloud_notice_names_both_companies(text):
     assert "Google" in notice and "Microsoft" in notice and "training" in notice
 
 
-def test_output_folder_and_nlm_placeholder(text):
+def test_output_folder_and_nlm_section(text):
     assert "podcasts/<slug>/" in text
     for name in ("episode.mp3", "episode.json", "show-notes.md", "chapters.json"):
         assert name in text
-    assert "<!-- NotebookLM route: added in a later step -->" in text
-    assert not re.search(r"^## NotebookLM route", text, re.M)
+    assert re.search(r"^## NotebookLM route", text, re.M)
+    assert "<!-- NotebookLM route" not in text
 
 
 def test_evidence_stays_apart_from_the_article(text):
@@ -206,3 +206,23 @@ def test_pronunciation_is_found_beside_the_scripts_in_both_layouts():
     assert here == REFS / "podcast-pronunciation.json"
     # the built plugin keeps scripts/ and skills/ side by side under one root, as src/ does
     assert here.relative_to(SRC) == Path("skills/write/references/podcast-pronunciation.json")
+
+
+# ---- NotebookLM route ----------------------------------------------------
+
+def _nlm_section(text):
+    assert "## NotebookLM route" in text
+    return text.split("## NotebookLM route", 1)[1]
+
+
+def test_nlm_route_section_names_tools_and_gate(text):
+    section = _nlm_section(text)
+    for tool in ("notebook_create", "source_add", "studio_create", "studio_status", "download_artifact"):
+        assert f"mcp__notebooklm-mcp__{tool}" in section
+    assert "tools.notebooklm.enabled" in section
+    assert "not fact-checked" in section
+
+
+def test_no_bare_python3_in_podcast_phase(text):
+    assert not re.search(r"(^|[\s`;&|(])python3?\s+-c\b", text, re.M)
+    assert not re.search(r"(^|[\s`;&|(])python3\s", text, re.M)

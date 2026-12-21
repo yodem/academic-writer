@@ -55,7 +55,7 @@ researcher on a local machine; the plugin should never assume team workflows.
 | `src/agents/architect.md` | Generates thesis options or structured article outline |
 | `src/agents/auditor.md` | Citation hard gate — verifies claims against sources.json |
 | `src/agents/podcast-auditor.md` | Checks each spoken claim of a podcast script against its quoted passages |
-| `src/agents/podcast-claim-checker.md` | Opus second check of the claims the podcast auditor could not clear |
+| `src/agents/podcast-claim-checker.md` | Opus re-check of the negated and interpretive claims the podcast auditor flagged |
 
 ## Conventions
 

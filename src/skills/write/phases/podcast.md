@@ -69,7 +69,7 @@ Read the evidence file. It holds only passages whose quotations matched the sour
 From the evidence, write an outline of 4 to 7 segments. For each segment give: a title, the passage ids whose quotes it will use, and one line on what it says. Add two short lists: where the sources disagree, and what the sources do not settle. Work out the target size: the target number of words is the minutes times the words per minute for the chosen engine and language:
 
 ```bash
-python3 -c "import json,sys;t=json.load(open(sys.argv[1]))['podcast'];print(t['wpm'][sys.argv[2]][sys.argv[3]])" "${CLAUDE_PLUGIN_ROOT}/thresholds.json" <engine> <he|en>
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys;t=json.load(open(sys.argv[1]))['podcast'];print(t['wpm'][sys.argv[2]][sys.argv[3]])" "${CLAUDE_PLUGIN_ROOT}/thresholds.json" <engine> <he|en>
 ```
 
 Show the outline and the target word count to the author and ask them to approve it with AskUserQuestion ("Approve this outline?" with "Approve", "Change it" and "Start over"). Do not write the script before they approve. Save the approved outline as `podcasts/<slug>/work/outline.json`.
@@ -142,6 +142,22 @@ The episode is in `podcasts/<slug>/`:
 
 Tell the author where these are and how long the episode is. Mention that `work/` holds the podcast's own evidence and can be deleted.
 
-With `--nlm`, skip Steps 2 to 7 and follow the NotebookLM route, which is described in the section "## NotebookLM route" of this file.
+With `--nlm`, skip Steps 4 to 7 and follow the NotebookLM route, which is described in the section "## NotebookLM route" of this file.
 
-<!-- NotebookLM route: added in a later step -->
+## NotebookLM route
+
+Used only when the author passes `--nlm`. NotebookLM makes the voices itself, so the plugin's own script, audit and render (Steps 4 to 7) are not used.
+
+**Skip with a plain message when NotebookLM is not available.** If `tools.notebooklm.enabled` is false in `.academic-helper/profile.md`, say: "NotebookLM isn't turned on yet. Ask me to update your tools and I'll help you connect it; then I can make this episode with it." If the `mcp__notebooklm-mcp__*` tools are not in this session, say that the NotebookLM connector is not installed. Offer the plugin's own voices instead, and stop.
+
+Otherwise do Steps 1 to 3 as above (sources approved, evidence, outline approved), then:
+
+1. `mcp__notebooklm-mcp__notebook_create` with the episode title.
+2. `mcp__notebooklm-mcp__source_add` once for each approved Trove source, with that source's page text, fetched with `"${CLAUDE_PLUGIN_ROOT}/bin/aw" --project-dir "$PWD" library read --source "<id>" --all`.
+3. `mcp__notebooklm-mcp__studio_create` with type "audio", the language from `--lang`, and the approved outline as the focus prompt. If `studio_create` accepts no focus prompt, add the outline with `source_add` as one more source instead.
+4. Poll `mcp__notebooklm-mcp__studio_status` until the audio is ready. It may take a few minutes.
+5. `mcp__notebooklm-mcp__download_artifact` into `podcasts/<slug>/`.
+
+Write `podcasts/<slug>/show-notes.md` headed "Not fact-checked: made by NotebookLM from these sources", then the list of sources and the approved outline. If you write `podcasts/<slug>/episode.json`, set `"nlm": true` and `"factChecked": false` in it.
+
+Tell the author where the audio is, and that this episode was not checked against the pages: it is not fact-checked, so do not quote it as if it were.
