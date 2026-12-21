@@ -211,6 +211,116 @@ def test_end_to_end_fake(tmp_path):
     assert "CHAPTER" in probe.stdout
 
 
+LOUD = THRESHOLDS["loudness"]
+
+
+def _measure_loudness(mp3):
+    done = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mp3), "-af",
+                           "loudnorm=print_format=json", "-f", "null", "-"], capture_output=True, text=True)
+    blob = done.stderr[done.stderr.rindex("{"):done.stderr.rindex("}") + 1]
+    data = json.loads(blob)
+    return float(data["input_i"]), float(data["input_tp"])
+
+
+@needs_ffmpeg
+def test_loudness_hits_both_targets(tmp_path):
+    """Two-pass loudnorm: integrated loudness near the target and true peak under it."""
+    out = tmp_path / "o"
+    r = render(FIX / "episode-en.json", out, "--evidence", str(FIX / "evidence.json"))
+    assert r.returncode == 0, r.stderr
+    loud = THRESHOLDS["loudness"]
+    integrated, peak = _measure_loudness(out / "episode.mp3")
+    assert peak <= loud["TP"] + 0.3, "true peak %s over target %s" % (peak, loud["TP"])
+    assert abs(integrated - loud["I"]) <= 1.0, "integrated %s vs target %s" % (integrated, loud["I"])
+
+
+def _peaky_wav(path, sr, seconds=20):
+    """Quiet noisy body with a loud burst every few seconds: single-pass loudnorm plus the MP3 encoder overshoot it."""
+    import math
+    import random
+    import struct
+    rnd = random.Random(1)
+    samples = []
+    low = 0.0
+    for i in range(sr * seconds):
+        gain = 0.04 + (0.10 if (i // (sr // 5)) % 17 == 0 else 0.0)
+        low += 0.3 * (rnd.uniform(-0.8, 0.8) - low)  # band-limited like speech, so the MP3 encoder behaves as on speech
+        v = math.sin(2 * math.pi * 180 * i / sr) * 0.6 + low
+        samples.append(int(32767 * gain * v))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(struct.pack("<%dh" % len(samples), *samples))
+
+
+def _speech_like_wav(path, sr, seconds=60):
+    """Amplitude-modulated noise bursts (syllable-rate envelope, word groups, pauses): mimics speech dynamics."""
+    import math
+    import random
+    import struct
+    rnd = random.Random(7)
+    samples = []
+    phrase_len = int(sr * 3.0)
+    low = 0.0
+    for i in range(sr * seconds):
+        pos = i % phrase_len
+        t = pos / float(sr)
+        voiced = t < 2.2
+        env = (0.5 + 0.5 * math.sin(2 * math.pi * 4.0 * t)) if voiced else 0.0
+        phrase_gain = 0.05 + 0.10 * ((i // phrase_len) % 5)
+        low += 0.3 * (rnd.uniform(-1.0, 1.0) - low)  # band-limited noise, like speech
+        v = sum(math.sin(2 * math.pi * 140 * k * t) / k for k in (1, 2, 3, 4)) * 0.4 + low * 0.5  # voiced harmonics + breath
+        samples.append(int(32767 * max(-0.95, min(0.95, phrase_gain * env * v * 2.0))))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(struct.pack("<%dh" % len(samples), *samples))
+
+
+def _assemble_wav(tmp_path, make_wav, seconds):
+    sr = THRESHOLDS["sampleRate"]
+    wav = tmp_path / "in.wav"
+    make_wav(wav, sr, seconds)
+    turn = {"id": "t1", "speaker": "a", "text": "x"}
+    episode = {"title": "t", "segments": [{"id": "s1", "title": "S", "turns": [turn]}]}
+    chunks = [{"wav": str(wav), "turns": [("s1", turn)], "durationsMs": [seconds * 1000], "timing": "exact"}]
+    out = tmp_path / "o" / "episode.mp3"
+    assemble.assemble(chunks, episode, THRESHOLDS, out)
+    return _measure_loudness(out)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("make_wav,seconds", [(_peaky_wav, 20), (_speech_like_wav, 60)],
+                         ids=["peaky", "speech_like"])
+def test_loudness_and_peak_both_hold_on_dynamic_signals(tmp_path, make_wav, seconds):
+    """One encode must reach the integrated target (within 1 LU) and keep the true peak at the target (+0.3 dB)."""
+    loud = THRESHOLDS["loudness"]
+    integrated, peak = _assemble_wav(tmp_path, make_wav, seconds)
+    assert peak <= loud["TP"] + 0.3, "true peak %s over target %s" % (peak, loud["TP"])
+    assert abs(integrated - loud["I"]) <= 1.0, "integrated %s vs target %s" % (integrated, loud["I"])
+
+
+def test_loudnorm_filter_falls_back_to_a_limiter_when_pass_one_is_unreadable(monkeypatch, tmp_path):
+    monkeypatch.setattr(assemble, "_run_capture", lambda cmd: "no json here")
+    af = assemble.loudnorm_filter(tmp_path / "x.wav", LOUD)
+    assert af.startswith("loudnorm=I=-16:TP=-1.5:LRA=11,alimiter=limit=")
+    limit = float(af.split("limit=")[1].split(":")[0])
+    assert abs(limit - 10 ** ((-1.5 - LOUD["encoderHeadroomDb"]) / 20.0)) < 0.001
+    assert "attack=5" in af and "release=50" in af and "level=false" in af
+
+
+def test_loudnorm_filter_second_pass_uses_measured_values(monkeypatch, tmp_path):
+    report = ('noise\n{"input_i": "-20.1", "input_tp": "-3.0", "input_lra": "5.0", '
+              '"input_thresh": "-30.2", "target_offset": "0.4"}\n')
+    monkeypatch.setattr(assemble, "_run_capture", lambda cmd: report)
+    af = assemble.loudnorm_filter(tmp_path / "x.wav", LOUD)
+    for part in ("measured_I=-20.1", "measured_TP=-3.0", "measured_LRA=5.0", "measured_thresh=-30.2",
+                 "offset=0.4", "linear=true", "TP=-1.5", ",alimiter="):
+        assert part in af
+
+
 # ---- engines whose per-turn timings are estimates (Gemini) ---------------
 
 def _wav(path, sr, seconds):

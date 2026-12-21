@@ -5,6 +5,7 @@ rate or channels differ, and for the final loudness-normalised MP3 with chapters
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import tempfile
@@ -28,6 +29,57 @@ def _run(cmd: List[str]) -> None:
     except subprocess.CalledProcessError as exc:
         tail = exc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
         raise AssembleError("ffmpeg failed: " + " | ".join(tail))
+
+
+def _run_capture(cmd: List[str]) -> str:
+    """Run a command and return its stderr text (ffmpeg prints the loudnorm report there)."""
+    try:
+        done = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        tail = exc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
+        raise AssembleError("ffmpeg failed: " + " | ".join(tail))
+    return done.stderr.decode("utf-8", "replace")
+
+
+def _measure(report: str) -> Any:
+    """The measured values from a loudnorm print_format=json report, or None when they cannot be read."""
+    start, end = report.rfind("{"), report.rfind("}")
+    if start < 0 or end < start:
+        return None
+    try:
+        data = json.loads(report[start:end + 1])
+        got = {k: float(data[k]) for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")}
+    except (ValueError, KeyError, TypeError):
+        return None
+    if any(v != v or v in (float("inf"), float("-inf")) for v in got.values()):
+        return None
+    return got
+
+
+def loudnorm_filter(joined: Path, loud: Dict[str, Any], sample_rate: int = 0) -> str:
+    """The -af filter for the final pass. Two-pass loudnorm: a first pass measures the joined audio, the second
+    uses those numbers (linear when the peak ceiling allows it; ffmpeg falls back to dynamic mode when it does
+    not, so the integrated target is still reached). An alimiter then holds the peak at the true-peak target minus
+    the encoder headroom (loudness.encoderHeadroomDb), because the MP3 encoder adds a little peak of its own.
+    The limiter is short (5 ms attack, 50 ms release) and does not re-normalise (level=false).
+    When the first pass cannot be read, a single loudnorm pass is used, followed by the same limiter."""
+    tp = float(loud["TP"])
+    base = "loudnorm=I=%s:TP=%s:LRA=%s" % (loud["I"], loud["TP"], loud["LRA"])
+    ceiling = 10 ** ((tp - float(loud["encoderHeadroomDb"])) / 20.0)
+    one = "alimiter=limit=%.6f:attack=5:release=50:level=false" % ceiling
+    # loudnorm works at 192 kHz: limit there (it sees inter-sample peaks), bring the audio to the output rate, and
+    # limit once more so the peaks the encoder receives are under the ceiling too.
+    limiter = "," + one + ((",aresample=%d," % sample_rate + one) if sample_rate else "")
+    try:
+        report = _run_capture(["ffmpeg", "-hide_banner", "-nostats", "-i", str(joined), "-af",
+                               base + ":print_format=json", "-f", "null", "-"])
+    except AssembleError:
+        report = ""
+    m = _measure(report)
+    if m is None:
+        return base + limiter
+    return (base + ":measured_I=%s:measured_TP=%s:measured_LRA=%s:measured_thresh=%s:offset=%s:linear=true"
+            % (m["input_i"], m["input_tp"], m["input_lra"], m["input_thresh"], m["target_offset"])) + limiter
 
 
 def _read_pcm(path: Path, sample_rate: int, workdir: Path) -> bytes:
@@ -144,7 +196,7 @@ def assemble(chunks: Sequence[Dict[str, Any]], episode: Dict[str, Any], threshol
                      "startMs": t["startMs"], "endMs": t["endMs"]} for t in timings]
         meta = work / "meta.txt"
         write_ffmetadata(meta, episode["title"], chapters)
-        af = "loudnorm=I=%s:TP=%s:LRA=%s" % (loud["I"], loud["TP"], loud["LRA"])
+        af = loudnorm_filter(joined, loud, sr)
         _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(joined), "-i", str(meta),
               "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1", "-af", af,
               "-ac", "1", "-ar", str(sr), "-c:a", "libmp3lame", "-b:a", str(thresholds["mp3Bitrate"]),

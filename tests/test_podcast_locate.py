@@ -145,19 +145,108 @@ def test_aw_override_with_spaces_stays_one_argument(tmp_path):
     assert locate.aw_command("node /x/aw --flag") == ["node", "/x/aw", "--flag"]
 
 
-def test_load_pages_runs_the_default_aw_as_an_argument_list(monkeypatch):
-    seen = {}
+def test_aw_is_asked_for_pages_as_an_argument_list_never_for_all(monkeypatch):
+    seen = []
 
     class Done:
-        stdout = b'{"pages": [{"trove_page": 3, "text": "hello"}]}'
+        stdout = b'{"pages": [{"trove_page": 3, "text": "hello"}], "missing_pages": []}'
 
     def fake_run(cmd, **kw):
-        seen["cmd"] = cmd
+        seen.append(cmd)
         return Done()
 
     monkeypatch.setattr(locate.subprocess, "run", fake_run)
     args = locate.argparse.Namespace(pages_dir=None, aw=None, run=None, project_dir="a b", data_dir=None)
-    pages = locate.load_pages("src1", args)
-    assert pages == [{"page": 3, "text": "hello"}]
-    assert isinstance(seen["cmd"], list) and str(locate.bundled_aw()) in seen["cmd"]
-    assert seen["cmd"][seen["cmd"].index("--project-dir") + 1] == "a b"
+    src = locate.AwPages("src1", args)
+    src.ensure([3])
+    assert src.text == {3: "hello"}
+    cmd = seen[0]
+    assert isinstance(cmd, list) and str(locate.bundled_aw()) in cmd
+    assert cmd[cmd.index("--project-dir") + 1] == "a b"
+    assert cmd[cmd.index("--pages") + 1] == "3" and "--all" not in cmd
+
+
+# ---- reading through aw: only the cited pages, a few at a time -----------
+
+FAKE_AW = r'''
+import json, sys
+argv = sys.argv[1:]
+if "--all" in argv:
+    sys.stderr.write("--all is not allowed\n")
+    sys.exit(2)
+pages = json.load(open(sys.argv[0].replace("aw.py", "book.json"), encoding="utf-8"))
+spec = argv[argv.index("--pages") + 1]
+a, _, b = spec.partition("-")
+want = list(range(int(a), int(b or a) + 1))
+with open(sys.argv[0].replace("aw.py", "calls.log"), "a", encoding="utf-8") as fh:
+    fh.write(spec + "\n")
+have = [n for n in want if str(n) in pages]
+given, rest = have[:2], have[2:]
+print(json.dumps({"pages": [{"trove_page": n, "text": pages[str(n)]} for n in given],
+                  "missing_pages": rest + [n for n in want if str(n) not in pages]}))
+'''
+
+
+def fake_book(tmp_path, pages):
+    (tmp_path / "aw.py").write_text(FAKE_AW, encoding="utf-8")
+    (tmp_path / "book.json").write_text(json.dumps({str(k): v for k, v in pages.items()}), encoding="utf-8")
+    return tmp_path / "aw.py"
+
+
+def run_with_aw(tmp_path, aw, passages):
+    ev = {"passages": [{"id": "q%d" % i, "sourceId": "s1", "locator": loc, "quote": quote}
+                       for i, (loc, quote) in enumerate(passages)]}
+    evp = tmp_path / "evidence.json"
+    evp.write_text(json.dumps(ev), encoding="utf-8")
+    notes = tmp_path / "n.md"
+    notes.write_text("".join("- q%d (s1, x): \"q\"\n  <!-- locate -->\n" % i for i in range(len(passages))),
+                     encoding="utf-8")
+    out = subprocess.run([sys.executable, str(LOCATE), str(notes), "--evidence", str(evp), "--aw", str(aw)],
+                         capture_output=True, text=True)
+    return out, notes.read_text(encoding="utf-8").splitlines()
+
+
+def test_aw_reads_cited_pages_even_when_it_serves_two_per_call(tmp_path):
+    pages = {n: "Page %d has the unique phrase number%d in it." % (n, n) for n in range(1, 120)}
+    aw = fake_book(tmp_path, pages)
+    cites = [("Trove page 29", "unique phrase number29"), ("p. 77", "unique phrase number77"),
+             ("\u05e2\u05de' 80", "unique phrase number80"), ("Printed page 101", "unique phrase number101")]
+    out, lines = run_with_aw(tmp_path, aw, cites)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"placed": 4, "flagged": 0}
+    assert lines[1] == "  Trove: s1, page 29" and lines[3] == "  Trove: s1, page 77"
+    assert lines[5] == "  Trove: s1, page 80" and lines[7] == "  Trove: s1, page 101"
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8").split()
+    for spec in calls:
+        a, _, b = spec.partition("-")
+        assert int(b or a) - int(a) + 1 <= 5
+    assert "1-119" not in calls and len(calls) < 20  # nowhere near the whole book
+
+
+def test_quote_on_the_next_page_is_placed_with_the_right_page(tmp_path):
+    pages = {n: "Filler text of page %d." % n for n in range(1, 60)}
+    pages[41] = "Here is the sentence that runs over onto the following page."
+    aw = fake_book(tmp_path, pages)
+    out, lines = run_with_aw(tmp_path, aw, [("Printed page 40", "sentence that runs over"),
+                                            ("Trove page 40", "text that is nowhere at all")])
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"placed": 1, "flagged": 1}
+    assert lines[1] == "  Trove: s1, page 41"
+    assert lines[3] == "  " + FLAG
+
+
+def test_locator_without_a_page_number_is_flagged_without_reading(tmp_path):
+    aw = fake_book(tmp_path, {1: "some words here"})
+    out, lines = run_with_aw(tmp_path, aw, [("the introduction", "some words here")])
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"placed": 0, "flagged": 1}
+    assert not (tmp_path / "calls.log").exists()
+
+
+def test_page_past_the_end_of_the_book_does_not_stop_the_run(tmp_path):
+    pages = {n: "Words on page %d." % n for n in range(1, 11)}
+    pages[10] = "The closing words of the whole book."
+    aw = fake_book(tmp_path, pages)
+    out, lines = run_with_aw(tmp_path, aw, [("p. 10", "closing words of the whole")])
+    assert out.returncode == 0, out.stderr
+    assert lines[1] == "  Trove: s1, page 10"
