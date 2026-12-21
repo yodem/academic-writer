@@ -78,9 +78,20 @@ FIX_LINES = {
                "Sign in to your course site (Moodle) in Chrome with the Claude in Chrome extension; the plugin never asks for your password."),
     "pageindex": ("Optional. Run /academic-writer:setup update-tools to add it.",
                   "Optional. Run /academic-writer:setup update-tools to add it."),
+    "ffmpeg": ("Needed only for podcast episodes. Open PowerShell and run: winget install ffmpeg. Then restart Claude Code.",
+               "Needed only for podcast episodes. In Terminal run: brew install ffmpeg (on Linux: sudo apt install ffmpeg). "
+               "Then restart Claude Code."),
+    "ffprobe": ("Comes with ffmpeg. Open PowerShell and run: winget install ffmpeg. Then restart Claude Code.",
+                "Comes with ffmpeg. In Terminal run: brew install ffmpeg (on Linux: sudo apt install ffmpeg). "
+                "Then restart Claude Code."),
     "nightly-job": ("Not available on Windows yet; run the course scan by hand with /academic-writer:courses.",
                     "Run /academic-writer:courses to set the nightly time."),
 }
+
+PODCAST_ENGINES = (("gemini", "Gemini"), ("bluetts", "BlueTTS"), ("edge", "Edge"), ("kokoro", "Kokoro"))
+PODCAST_FIX = "/academic-writer:write podcast installs it after asking."
+for _eid, _label in PODCAST_ENGINES:
+    FIX_LINES["podcast-" + _eid] = (PODCAST_FIX, PODCAST_FIX)
 
 
 def _run(cmd: List[str]) -> Tuple[int, str]:
@@ -314,6 +325,25 @@ def _pageindex(env: Mapping[str, str], which: Callable[[str], Optional[str]]) ->
                   fix=SETUP_FIX)
 
 
+def _podcast_home(env: Mapping[str, str]) -> Optional[Path]:
+    """Same order as the podcast installer: AW_PODCAST_HOME, then <CLAUDE_PLUGIN_DATA>/podcast."""
+    named = (env.get("AW_PODCAST_HOME") or "").strip()
+    if named:
+        return Path(named).expanduser()
+    data = (env.get("CLAUDE_PLUGIN_DATA") or "").strip()
+    return Path(data).expanduser() / "podcast" if data else None
+
+
+def _podcast_engine(env: Mapping[str, str], engine: str, label: str) -> Check:
+    home = _podcast_home(env)
+    marker = home / engine / "installed.json" if home else None
+    name = "קול %s לפודקאסט" % label
+    if marker is not None and marker.is_file():
+        return _check("podcast-" + engine, name, True, optional=True, found=str(marker.parent))
+    return _check("podcast-" + engine, name, False, optional=True,
+                  reason_he="לא מותקן. נחוץ רק להפקת פודקאסט, וההתקנה נעשית אחרי שאלה", fix=PODCAST_FIX)
+
+
 def _nightly(env: Mapping[str, str], platform: str, role: Optional[str]) -> Check:
     label = "משימת הלילה"
     if platform != "darwin" or role in ("lecturer", "researcher"):
@@ -362,7 +392,11 @@ def run_checks(env: Mapping[str, str], which: Callable[[str], Optional[str]] = s
                 "אי אפשר לבדוק מכאן. צריך להיות מחוברים לאתר הקורסים ב-Chrome עם התוסף Claude in Chrome"),
         _pageindex(env, which),
         _nightly(env, platform, _role(home)),
-    ]
+        _tool("ffmpeg", "ffmpeg (להפקת פודקאסט)", "ffmpeg", which, True,
+              "ffmpeg לא מותקן. הוא נחוץ רק להפקת פודקאסט", SETUP_FIX),
+        _tool("ffprobe", "ffprobe (להפקת פודקאסט)", "ffprobe", which, True,
+              "ffprobe לא מותקן. הוא מגיע יחד עם ffmpeg ונחוץ רק להפקת פודקאסט", SETUP_FIX),
+    ] + [_podcast_engine(env, eid, label) for eid, label in PODCAST_ENGINES]
     for c in checks:
         win, mac = FIX_LINES[c["id"]]
         c["fix_windows"] = win

@@ -1,0 +1,68 @@
+{
+  "_comment": "What install.py pins for the podcast voice engines. Each engine gets its own venv under the podcast home. packages are exact pins; a null sha256 means the file was not verified at pin time and install.py says so. requires_python is the interpreter the engine's own packages need.",
+  "schema": 1,
+  "engines": {
+    "gemini": {
+      "label": "Gemini",
+      "cloud": true,
+      "requires_python": ">=3.11",
+      "packages": ["google-genai==3.12.0"],
+      "license": "Google Gemini API terms; the episode text is sent to Google"
+    },
+    "bluetts": {
+      "label": "BlueTTS",
+      "cloud": false,
+      "requires_python": ">=3.12",
+      "packages": [
+        "numpy==2.5.5",
+        "num2words==0.5.14",
+        "onnxruntime==1.29.0",
+        "onnx==1.24.0",
+        "soundfile==0.14.0",
+        "huggingface_hub==2.8.0",
+        "renikud-plus==0.6.0",
+        "regex==2026.12.19",
+        "heb-tts-normalizer==0.2.0",
+        "phonemizer-fork==3.3.2",
+        "espeakng-loader==0.2.4",
+        "polyg2p==0.1.0"
+      ],
+      "repo": "https://github.com/maxmelichov/BlueTTS",
+      "commit": "261a785c1080dacf0c264208b6c2bbfa5009278d",
+      "tarball_url": "https://codeload.github.com/maxmelichov/BlueTTS/tar.gz/261a785c1080dacf0c264208b6c2bbfa5009278d",
+      "tarball_sha256": "2ef0db1bc3e57d350da8207a755179f48dead67a7d25b24d735ea5bcf19ce7fe",
+      "model": {
+        "repo": "notmax123/BlueV3-onnx",
+        "revision": "e9fbcd90b01e0f265c176ce00533bb14fc329944",
+        "allow_patterns": ["onnx/*", "voices/*", "frontend/*"]
+      },
+      "license": "Code and weights MIT. The stock voices are derived from LibriTTS-R (CC BY 4.0): credit them when you publish an episode made with BlueTTS."
+    },
+    "edge": {
+      "label": "Edge",
+      "cloud": true,
+      "requires_python": ">=3.9",
+      "packages": ["edge-tts==7.4.2"],
+      "license": "LGPL-3.0 package; it uses Microsoft's unofficial read-aloud service, which can change or stop without notice, and the episode text is sent to Microsoft"
+    },
+    "kokoro": {
+      "label": "Kokoro",
+      "cloud": false,
+      "requires_python": ">=3.10,<3.14",
+      "packages": ["kokoro-onnx==0.6.1", "numpy==2.5.5", "onnxruntime==1.32.0", "phonemizer==3.6.0", "espeakng-loader==0.2.4"],
+      "files": [
+        {
+          "name": "kokoro-v1.0.onnx",
+          "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+          "sha256": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
+        },
+        {
+          "name": "voices-v1.0.bin",
+          "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+          "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+        }
+      ],
+      "license": "Kokoro model Apache-2.0. Speech uses espeak-ng (GPL-3.0), shipped by the espeakng-loader package as a separate binary that this plugin does not bundle."
+    }
+  }
+}

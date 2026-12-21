@@ -1,0 +1,7 @@
+{
+  "_comment": "Whole-word respellings applied to the spoken text by engine and language, so a voice says a name the way a reader would. Add an entry as { \"Written\": \"Spoken\" }; the match is case-sensitive and whole-word only. Only Kokoro is wired so far; the other engines are listed so entries can be added without changing code.",
+  "kokoro": { "en": { "Kant": "Kahnt" } },
+  "gemini": { "he": {}, "en": {} },
+  "bluetts": { "he": {}, "en": {} },
+  "edge": { "he": {}, "en": {} }
+}

@@ -4,6 +4,15 @@ All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
 
+## [0.25.0] — 2026-12-21
+### Added
+- **A new `podcast` phase: `/academic-writer:write podcast`.** Give it a topic or an article and it makes a cited, fact-checked audio episode from your Trove sources. The episode is a two-host dialogue or a single lecture, in Hebrew or English. You approve the sources and the outline before any audio is made.
+- **Every claim is checked before the audio is final.** A podcast auditor checks each line against its source. An Opus re-check covers the negated and interpretive claims. A line that fails is rewritten, not deleted.
+- **Voices come from Gemini, BlueTTS, Edge or Kokoro.** Each voice engine is installed only after you say yes.
+- **The episode is an MP3 with chapters and show notes.** The show notes give the exact Trove page for each quote.
+- **`--nlm` hands the sources and outline to NotebookLM instead.** Those episodes are marked as not fact-checked.
+- **Setup health checks ffmpeg and the voice engines.** `setup health` gains a row for ffmpeg and one for the voice engines.
+
 ## [0.24.0] — 2026-11-19
 ### Changed
 - **Academic Writer lists four skills: write, setup, library, courses.** `library` and `courses` are routers like `write` and `setup`; the old command names are removed (see Removed). Listing budget before and after is in `docs/skill-budget.md`; a 10-prompt routing eval is in `evals/skill-routing/prompts.json`.

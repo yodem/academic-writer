@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Edge read-aloud worker: one mp3 per turn, converted to WAV with ffmpeg. Runs in the edge engine's own venv."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import time
+from typing import Any, Dict, List
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import wcommon  # noqa: E402
+
+
+def speak_once(text: str, voice: str, mp3_path: str) -> None:
+    import asyncio
+
+    import edge_tts  # type: ignore
+
+    asyncio.run(edge_tts.Communicate(text, voice).save(mp3_path))
+
+
+def mp3_to_wav(mp3_path: str, wav_path: str, rate: int) -> None:
+    if shutil.which("ffmpeg") is None:
+        raise wcommon.EngineError("ffmpeg is not installed: see setup health")
+    proc = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", mp3_path, "-ac", "1", "-ar", str(rate),
+                           "-c:a", "pcm_s16le", wav_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          universal_newlines=True)
+    if proc.returncode != 0:
+        raise wcommon.EngineError("ffmpeg failed: %s" % ((proc.stderr or "").strip().splitlines() or ["?"])[-1])
+
+
+def synthesize(job: Dict[str, Any], speak=speak_once, sleep=time.sleep) -> List[int]:
+    rate = int(job["sample_rate"])
+    pcm = bytearray()
+    durations: List[int] = []
+    out_dir = os.path.dirname(os.path.abspath(job["out"]))
+    for i, t in enumerate(job["turns"]):
+        mp3 = os.path.join(out_dir, "%s.turn%03d.mp3" % (os.path.basename(job["out"]), i))
+        wav = mp3[:-4] + ".wav"
+        voice = job["voices"][t["speaker"]]
+        try:
+            wcommon.with_retries(lambda: speak(t["text"], voice, mp3), int(job["attempts"]),
+                                 float(job["retry_seconds"]), sleep)
+            mp3_to_wav(mp3, wav, rate)
+            with open(wav, "rb") as fh:
+                _r, _ch, data = wcommon.parse_wav(fh.read())
+        finally:
+            for p in (mp3, wav):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        pcm += data
+        durations.append(wcommon.pcm_ms(data, rate))
+    wcommon.write_wav(job["out"], bytes(pcm), rate)
+    return durations
+
+
+if __name__ == "__main__":
+    sys.exit(wcommon.worker_main(synthesize))
