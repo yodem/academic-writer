@@ -345,6 +345,31 @@
     "lengthTolerance": 0.15,
     "loudness": { "I": -16, "TP": -1.5, "LRA": 11 },
     "mp3Bitrate": "64k",
-    "sampleRate": 24000
+    "sampleRate": 24000,
+    "engines": {
+      "_comment": "Voice engines behind the speech backends. voices is host gender to voice name (edge by language first); gemini model is the multi-speaker speech model, style the one direction channel it has per language, retries the extra Gemini attempts before the local fallback; edge attempts is tries per turn, retrySeconds the wait between them; bluetts seed fixes the voice between runs.",
+      "gemini": {
+        "model": "gemini-3.8-flash-tts",
+        "voices": { "female": "Kore", "male": "Charon" },
+        "style": { "he": "חם, סקרן, שיחתי, כמו בפודקאסט", "en": "warm, curious, conversational podcast" },
+        "retries": 1
+      },
+      "bluetts": {
+        "voices": { "female": "noa", "male": "david" },
+        "seed": 1234
+      },
+      "edge": {
+        "voices": {
+          "he": { "female": "he-IL-HilaNeural", "male": "he-IL-AvriNeural" },
+          "en": { "female": "en-US-AvaNeural", "male": "en-US-AndrewNeural" }
+        },
+        "attempts": 3,
+        "retrySeconds": 2
+      },
+      "kokoro": {
+        "voices": { "female": "af_heart", "male": "am_michael" },
+        "speed": 1.0
+      }
+    }
   }
 }

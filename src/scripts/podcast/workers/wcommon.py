@@ -1,0 +1,264 @@
+"""Shared helpers for the podcast voice engines. Standard library only, Python 3.9-safe.
+
+Used two ways: the backends (main process) import it for the engine home, the worker call and the
+shared Backend base class; the worker scripts (run in an engine's own venv) import it for the job file,
+WAV and duration helpers. It must never import an engine package.
+
+Worker protocol: ``<venv python> <engine>_worker.py <job.json>``. The job holds ``result`` (a path), ``out``
+(the WAV to write), ``turns`` and engine settings; the worker writes ``{"durationsMs": [...]}`` or
+``{"error": "plain words"}`` to the result path and exits 0 or 1.
+"""
+from __future__ import annotations
+
+import json
+import os
+import struct
+import subprocess
+import sys
+import wave
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+WORKERS_DIR = Path(__file__).resolve().parent
+PODCAST_DIR = WORKERS_DIR.parent
+
+
+class EngineError(Exception):
+    """A voice engine problem in plain words."""
+
+
+# ------------------------------------------------------------------ where engines live
+
+def podcast_home(env: Optional[Mapping[str, str]] = None) -> Path:
+    """AW_PODCAST_HOME (tests and dev), else <CLAUDE_PLUGIN_DATA>/podcast. Nothing is ever written elsewhere."""
+    env = os.environ if env is None else env
+    named = (env.get("AW_PODCAST_HOME") or "").strip()
+    if named:
+        return Path(named).expanduser()
+    data = (env.get("CLAUDE_PLUGIN_DATA") or "").strip()
+    if data:
+        return Path(data).expanduser() / "podcast"
+    raise EngineError("The folder for voice engines is not known: the plugin data folder is not set.")
+
+
+def engine_home(engine: str, env: Optional[Mapping[str, str]] = None) -> Path:
+    return podcast_home(env) / engine
+
+
+def venv_python(venv: Path) -> Path:
+    if os.name == "nt":
+        return venv / "Scripts" / "python.exe"
+    return venv / "bin" / "python"
+
+
+def is_installed(engine: str, env: Optional[Mapping[str, str]] = None) -> bool:
+    try:
+        return (engine_home(engine, env) / "installed.json").is_file()
+    except EngineError:
+        return False
+
+
+# ------------------------------------------------------------------ job files (both sides)
+
+def read_job(path: str) -> Dict[str, Any]:
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def write_result(job: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
+    with open(job["result"], "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False)
+
+
+def scrub(message: str) -> str:
+    """Never let an API key reach a log or a result file."""
+    key = os.environ.get("GOOGLE_API_KEY")
+    if key:
+        message = message.replace(key, "***")
+    return message
+
+
+def worker_main(fn: Callable[[Dict[str, Any]], List[int]], argv: Optional[Sequence[str]] = None) -> int:
+    """Run ``fn(job)`` -> per-turn durations in ms; report through the result file."""
+    argv = list(sys.argv if argv is None else argv)
+    if len(argv) < 2:
+        print("usage: <worker> <job.json>", file=sys.stderr)
+        return 2
+    job = read_job(argv[1])
+    try:
+        durations = fn(job)
+    except Exception as exc:  # the engine's own errors are many; all become one plain line
+        text = scrub(str(exc)).strip()
+        write_result(job, {"error": text.splitlines()[0][:300] if text else exc.__class__.__name__})
+        return 1
+    write_result(job, {"durationsMs": [int(d) for d in durations]})
+    return 0
+
+
+# ------------------------------------------------------------------ audio helpers
+
+def parse_wav(data: bytes) -> Tuple[int, int, bytes]:
+    """(sample rate, channels, 16-bit PCM frames) from WAV bytes. Tolerant of streaming headers whose sizes are wrong."""
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise EngineError("The audio is not a WAV file.")
+    rate, channels, bits = 24000, 1, 16
+    pos = 12
+    while pos + 8 <= len(data):
+        cid = data[pos:pos + 4]
+        size = struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        body = pos + 8
+        if cid == b"fmt " and body + 16 <= len(data):
+            _fmt, channels, rate, _br, _ba, bits = struct.unpack("<HHIIHH", data[body:body + 16])
+        elif cid == b"data":
+            end = min(len(data), body + size)  # a wrong (or 0xFFFFFFFF) size means "to the end"
+            if bits != 16:
+                raise EngineError("The audio is not 16-bit.")
+            return rate, channels, data[body:end]
+        pos = body + size + (size & 1)
+    raise EngineError("The WAV file has no audio in it.")
+
+
+def write_wav(path: str, pcm: bytes, rate: int, channels: int = 1) -> None:
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+
+
+def pcm_ms(pcm: bytes, rate: int, channels: int = 1) -> int:
+    return int(round(len(pcm) / (2.0 * channels) * 1000.0 / rate))
+
+
+def split_ms(total_ms: int, texts: Sequence[str]) -> List[int]:
+    """Split one audio's length across turns in proportion to their word counts.
+
+    Used when an engine returns a single audio for several turns (Gemini): the split is an estimate, not a
+    measurement. The result sums exactly to total_ms; every turn has at least one word of weight.
+    """
+    weights = [max(1, len(str(t).split())) for t in texts]
+    whole = float(sum(weights)) or 1.0
+    out: List[int] = []
+    acc_w = 0
+    acc_ms = 0
+    for w in weights:
+        acc_w += w
+        edge = int(round(total_ms * acc_w / whole))
+        out.append(edge - acc_ms)
+        acc_ms = edge
+    return out
+
+
+def with_retries(fn: Callable[[], Any], attempts: int, wait_s: float,
+                 sleep: Callable[[float], None]) -> Any:
+    """Call fn up to ``attempts`` times, sleeping wait_s between tries; raise the last error."""
+    last: Optional[BaseException] = None
+    for i in range(max(1, int(attempts))):
+        try:
+            return fn()
+        except Exception as exc:
+            last = exc
+            if i + 1 < attempts:
+                sleep(wait_s)
+    assert last is not None
+    raise last
+
+
+# ------------------------------------------------------------------ the Backend base class
+
+def pick_voice(table: Mapping[str, Any], language: str, gender: str) -> str:
+    """A voice from a thresholds table: {gender: voice}, or {language: {gender: voice}}."""
+    if gender in table:
+        return str(table[gender])
+    by_lang = table.get(language)
+    if isinstance(by_lang, dict) and gender in by_lang:
+        return str(by_lang[gender])
+    raise EngineError("No voice is set for a %s host in language '%s'." % (gender, language))
+
+
+class EngineBackend:
+    """Base for the four real engines: voice choice by host gender, the cloud notice, the worker call."""
+
+    name = ""
+    label = ""
+    cloud = False
+    service = ""            # shown in the cloud notice, e.g. "Google (Gemini)"
+    fallback: Optional[str] = None   # backend name render.py may switch to when a chunk fails
+    worker = ""             # file name under workers/
+    error: type = RuntimeError   # the backends package's BackendError, set by each engine module
+
+    def __init__(self, thresholds: Dict[str, Any], language: str) -> None:
+        self.thresholds = thresholds
+        self.language = language
+        self.cfg = dict((thresholds.get("engines") or {}).get(self.name) or {})
+        if not self.cfg:
+            raise self.error("No settings for the %s voice engine." % self.label)
+        self._announced = False
+        self._names: Dict[str, str] = {}
+
+    # -- voices
+    def voices(self, episode: Dict[str, Any]) -> Dict[str, str]:
+        out: Dict[str, str] = {}
+        for spk, host in sorted(episode["hosts"].items()):
+            try:
+                out[spk] = pick_voice(self.cfg.get("voices") or {}, self.language, str(host.get("gender")))
+            except EngineError as exc:
+                raise self.error(str(exc))
+            self._names[spk] = str(host.get("name") or spk)
+        return out
+
+    # -- cloud notice, once per run
+    def announce(self) -> None:
+        if self.cloud and not self._announced:
+            self._announced = True
+            print("This sends the episode text to %s." % self.service, file=sys.stderr)
+
+    # -- the worker
+    def installed(self) -> bool:
+        return is_installed(self.name)
+
+    def _invoke(self, job: Dict[str, Any]) -> Dict[str, Any]:
+        """Run the engine's worker with its own venv's Python; return the parsed result file."""
+        try:
+            home = engine_home(self.name)
+        except EngineError as exc:
+            raise self.error(str(exc))
+        if not (home / "installed.json").is_file():
+            raise self.error("%s is not installed yet. /academic-writer:write podcast installs it after asking."
+                             % self.label)
+        py = venv_python(home / "venv")
+        out = str(job["out"])
+        job_path = out + ".job.json"
+        job["result"] = out + ".result.json"
+        Path(job_path).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+        env = dict(os.environ)
+        env["HF_HOME"] = str(home / "hf")
+        env["PYTHONIOENCODING"] = "utf-8"
+        try:
+            proc = subprocess.run([str(py), str(WORKERS_DIR / self.worker), job_path], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            try:
+                result = json.loads(Path(job["result"]).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                tail = (proc.stderr or "").strip().splitlines()[-1:] or ["no answer from the engine"]
+                result = {"error": tail[0][:300]}
+            if proc.returncode != 0 and "error" not in result:
+                result = {"error": "the engine stopped (exit %d)" % proc.returncode}
+        except OSError as exc:
+            raise self.error("could not start %s: %s" % (self.label, exc))
+        finally:
+            for p in (job_path, job["result"]):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        return result
+
+    def run_job(self, job: Dict[str, Any], expect: int) -> List[int]:
+        result = self._invoke(job)
+        if "error" in result:
+            raise self.error(str(result["error"]))
+        durations = [int(d) for d in result.get("durationsMs", [])]
+        if len(durations) != expect:
+            raise self.error("%s returned %d timings for %d turns" % (self.label, len(durations), expect))
+        return durations

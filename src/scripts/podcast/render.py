@@ -76,6 +76,35 @@ def validate(episode: Dict[str, Any]) -> None:
                                   % turn.get("id", "?"))
 
 
+def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str], wav: str, rate: int,
+                episode: Dict[str, Any], th: Dict[str, Any], language: str,
+                fallbacks: Dict[str, Any]) -> List[int]:
+    """Render one chunk; when the backend fails and names a ``fallback`` engine that is installed, render this
+    chunk with that engine instead and say so in one plain line."""
+    try:
+        return backend.render_chunk(turns, voices, wav, rate)
+    except backends.BackendError as exc:
+        name = getattr(backend, "fallback", None)
+        if not name:
+            raise RenderError(str(exc))
+        if name not in fallbacks:
+            try:
+                fb = backends.get(name, th, language)
+                fallbacks[name] = (fb, fb.voices(episode)) if fb.installed() else None
+            except backends.BackendError:
+                fallbacks[name] = None
+        entry = fallbacks[name]
+        if entry is None:
+            raise RenderError(str(exc))
+        fb, fb_voices = entry
+        print("%s failed (%s); using %s for this part." % (backend.label, str(exc).rstrip("."), fb.label),
+              file=sys.stderr)
+        try:
+            return fb.render_chunk(turns, fb_voices, wav, rate)
+        except backends.BackendError as exc2:
+            raise RenderError(str(exc2))
+
+
 def mmss(ms: int) -> str:
     s = ms // 1000
     return "%02d:%02d" % (s // 60, s % 60)
@@ -145,11 +174,13 @@ def run(args: argparse.Namespace) -> int:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         rendered: List[Dict[str, Any]] = []
+        fallbacks: Dict[str, Any] = {}
         with tempfile.TemporaryDirectory(dir=str(out)) as td:
             for i, ch in enumerate(chunks):
                 wav = Path(td) / ("chunk-%03d.wav" % i)
                 turns = [t for _, t in ch]
-                durations = backend.render_chunk(turns, voices, str(wav), int(th["sampleRate"]))
+                durations = speak_chunk(backend, turns, voices, str(wav), int(th["sampleRate"]),
+                                        episode, th, language, fallbacks)
                 rendered.append({"wav": str(wav), "turns": ch, "durationsMs": durations})
             mp3 = out / "episode.mp3"
             result = assemble.assemble(rendered, episode, th, mp3)

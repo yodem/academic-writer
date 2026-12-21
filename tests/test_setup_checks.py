@@ -14,7 +14,8 @@ REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "src" / "scripts" / "setup_checks.py"
 SECRET = "AIza-super-secret-value-12345"
 IDS = ["home", "profile", "git", "node", "python", "python-addons", "hspell", "gemini-key", "drive",
-       "notebooklm", "trove", "kotar", "moodle", "pageindex", "nightly-job"]
+       "notebooklm", "trove", "kotar", "moodle", "pageindex", "nightly-job",
+       "ffmpeg", "ffprobe", "podcast-gemini", "podcast-bluetts", "podcast-edge", "podcast-kokoro"]
 
 
 def load():
