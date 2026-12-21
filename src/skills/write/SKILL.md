@@ -1,6 +1,6 @@
 ---
 name: write
-description: "One entry point for the article workflow, run one phase at a time. Use when the author wants to brainstorm a research question, write a new article from scratch, edit a drafted article or one section of it, fold Word comments and tracked changes back in, proofread a finished article, score it before submission, check a claim against their sources, prepare a talk, abstract or chapter proposal, or see the progress of a running article."
+description: "One entry point for the article workflow, run one phase at a time. Use when the author wants to brainstorm a research question, write a new article from scratch, edit a drafted article or one section of it, fold Word comments and tracked changes back in, proofread a finished article, score it before submission, check a claim against their sources, prepare a talk, abstract or chapter proposal, make a podcast or audio episode from their sources, or see the progress of a running article."
 user-invocable: true
 argument-hint: "<phase> [args]"
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, Agent, Workflow, AskUserQuestion, mcp__notebooklm-mcp__notebook_create, mcp__notebooklm-mcp__source_add, mcp__notebooklm-mcp__studio_create, mcp__notebooklm-mcp__studio_status, mcp__notebooklm-mcp__download_artifact]
@@ -24,6 +24,7 @@ This skill is a router. Pick one phase, read its file, and follow it. Load one p
 | `review` | Score a completed article on six dimensions before submission | `phases/review.md` |
 | `research` | Check a claim or ask what the author's sources say, with verified quotations only | `phases/research.md` |
 | `present` | Turn a finished article into a talk outline, abstract with keywords, chapter proposal or study materials | `phases/present.md` |
+| `podcast` | Turn a topic or article into a cited, fact-checked audio episode from the author's Trove sources | `phases/podcast.md` |
 | `watch` | Show what Academic Writer is doing right now: current step, progress and anything rejected | `phases/watch.md` |
 
 ## Resolved paths
