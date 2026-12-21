@@ -1,0 +1,134 @@
+"""Join per-chunk WAV files into one episode: pauses, loudness, MP3 with chapters.
+
+WAV work uses the stdlib ``wave`` module; ffmpeg is used only to convert a WAV whose
+rate or channels differ, and for the final loudness-normalised MP3 with chapters.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+import wave
+from pathlib import Path
+from typing import Any, Dict, List, Sequence, Tuple
+
+
+class AssembleError(Exception):
+    pass
+
+
+def require_ffmpeg() -> None:
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        raise AssembleError("ffmpeg is not installed: see setup health")
+
+
+def _run(cmd: List[str]) -> None:
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        tail = exc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
+        raise AssembleError("ffmpeg failed: " + " | ".join(tail))
+
+
+def _read_pcm(path: Path, sample_rate: int, workdir: Path) -> bytes:
+    """Mono 16-bit PCM at sample_rate; converts through ffmpeg when the file differs."""
+    with wave.open(str(path), "rb") as w:
+        ok = (w.getframerate() == sample_rate and w.getnchannels() == 1 and w.getsampwidth() == 2)
+        if ok:
+            return w.readframes(w.getnframes())
+    require_ffmpeg()
+    converted = workdir / (path.stem + ".conv.wav")
+    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", str(sample_rate),
+          "-c:a", "pcm_s16le", str(converted)])
+    with wave.open(str(converted), "rb") as w:
+        return w.readframes(w.getnframes())
+
+
+def pause_ms(prev: Tuple[str, Dict[str, Any]], cur: Tuple[str, Dict[str, Any]], pauses: Dict[str, int]) -> int:
+    if prev[0] != cur[0]:
+        return int(pauses["segment"])
+    if prev[1]["speaker"] != cur[1]["speaker"]:
+        return int(pauses["speakerChange"])
+    return int(pauses["sameSpeaker"])
+
+
+def join(chunks: Sequence[Dict[str, Any]], pauses: Dict[str, int], sample_rate: int,
+         out_wav: Path, workdir: Path) -> List[Dict[str, Any]]:
+    """Concatenate chunk audio with pauses into out_wav; return segment timings.
+
+    Each chunk is {"wav": path, "turns": [(segment_id, turn), ...], "durationsMs": [int, ...]}.
+    Returns [{"segmentId", "startMs", "endMs"}] in order (a segment's start is its first
+    turn's start, so the pause before it is not part of it).
+    """
+    frame_bytes = 2
+    segments: List[Dict[str, Any]] = []
+    prev = None
+    pos_frames = 0
+    with wave.open(str(out_wav), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(sample_rate)
+        for ch in chunks:
+            pcm = _read_pcm(Path(ch["wav"]), sample_rate, workdir)
+            offset = 0
+            n_turns = len(ch["turns"])
+            for i, pair in enumerate(ch["turns"]):
+                if i == n_turns - 1:
+                    piece = pcm[offset:]
+                else:
+                    size = ch["durationsMs"][i] * sample_rate // 1000 * frame_bytes
+                    piece = pcm[offset:offset + size]
+                offset += len(piece)
+                if prev is not None:
+                    gap = pause_ms(prev, pair, pauses) * sample_rate // 1000
+                    out.writeframes(b"\x00" * (gap * frame_bytes))
+                    pos_frames += gap
+                start = pos_frames
+                out.writeframes(piece)
+                pos_frames += len(piece) // frame_bytes
+                end = pos_frames
+                if not segments or segments[-1]["segmentId"] != pair[0]:
+                    segments.append({"segmentId": pair[0], "startMs": start * 1000 // sample_rate})
+                segments[-1]["endMs"] = end * 1000 // sample_rate
+                prev = pair
+    return segments
+
+
+def _meta_escape(text: str) -> str:
+    for ch in ("\\", "=", ";", "#", "\n"):
+        text = text.replace(ch, "\\" + ch)
+    return text
+
+
+def write_ffmetadata(path: Path, title: str, chapters: Sequence[Dict[str, Any]]) -> None:
+    lines = [";FFMETADATA1", "title=" + _meta_escape(title)]
+    for c in chapters:
+        lines += ["[CHAPTER]", "TIMEBASE=1/1000", "START=%d" % c["startMs"], "END=%d" % c["endMs"],
+                  "title=" + _meta_escape(c["title"])]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def assemble(chunks: Sequence[Dict[str, Any]], episode: Dict[str, Any], thresholds: Dict[str, Any],
+             out_mp3: Path) -> Dict[str, Any]:
+    """Build out_mp3 and return {"chapters": [...], "seconds": float}."""
+    require_ffmpeg()
+    sr = int(thresholds["sampleRate"])
+    loud = thresholds["loudness"]
+    titles = {s["id"]: s["title"] for s in episode["segments"]}
+    out_mp3.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(out_mp3.parent)) as td:
+        work = Path(td)
+        joined = work / "joined.wav"
+        timings = join(chunks, thresholds["pauseMs"], sr, joined, work)
+        chapters = [{"segmentId": t["segmentId"], "title": titles[t["segmentId"]],
+                     "startMs": t["startMs"], "endMs": t["endMs"]} for t in timings]
+        meta = work / "meta.txt"
+        write_ffmetadata(meta, episode["title"], chapters)
+        af = "loudnorm=I=%s:TP=%s:LRA=%s" % (loud["I"], loud["TP"], loud["LRA"])
+        _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(joined), "-i", str(meta),
+              "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1", "-af", af,
+              "-ac", "1", "-ar", str(sr), "-c:a", "libmp3lame", "-b:a", str(thresholds["mp3Bitrate"]),
+              "-id3v2_version", "3", str(out_mp3)])
+        with wave.open(str(joined), "rb") as w:
+            seconds = w.getnframes() / float(w.getframerate())
+    return {"chapters": chapters, "seconds": seconds}
