@@ -366,3 +366,75 @@ def test_thresholds_engines_block_has_what_the_backends_read():
     assert eng["edge"]["attempts"] == 3
     assert eng["bluetts"]["voices"] == {"female": "noa", "male": "david"}
     assert eng["kokoro"]["voices"] == {"female": "af_heart", "male": "am_michael"}
+
+
+# ---------------------------------------------------------------- the Gemini key
+
+KEY = "test-key-not-real-123"
+
+
+def _no_keys(monkeypatch):
+    for name in ("GOOGLE_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_missing_gemini_key_fails_before_any_render_with_a_plain_message(tmp_path, monkeypatch, capsys):
+    _no_keys(monkeypatch)
+    with pytest.raises(BackendError, match="/academic-writer:setup"):
+        make("gemini").preflight()
+    spoken = []
+    monkeypatch.setattr(backends.gemini.Backend, "render_chunk", lambda self, *a, **k: spoken.append(1) or [1, 1])
+    ep = json.loads((ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json").read_text(encoding="utf-8"))
+    path = tmp_path / "ep.json"
+    path.write_text(json.dumps(ep), encoding="utf-8")
+    args = render.argparse.Namespace(episode=str(path), backend="gemini", out=str(tmp_path / "o"), final=False,
+                                     thresholds=None, evidence=None)
+    assert render.run(args) == 1
+    err = capsys.readouterr().err
+    assert "Google API key" in err and "/academic-writer:setup" in err
+    assert spoken == [] and not (tmp_path / "o").exists()
+
+
+def test_key_is_resolved_like_the_rest_of_the_plugin(monkeypatch):
+    _no_keys(monkeypatch)
+    assert wcommon.google_api_key() == ""
+    monkeypatch.setenv("GEMINI_API_KEY", " " + KEY + " ")
+    assert wcommon.google_api_key() == KEY
+    monkeypatch.setenv("GOOGLE_API_KEY", "primary")
+    assert wcommon.google_api_key() == "primary"
+    monkeypatch.setenv("GOOGLE_API_KEY", "   ")
+    assert wcommon.google_api_key() == KEY
+    make("gemini").preflight()  # a key is present: no error
+
+
+def _run_with_env(monkeypatch, tmp_path, engine):
+    home = tmp_path / "home"
+    (home / engine).mkdir(parents=True)
+    (home / engine / "installed.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("AW_PODCAST_HOME", str(home))
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["env"] = kw["env"]
+        job = json.loads(Path(cmd[2]).read_text(encoding="utf-8"))
+        Path(job["result"]).write_text(json.dumps({"durationsMs": [3, 4]}), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(wcommon.subprocess, "run", fake_run)
+    b = make(engine)
+    b.render_chunk(TURNS, b.voices(EPISODE), str(tmp_path / "o.wav"), 24000)
+    return seen["env"]
+
+
+def test_the_key_goes_only_to_the_gemini_worker_environment(monkeypatch, tmp_path):
+    _no_keys(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)  # the author's own name for it
+    env = _run_with_env(monkeypatch, tmp_path, "gemini")
+    assert env["GOOGLE_API_KEY"] == KEY
+    # no other engine's worker sees any key
+    _no_keys(monkeypatch)
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    for engine in ("edge", "bluetts"):
+        env = _run_with_env(monkeypatch, tmp_path / engine, engine)
+        assert "GOOGLE_API_KEY" not in env and "GEMINI_API_KEY" not in env

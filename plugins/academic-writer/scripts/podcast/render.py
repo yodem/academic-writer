@@ -4,7 +4,7 @@
 Usage: render.py <episode.json> --backend <name> --out <dir> [--final] [--thresholds path] [--evidence path]
 
 Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments).
-The gate has no bypass: every claim turn must have audit.status "pass".
+The gate has no bypass: every turn, claim or not, must have audit.status "pass".
 """
 from __future__ import annotations
 
@@ -31,7 +31,8 @@ class RenderError(Exception):
 
 
 def gate(episode: Dict[str, Any]) -> List[str]:
-    """Ids of turns that may not be rendered: no audit, or a claim turn whose audit is not pass."""
+    """Ids of turns that may not be rendered: no audit, or an audit that is not pass. Every turn is gated: the
+    auditor also fails factual statements in framing and question turns."""
     refused: List[str] = []
     for seg in episode.get("segments") or []:
         for turn in seg.get("turns") or []:
@@ -39,7 +40,7 @@ def gate(episode: Dict[str, Any]) -> List[str]:
             tid = str(turn.get("id", "?"))
             if not isinstance(audit, dict) or "status" not in audit:
                 refused.append(tid)
-            elif (turn.get("kind") == "claim" or turn.get("claims")) and audit["status"] != "pass":
+            elif audit["status"] != "pass":
                 refused.append(tid)
     return refused
 
@@ -76,13 +77,24 @@ def validate(episode: Dict[str, Any]) -> None:
                                   % turn.get("id", "?"))
 
 
+class Spoken(List[int]):
+    """Per-turn durations in ms, plus how far they can be trusted: ``timing`` is the engine's ``turn_timing``."""
+    timing = "exact"
+
+
+def _spoken(durations: List[int], engine: Any) -> "Spoken":
+    out = Spoken(durations)
+    out.timing = getattr(engine, "turn_timing", "exact")
+    return out
+
+
 def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str], wav: str, rate: int,
                 episode: Dict[str, Any], th: Dict[str, Any], language: str,
-                fallbacks: Dict[str, Any]) -> List[int]:
+                fallbacks: Dict[str, Any]) -> "Spoken":
     """Render one chunk; when the backend fails and names a ``fallback`` engine that is installed, render this
     chunk with that engine instead and say so in one plain line."""
     try:
-        return backend.render_chunk(turns, voices, wav, rate)
+        return _spoken(backend.render_chunk(turns, voices, wav, rate), backend)
     except backends.BackendError as exc:
         name = getattr(backend, "fallback", None)
         if not name:
@@ -100,7 +112,7 @@ def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str
         print("%s failed (%s); using %s for this part." % (backend.label, str(exc).rstrip("."), fb.label),
               file=sys.stderr)
         try:
-            return fb.render_chunk(turns, fb_voices, wav, rate)
+            return _spoken(fb.render_chunk(turns, fb_voices, wav, rate), fb)
         except backends.BackendError as exc2:
             raise RenderError(str(exc2))
 
@@ -162,6 +174,10 @@ def run(args: argparse.Namespace) -> int:
             raise RenderError("no speaking-speed setting for %s" % exc)
         except backends.BackendError as exc:
             raise RenderError(str(exc))
+        try:
+            getattr(backend, "preflight", lambda: None)()  # a known problem (no Gemini key) stops before any chunk
+        except backends.BackendError as exc:
+            raise RenderError(str(exc))
         assemble.require_ffmpeg()
         try:
             wpm = th["wpm"][args.backend][language]
@@ -169,7 +185,10 @@ def run(args: argparse.Namespace) -> int:
             raise RenderError("backend '%s' has no speaking-speed setting for language '%s'"
                               % (args.backend, language))
         max_s = th["geminiChunkMinutes"] * 60 if args.backend == "gemini" else None
-        chunks = chunking.chunk(episode, max_s, wpm)
+        # An engine whose turn timings are only estimates is never sliced, so it gets one segment per chunk and
+        # every chapter starts at a chunk boundary.
+        chunks = chunking.chunk(episode, max_s, wpm,
+                                one_segment_per_chunk=getattr(backend, "turn_timing", "exact") == "chunk")
         voices = backend.voices(episode)
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
@@ -181,7 +200,8 @@ def run(args: argparse.Namespace) -> int:
                 turns = [t for _, t in ch]
                 durations = speak_chunk(backend, turns, voices, str(wav), int(th["sampleRate"]),
                                         episode, th, language, fallbacks)
-                rendered.append({"wav": str(wav), "turns": ch, "durationsMs": durations})
+                rendered.append({"wav": str(wav), "turns": ch, "durationsMs": durations,
+                                 "timing": durations.timing})
             mp3 = out / "episode.mp3"
             result = assemble.assemble(rendered, episode, th, mp3)
         chapters = result["chapters"]

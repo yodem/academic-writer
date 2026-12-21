@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Fill the exact Trove page into a podcast's show notes.
 
-Usage: locate.py <show-notes.md> --evidence <evidence.json> [--pages-dir DIR] [--aw CMD] [--run ID]
+Usage: locate.py <show-notes.md> --evidence <evidence.json> [--pages-dir DIR] [--aw PATH-OR-CMD] [--run ID]
                  [--project-dir P] [--data-dir D]
 
 render.py writes one `<!-- locate -->` line after each quoted passage. For each one this finds the quote
 on the pages of its source and writes `Trove: <sourceId>, page <N>`, or a flag when the quote is not there.
 Pages come from `--pages-dir/<sourceId>.json` (the shape `aw library read` prints) or from `aw library read`.
+`aw` is the plugin's own bin/aw (two folders above this script) unless --aw names another one: a path to an
+aw file (which may contain spaces) or a command line.
 Running it again on a filled file changes nothing. Prints {"placed": n, "flagged": m}.
 Exit codes: 0 done (flags are visible in the file), 1 could not read or write something.
 """
@@ -16,6 +18,7 @@ import argparse
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import unicodedata
@@ -46,6 +49,34 @@ class LocateError(Exception):
     pass
 
 
+def bundled_aw() -> Path:
+    """The plugin's own aw: scripts/podcast/locate.py -> <plugin root>/bin/aw."""
+    return Path(__file__).resolve().parent.parent.parent / "bin" / "aw"
+
+
+def _is_node_script(path: Path) -> bool:
+    if path.suffix in (".js", ".mjs", ".cjs"):
+        return True
+    try:
+        with open(str(path), "r", encoding="utf-8", errors="replace") as fh:
+            return "node" in fh.readline()
+    except OSError:
+        return False
+
+
+def aw_command(aw: Optional[str] = None) -> List[str]:
+    """The aw command as an argument list. No --aw: the bundled bin/aw. An --aw naming an existing file is used
+    the same way (so a path with spaces works); any other --aw is split like a shell command line. A node
+    script is run through node, because a Windows checkout loses its executable bit."""
+    target = Path(aw).expanduser() if aw else bundled_aw()
+    if aw and not target.is_file():
+        return shlex.split(aw)
+    node = shutil.which("node")
+    if node and _is_node_script(target):
+        return [node, str(target)]
+    return [str(target)]
+
+
 def load_pages(source_id: str, args: argparse.Namespace) -> List[Dict[str, Any]]:
     if args.pages_dir:
         path = Path(args.pages_dir) / (source_id + ".json")
@@ -54,7 +85,7 @@ def load_pages(source_id: str, args: argparse.Namespace) -> List[Dict[str, Any]]
         except (OSError, ValueError):
             raise LocateError("could not read the pages file for %s" % source_id)
     else:
-        cmd = shlex.split(args.aw) + ["library", "read", "--source", source_id, "--all"]
+        cmd = aw_command(args.aw) + ["library", "read", "--source", source_id, "--all"]
         if args.run:
             cmd += ["--run", args.run]
         if args.project_dir:
@@ -120,7 +151,8 @@ def run(args: argparse.Namespace) -> int:
                 placed += 1
             lines[i] = "  " + result
         if todo:
-            Path(args.notes).write_text("\n".join(lines), encoding="utf-8", newline="")
+            with open(args.notes, "w", encoding="utf-8", newline="") as fh:
+                fh.write("\n".join(lines))
     except (LocateError, OSError) as exc:
         print("Could not finish: %s." % exc, file=sys.stderr)
         return 1
@@ -133,7 +165,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("notes")
     ap.add_argument("--evidence", required=True)
     ap.add_argument("--pages-dir")
-    ap.add_argument("--aw", default="aw")
+    ap.add_argument("--aw", help="path to an aw file or a command line (default: the plugin's bin/aw)")
     ap.add_argument("--run")
     ap.add_argument("--project-dir")
     ap.add_argument("--data-dir")

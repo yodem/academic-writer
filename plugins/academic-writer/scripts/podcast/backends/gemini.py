@@ -14,12 +14,24 @@ from workers import wcommon
 
 class Backend(wcommon.EngineBackend):
     name = "gemini"
+    turn_timing = "chunk"   # one audio per chunk: per-turn durations are estimates, so the audio is never sliced
     label = "Gemini"
     cloud = True
     service = "Google (Gemini)"
     fallback = "bluetts"
     worker = "gemini_worker.py"
     error = BackendError
+
+    def preflight(self) -> None:
+        if not wcommon.google_api_key():
+            raise BackendError("Gemini needs a Google API key, and none is set. Run /academic-writer:setup to add "
+                               "one, or pick another voice engine.")
+
+    def child_env(self, env: Dict[str, str]) -> Dict[str, str]:
+        """Only the Gemini worker gets the key, under the name the Google library reads."""
+        env = super().child_env(env)
+        env["GOOGLE_API_KEY"] = wcommon.google_api_key()
+        return env
 
     def render_chunk(self, turns: List[Dict[str, Any]], voices: Dict[str, str],
                      out_wav_path: str, sample_rate: int) -> List[int]:

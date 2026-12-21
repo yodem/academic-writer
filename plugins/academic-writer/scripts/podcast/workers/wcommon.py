@@ -71,6 +71,21 @@ def write_result(job: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
         json.dump(payload, fh, ensure_ascii=False)
 
 
+KEY_VARS = ("GOOGLE_API_KEY", "GEMINI_API_KEY")
+
+
+def google_api_key(env: Optional[Mapping[str, str]] = None) -> str:
+    """The Gemini key the plugin holds, found the way the rest of the plugin finds it: GOOGLE_API_KEY (the
+    session-env hook exports the plugin's own setting under that name), else the author's GEMINI_API_KEY
+    (src/cli/src/library/install.ts). Trimmed; "" when there is none. No file is read."""
+    env = os.environ if env is None else env
+    for name in KEY_VARS:
+        value = (env.get(name) or "").strip()
+        if value:
+            return value
+    return ""
+
+
 def scrub(message: str) -> str:
     """Never let an API key reach a log or a result file."""
     key = os.environ.get("GOOGLE_API_KEY")
@@ -211,6 +226,7 @@ class EngineBackend:
     name = ""
     label = ""
     cloud = False
+    turn_timing = "exact"   # "chunk" when the engine gives one audio per chunk and the turn lengths are estimates
     service = ""            # shown in the cloud notice, e.g. "Google (Gemini)"
     fallback: Optional[str] = None   # backend name render.py may switch to when a chunk fails
     worker = ""             # file name under workers/
@@ -246,6 +262,16 @@ class EngineBackend:
     def installed(self) -> bool:
         return is_installed(self.name)
 
+    def preflight(self) -> None:
+        """Called by render.py before any chunk is rendered: raise ``self.error`` in plain words when this engine
+        cannot run for a reason that is known up front (a missing key). The default has nothing to check."""
+
+    def child_env(self, env: Dict[str, str]) -> Dict[str, str]:
+        """The worker's environment: a copy of ours with no API key in it. An engine that needs a key adds it."""
+        for name in KEY_VARS:
+            env.pop(name, None)
+        return env
+
     def _invoke(self, job: Dict[str, Any]) -> Dict[str, Any]:
         """Run the engine's worker with its own venv's Python; return the parsed result file."""
         try:
@@ -263,6 +289,7 @@ class EngineBackend:
         env = dict(os.environ)
         env["HF_HOME"] = str(home / "hf")
         env["PYTHONIOENCODING"] = "utf-8"
+        env = self.child_env(env)
         try:
             proc = subprocess.run([str(py), str(WORKERS_DIR / self.worker), job_path], env=env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)

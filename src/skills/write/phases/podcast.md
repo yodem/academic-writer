@@ -15,6 +15,10 @@ Make a spoken episode from the author's own Trove sources: two hosts in a dialog
 
 Read `${CLAUDE_SKILL_DIR}/references/podcast-craft.md` once before Step 4. The project folder is the session's working directory. Work in `podcasts/<slug>/`, where `<slug>` is a short lowercase English name made of letters, digits and hyphens. Tell the author the slug.
 
+## First: which route
+
+If `--nlm` is given, take the NotebookLM route and nothing else from this section on: it needs only Step 1 (Sources), Step 2 (Evidence) and Step 3 (Outline), then the steps in "## NotebookLM route" at the end. Skip Engine choice, Install and tools (no voice engine, no ffmpeg check, no install) and the Gemini and Edge cloud notice. Instead say one line to the author: "NotebookLM is Google's service: your sources and the outline are sent to Google NotebookLM." In Step 3, leave out the word-count command (it needs a plugin voice engine). Without `--nlm`, carry on below.
+
 ## Engine choice
 
 1. Read `.academic-helper/profile.md`. If it has a `## Podcast` section with a ```json block, such as `{"draftBackend": "bluetts", "finalBackend": "gemini"}`, those names are the author's standing choice.
@@ -66,7 +70,7 @@ Read the evidence file. It holds only passages whose quotations matched the sour
 
 ## Step 3: Outline
 
-From the evidence, write an outline of 4 to 7 segments. For each segment give: a title, the passage ids whose quotes it will use, and one line on what it says. Add two short lists: where the sources disagree, and what the sources do not settle. Work out the target size: the target number of words is the minutes times the words per minute for the chosen engine and language:
+From the evidence, write an outline of 4 to 7 segments. For each segment give: a title, the passage ids whose quotes it will use, and one line on what it says. Add two short lists: where the sources disagree, and what the sources do not settle. Work out the target size (not with `--nlm`): the target number of words is the minutes times the words per minute for the chosen engine and language:
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys;t=json.load(open(sys.argv[1]))['podcast'];print(t['wpm'][sys.argv[2]][sys.argv[3]])" "${CLAUDE_PLUGIN_ROOT}/thresholds.json" <engine> <he|en>
@@ -122,13 +126,13 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/
 Say the cloud notice from Engine choice first, if it applies. Exit codes:
 
 - `0`: done.
-- `2`: the audit gate refused (a claim turn is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.
+- `2`: the audit gate refused (some turn, of any kind, is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.
 - Anything else: report the message in plain words and offer to try another engine.
 
 When the render is done, fill the exact Trove pages into the show notes. The script writes `id:page` for each quote, or a flag where it could not find the page:
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/locate.py" "podcasts/<slug>/show-notes.md" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json"
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/locate.py" "podcasts/<slug>/show-notes.md" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" --aw "${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD"
 ```
 
 ## Output

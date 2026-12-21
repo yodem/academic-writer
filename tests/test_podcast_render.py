@@ -56,6 +56,18 @@ def test_gate_refuses_missing_audit(tmp_path):
     assert first["id"] in r.stderr
 
 
+def test_gate_refuses_a_failed_framing_turn(tmp_path):
+    ep = load("episode-en.json")
+    framing = next(t for s in ep["segments"] for t in s["turns"] if t["kind"] == "framing")
+    assert not framing.get("claims")
+    framing["audit"] = {"status": "fail", "note": "states a fact with no source", "by": "podcast-auditor"}
+    path = tmp_path / "ep.json"
+    path.write_text(json.dumps(ep), encoding="utf-8")
+    r = render(path, tmp_path / "o")
+    assert r.returncode == 2 and framing["id"] in r.stderr
+    assert not (tmp_path / "o").exists()
+
+
 def test_no_flag_skips_the_gate(tmp_path):
     r = render(FIX / "episode-he.json", tmp_path / "o", "--final")
     assert r.returncode == 2 and "t5" in r.stderr
@@ -197,3 +209,109 @@ def test_end_to_end_fake(tmp_path):
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", str(out / "episode.mp3")],
                            capture_output=True, text=True)
     assert "CHAPTER" in probe.stdout
+
+
+# ---- engines whose per-turn timings are estimates (Gemini) ---------------
+
+def _wav(path, sr, seconds):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(b"\x01\x00" * int(sr * seconds))
+
+
+def test_engine_timing_attributes():
+    assert backends.get("fake", THRESHOLDS, "en").turn_timing == "exact"
+    assert backends.get("gemini", THRESHOLDS, "en").turn_timing == "chunk"
+    for name in ("bluetts", "edge", "kokoro"):
+        assert getattr(backends.get(name, THRESHOLDS, "en" if name != "bluetts" else "he"), "turn_timing") == "exact"
+
+
+def test_chunk_timing_never_slices_and_chapters_sit_on_chunk_boundaries(tmp_path):
+    sr = 8000
+    a, b, c = tmp_path / "a.wav", tmp_path / "b.wav", tmp_path / "c.wav"
+    _wav(a, sr, 3)   # segment s1, three turns, one chunk
+    _wav(b, sr, 2)   # segment s2, first chunk
+    _wav(c, sr, 1)   # segment s2, second chunk
+    chunks = [
+        {"wav": str(a), "timing": "chunk", "durationsMs": [100, 900, 2000],
+         "turns": [("s1", {"speaker": "A"}), ("s1", {"speaker": "B"}), ("s1", {"speaker": "A"})]},
+        {"wav": str(b), "timing": "chunk", "durationsMs": [500, 1500],
+         "turns": [("s2", {"speaker": "A"}), ("s2", {"speaker": "B"})]},
+        {"wav": str(c), "timing": "chunk", "durationsMs": [1000], "turns": [("s2", {"speaker": "A"})]},
+    ]
+    pauses = {"speakerChange": 111, "sameSpeaker": 22, "segment": 3333}
+    out = tmp_path / "j.wav"
+    timings = assemble.join(chunks, pauses, sr, out, tmp_path)
+    # no turn pause inside a chunk: the whole chunk is 3 s, whatever the estimated durations say
+    assert timings[0] == {"segmentId": "s1", "startMs": 0, "endMs": 3000}
+    # the chapter of s2 starts at its first chunk, after one segment pause
+    assert timings[1]["segmentId"] == "s2" and timings[1]["startMs"] == 3000 + 3333
+    # a segment spanning two chunks is one chapter; between its chunks the turn-level pause applies
+    assert len(timings) == 2
+    assert timings[1]["endMs"] == 3000 + 3333 + 2000 + 111 + 1000  # B (end of b) -> A (start of c)
+    with wave.open(str(out), "rb") as w:
+        total_ms = w.getnframes() * 1000 // w.getframerate()
+    assert total_ms == timings[1]["endMs"]
+
+
+def test_chunk_timing_rejects_a_chunk_that_holds_two_segments(tmp_path):
+    sr = 8000
+    a = tmp_path / "a.wav"
+    _wav(a, sr, 2)
+    chunk = {"wav": str(a), "timing": "chunk", "durationsMs": [1000, 1000],
+             "turns": [("s1", {"speaker": "A"}), ("s2", {"speaker": "B"})]}
+    with pytest.raises(assemble.AssembleError):
+        assemble.join([chunk], {"speakerChange": 1, "sameSpeaker": 1, "segment": 1}, sr, tmp_path / "j.wav", tmp_path)
+
+
+def test_exact_timing_still_slices_and_pauses_inside_a_chunk(tmp_path):
+    sr = 8000
+    a = tmp_path / "a.wav"
+    _wav(a, sr, 2)
+    chunk = {"wav": str(a), "timing": "exact", "durationsMs": [1000, 1000],
+             "turns": [("s1", {"speaker": "A"}), ("s1", {"speaker": "B"})]}
+    t = assemble.join([chunk], {"speakerChange": 500, "sameSpeaker": 1, "segment": 1}, sr, tmp_path / "j.wav", tmp_path)
+    assert t == [{"segmentId": "s1", "startMs": 0, "endMs": 2500}]
+
+
+def test_one_segment_per_chunk_keeps_segments_apart():
+    ep = load("episode-en.json")
+    wpm = THRESHOLDS["wpm"]["gemini"]["en"]
+    packed = chunking.chunk(ep, 10 ** 6, wpm)
+    apart = chunking.chunk(ep, 10 ** 6, wpm, one_segment_per_chunk=True)
+    assert len(packed) == 1 and len(apart) == len(ep["segments"])
+    for ch in apart:
+        assert len({sid for sid, _ in ch}) == 1
+    assert flat(apart) == flat(packed)
+
+
+def test_speak_chunk_reports_the_timing_of_the_engine_that_spoke(tmp_path):
+    import render as render_mod
+    ep = load("episode-en.json")
+    fake = backends.get("fake", THRESHOLDS, "en")
+    turns = [t for s in ep["segments"] for t in s["turns"]][:2]
+    got = render_mod.speak_chunk(fake, turns, fake.voices(ep), str(tmp_path / "x.wav"), 8000, ep, THRESHOLDS, "en", {})
+    assert got.timing == "exact" and len(got) == 2
+    fake.turn_timing = "chunk"
+    got = render_mod.speak_chunk(fake, turns, fake.voices(ep), str(tmp_path / "y.wav"), 8000, ep, THRESHOLDS, "en", {})
+    assert got.timing == "chunk"
+
+
+@needs_ffmpeg
+def test_run_with_a_chunk_timing_engine_puts_chapters_on_chunk_boundaries(tmp_path, monkeypatch):
+    import render as render_mod
+    fake = pytest.importorskip("backends.fake")
+    monkeypatch.setattr(fake.Backend, "turn_timing", "chunk")
+    # the fake reports exact lengths, so the chunk length is the sum of its turns: no turn pause inside a chunk
+    out = tmp_path / "o"
+    args = render_mod.argparse.Namespace(episode=str(FIX / "episode-en.json"), backend="fake", out=str(out),
+                                         final=False, thresholds=None, evidence=None)
+    assert render_mod.run(args) == 0
+    ep = load("episode-en.json")
+    chapters = json.loads((out / "chapters.json").read_text(encoding="utf-8"))
+    assert [c["segmentId"] for c in chapters] == [s["id"] for s in ep["segments"]]
+    fk = backends.get("fake", THRESHOLDS, "en")
+    for c, seg in zip(chapters, ep["segments"]):
+        assert abs((c["endMs"] - c["startMs"]) - sum(fk.turn_ms(t) for t in seg["turns"])) <= 2

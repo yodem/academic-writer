@@ -85,6 +85,22 @@ def test_cloud_notice_names_both_companies(text):
     assert "Google" in notice and "Microsoft" in notice and "training" in notice
 
 
+def test_nlm_branches_before_engine_choice_install_and_notice(text):
+    first = text.index("## First: which route")
+    assert first < text.index("## Engine choice") < text.index("## Install and tools")
+    route = text[first:text.index("## Engine choice")]
+    assert "--nlm" in route and "Step 1" in route and "Step 2" in route and "Step 3" in route
+    for skipped in ("Engine choice", "Install and tools", "ffmpeg", "cloud notice"):
+        assert skipped.lower() in route.lower()
+    assert "NotebookLM" in route and "sent to Google" in route
+    assert "not with `--nlm`" in text[text.index("## Step 3"):text.index("## Step 4")]
+
+
+def test_locate_call_passes_the_plugins_aw_explicitly(text):
+    call = next(l for l in text.splitlines() if "locate.py" in l and "show-notes.md" in l)
+    assert '--aw "${CLAUDE_PLUGIN_ROOT}/bin/aw"' in call
+
+
 def test_output_folder_and_nlm_section(text):
     assert "podcasts/<slug>/" in text
     for name in ("episode.mp3", "episode.json", "show-notes.md", "chapters.json"):
@@ -182,6 +198,41 @@ def test_freeze_check_fails_when_a_claim_changes_or_a_turn_is_dropped(tmp_path):
         seg = next(s for s in ep["segments"] if any(t["kind"] == "claim" for t in s["turns"]))
         seg["turns"] = [t for t in seg["turns"] if t["kind"] != "claim"] or seg["turns"][:1]
     assert run_intent("freeze-check", *_episodes(tmp_path, drop)).returncode == 1
+
+
+def test_freeze_check_rejects_duplicate_turn_ids_in_either_file(tmp_path):
+    def dup(ep):
+        claim = _turns(ep, "claim")[0]
+        seg = next(s for s in ep["segments"] if claim in s["turns"])
+        seg["turns"].append(copy.deepcopy(claim))
+    before, after = _episodes(tmp_path, dup)
+    r = run_intent("freeze-check", before, after)  # duplicate in the after file
+    assert r.returncode == 1 and "same segment and turn id" in r.stderr and "after" in r.stderr
+    r = run_intent("freeze-check", after, before)  # duplicate in the before file
+    assert r.returncode == 1 and "same segment and turn id" in r.stderr and "before" in r.stderr
+
+
+def test_freeze_check_keys_on_segment_and_turn_id(tmp_path):
+    # the same turn id in two different segments is fine, and a changed one is still caught
+    def reuse(ep):
+        for n, seg in enumerate(ep["segments"]):
+            for i, t in enumerate(seg["turns"]):
+                t["id"] = "t%d" % i
+    before, after = _episodes(tmp_path, reuse)
+    r = run_intent("freeze-check", after, after)
+    assert r.returncode == 0, r.stderr
+
+
+def test_freeze_check_fails_when_a_claim_turn_appears_or_disappears(tmp_path):
+    def add(ep):
+        framing = _turns(ep, "framing")[0]
+        framing["kind"] = "claim"
+        framing["claims"] = [{"text": "x", "passages": ["p"]}]
+    before, after = _episodes(tmp_path, add)
+    r = run_intent("freeze-check", before, after)
+    assert r.returncode == 1 and "was added" in r.stderr
+    r = run_intent("freeze-check", after, before)
+    assert r.returncode == 1 and "removed" in r.stderr
 
 
 # ---- pronunciation -------------------------------------------------------

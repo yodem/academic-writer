@@ -19,4 +19,4 @@ A failed turn is **never deleted**. Deleting it would leave a hole in the dialog
 
 ## Rendering gate
 
-`render.py` refuses any claim turn whose audit status is not `pass`. No audio is produced for an episode that still holds a claim turn that is pending, failed or only rewritten.
+`render.py` refuses any turn, claim, framing or question, whose audit status is not `pass`. No audio is produced for an episode that still holds a turn that is pending, failed or only rewritten.

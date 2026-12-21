@@ -14,6 +14,7 @@ FADE_MS = 5
 
 class Backend:
     name = "fake"
+    turn_timing = "exact"
     cloud = False
 
     def __init__(self, thresholds: Dict[str, Any], language: str) -> None:

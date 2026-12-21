@@ -5,6 +5,8 @@ Interface (one per engine, a module in this package exposing a class named ``Bac
     class Backend:
         name: str            # registry name, e.g. "fake"
         cloud: bool          # True when text leaves the machine
+        turn_timing: str     # "exact": render_chunk's durations are measured, so the assembler slices at them;
+                             # "chunk": they are estimates (Gemini), so the chunk audio is never sliced
         def __init__(self, thresholds, language): ...
         def voices(self, episode) -> dict      # speaker id -> voice name
         def render_chunk(self, turns, voices, out_wav_path, sample_rate) -> list

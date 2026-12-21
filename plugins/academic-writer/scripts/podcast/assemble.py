@@ -56,7 +56,11 @@ def join(chunks: Sequence[Dict[str, Any]], pauses: Dict[str, int], sample_rate: 
          out_wav: Path, workdir: Path) -> List[Dict[str, Any]]:
     """Concatenate chunk audio with pauses into out_wav; return segment timings.
 
-    Each chunk is {"wav": path, "turns": [(segment_id, turn), ...], "durationsMs": [int, ...]}.
+    Each chunk is {"wav": path, "turns": [(segment_id, turn), ...], "durationsMs": [int, ...], "timing": "exact"}.
+    "timing" is the engine's turn_timing: with "exact" the audio is sliced at the per-turn durations and a
+    pause is put between turns; with "chunk" (the durations are estimates) the chunk audio is kept whole, with
+    no pause inside it, and a pause goes only between chunks. A chunk then holds one segment, so its chapter
+    starts at the chunk's start; a segment that spans several chunks starts at its first chunk.
     Returns [{"segmentId", "startMs", "endMs"}] in order (a segment's start is its first
     turn's start, so the pause before it is not part of it).
     """
@@ -70,6 +74,22 @@ def join(chunks: Sequence[Dict[str, Any]], pauses: Dict[str, int], sample_rate: 
         out.setframerate(sample_rate)
         for ch in chunks:
             pcm = _read_pcm(Path(ch["wav"]), sample_rate, workdir)
+            if ch.get("timing", "exact") == "chunk":
+                pairs = ch["turns"]
+                if len({p[0] for p in pairs}) != 1:
+                    raise AssembleError("a chunk with estimated timing must hold one segment only")
+                if prev is not None:
+                    gap = pause_ms(prev, pairs[0], pauses) * sample_rate // 1000
+                    out.writeframes(b"\x00" * (gap * frame_bytes))
+                    pos_frames += gap
+                start = pos_frames
+                out.writeframes(pcm)
+                pos_frames += len(pcm) // frame_bytes
+                if not segments or segments[-1]["segmentId"] != pairs[0][0]:
+                    segments.append({"segmentId": pairs[0][0], "startMs": start * 1000 // sample_rate})
+                segments[-1]["endMs"] = pos_frames * 1000 // sample_rate
+                prev = pairs[-1]
+                continue
             offset = 0
             n_turns = len(ch["turns"])
             for i, pair in enumerate(ch["turns"]):

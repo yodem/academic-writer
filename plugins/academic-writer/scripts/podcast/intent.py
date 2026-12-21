@@ -12,18 +12,23 @@ object with a "segments" list; a segment is a title string or an object with a "
 
 freeze-check compares two episode files and exits 1 when any claim turn (kind "claim") was added, removed
 or changed in its text or claims. Framing and question turns may change freely.
-Exit codes: 0 fine, 1 a claim turn changed (freeze-check), 2 bad arguments or unreadable input.
+Claim turns are matched on (segment id, turn id); a repeated key in either file is refused. Exit codes: 0 fine,
+1 a claim turn changed, was added or was removed, or a duplicate id (freeze-check), 2 bad arguments or unreadable input.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 class InputError(Exception):
     pass
+
+
+class DuplicateIdError(Exception):
+    """Two turns share a (segment id, turn id) key in one file: the comparison cannot be trusted."""
 
 
 def _load(path: str) -> Any:
@@ -63,20 +68,39 @@ def build_intent(topic: str, sources: Sequence[str], outline: Any, core: Optiona
     return {"thesis": topic.strip(), "coreTextSourceId": core_id, "moves": segment_titles(outline), "mustUse": ids}
 
 
-def claim_turns(episode: Any) -> Dict[str, Dict[str, Any]]:
-    out: Dict[str, Dict[str, Any]] = {}
+def claim_turns(episode: Any, label: str = "episode") -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """Claim turns keyed on (segment id, turn id). A repeated key is an error, so no entry is silently lost."""
+    out: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for seg in (episode.get("segments") or []) if isinstance(episode, dict) else []:
         for turn in seg.get("turns") or []:
             if turn.get("kind") == "claim":
-                out[str(turn.get("id"))] = {"text": turn.get("text"), "claims": turn.get("claims")}
+                key = (str(seg.get("id")), str(turn.get("id")))
+                if key in out:
+                    raise DuplicateIdError("the %s file has two claim turns with the same segment and turn id: %s/%s"
+                                     % (label, key[0], key[1]))
+                out[key] = {"text": turn.get("text"), "claims": turn.get("claims")}
     return out
 
 
+def _all_keys(episode: Any, label: str) -> None:
+    seen = set()
+    for seg in (episode.get("segments") or []) if isinstance(episode, dict) else []:
+        for turn in seg.get("turns") or []:
+            key = (str(seg.get("id")), str(turn.get("id")))
+            if key in seen:
+                raise DuplicateIdError("the %s file has two turns with the same segment and turn id: %s/%s"
+                                 % (label, key[0], key[1]))
+            seen.add(key)
+
+
 def freeze_diff(before: Any, after: Any) -> List[str]:
-    a, b = claim_turns(before), claim_turns(after)
-    problems = ["claim turn %s was removed or is no longer a claim" % tid for tid in a if tid not in b]
-    problems += ["claim turn %s was added" % tid for tid in b if tid not in a]
-    problems += ["claim turn %s changed" % tid for tid in a if tid in b and a[tid] != b[tid]]
+    _all_keys(before, "before")
+    _all_keys(after, "after")
+    a, b = claim_turns(before, "before"), claim_turns(after, "after")
+    name = "%s/%s"
+    problems = ["claim turn %s was removed or is no longer a claim" % (name % k) for k in a if k not in b]
+    problems += ["claim turn %s was added" % (name % k) for k in b if k not in a]
+    problems += ["claim turn %s changed" % (name % k) for k in a if k in b and a[k] != b[k]]
     return problems
 
 
@@ -108,6 +132,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except InputError as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 2
+    except DuplicateIdError as exc:
+        print("FROZEN: %s" % exc, file=sys.stderr)
+        return 1
     if problems:
         for line in problems:
             print("FROZEN: " + line, file=sys.stderr)

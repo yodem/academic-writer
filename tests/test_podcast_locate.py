@@ -123,3 +123,41 @@ def test_missing_pages_file_is_an_io_error(tmp_path):
     notes = make_notes(tmp_path)
     out = run_locate(notes, FIX / "evidence.json", tmp_path / "nowhere")
     assert out.returncode == 1
+
+
+# ---- which aw it runs ----------------------------------------------------
+
+def test_default_aw_is_the_plugins_bundled_bin_aw():
+    cmd = locate.aw_command(None)
+    # scripts/podcast/locate.py -> <plugin root>/bin/aw, found from the script and not from PATH
+    assert cmd[-1] == str(PODCAST.parent.parent / "bin" / "aw")
+    assert cmd[-1] != "aw"
+    assert locate.bundled_aw() == PODCAST.parent.parent / "bin" / "aw"
+
+
+def test_aw_override_with_spaces_stays_one_argument(tmp_path):
+    folder = tmp_path / "my plugin"
+    folder.mkdir()
+    fake = folder / "aw"
+    fake.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    cmd = locate.aw_command(str(fake))
+    assert cmd[-1] == str(fake) and len(cmd) <= 2
+    assert locate.aw_command("node /x/aw --flag") == ["node", "/x/aw", "--flag"]
+
+
+def test_load_pages_runs_the_default_aw_as_an_argument_list(monkeypatch):
+    seen = {}
+
+    class Done:
+        stdout = b'{"pages": [{"trove_page": 3, "text": "hello"}]}'
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return Done()
+
+    monkeypatch.setattr(locate.subprocess, "run", fake_run)
+    args = locate.argparse.Namespace(pages_dir=None, aw=None, run=None, project_dir="a b", data_dir=None)
+    pages = locate.load_pages("src1", args)
+    assert pages == [{"page": 3, "text": "hello"}]
+    assert isinstance(seen["cmd"], list) and str(locate.bundled_aw()) in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("--project-dir") + 1] == "a b"

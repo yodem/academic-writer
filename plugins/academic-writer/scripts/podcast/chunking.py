@@ -15,10 +15,13 @@ def turn_seconds(turn: Dict[str, Any], wpm: float) -> float:
     return len(str(turn.get("text", "")).split()) / float(wpm) * 60.0
 
 
-def chunk(episode: Dict[str, Any], max_seconds: Optional[float], wpm: float) -> List[Chunk]:
+def chunk(episode: Dict[str, Any], max_seconds: Optional[float], wpm: float,
+          one_segment_per_chunk: bool = False) -> List[Chunk]:
     """Return the chunks for an episode.
 
     max_seconds=None means one chunk per segment (backends without a request-size limit).
+    one_segment_per_chunk keeps short segments apart too, so a chunk never holds two segments (an engine whose
+    turn timings are estimates cannot be cut inside a chunk, so each chapter must start a chunk).
     """
     chunks: List[Chunk] = []
     current: Chunk = []
@@ -46,7 +49,7 @@ def chunk(episode: Dict[str, Any], max_seconds: Optional[float], wpm: float) -> 
                 current.append(pair)
                 current_s += s
             flush()
-        elif current and current_s + seg_s > max_seconds:
+        elif current and (one_segment_per_chunk or current_s + seg_s > max_seconds):
             flush()
             current, current_s = list(pairs), seg_s
         else:

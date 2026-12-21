@@ -2,7 +2,8 @@
 """Gemini speech worker: one multi-speaker request for one chunk. Runs in the gemini engine's own venv.
 
 The google-genai package is imported only inside ``synthesize`` so the pure helpers here can be imported
-and tested without it. The key comes from GOOGLE_API_KEY in the environment only.
+and tested without it. The key arrives in this process's environment as GOOGLE_API_KEY: the Gemini backend resolves it the plugin's
+way and sets it for this child only.
 """
 from __future__ import annotations
 
