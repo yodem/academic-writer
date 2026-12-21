@@ -73,7 +73,7 @@ Read the evidence file. It holds only passages whose quotations matched the sour
 From the evidence, write an outline of 4 to 7 segments. For each segment give: a title, the passage ids whose quotes it will use, and one line on what it says. Add two short lists: where the sources disagree, and what the sources do not settle. Work out the target size (not with `--nlm`): the target number of words is the minutes times the words per minute for the chosen engine and language:
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys;t=json.load(open(sys.argv[1]))['podcast'];print(t['wpm'][sys.argv[2]][sys.argv[3]])" "${CLAUDE_PLUGIN_ROOT}/thresholds.json" <engine> <he|en>
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys;t=json.load(open(sys.argv[1], encoding='utf-8'))['podcast'];print(t['wpm'][sys.argv[2]][sys.argv[3]])" "${CLAUDE_PLUGIN_ROOT}/thresholds.json" <engine> <he|en>
 ```
 
 Show the outline and the target word count to the author and ask them to approve it with AskUserQuestion ("Approve this outline?" with "Approve", "Change it" and "Start over"). Do not write the script before they approve. Save the approved outline as `podcasts/<slug>/work/outline.json`.
@@ -91,7 +91,7 @@ Write `podcasts/<slug>/episode.json` following `${CLAUDE_SKILL_DIR}/references/p
 Check the file against the schema before you go on, and fix every error:
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys,jsonschema;jsonschema.validate(json.load(open(sys.argv[1])),json.load(open(sys.argv[2])));print('episode ok')" "podcasts/<slug>/episode.json" "${CLAUDE_SKILL_DIR}/references/podcast-episode.schema.json"
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys,jsonschema;jsonschema.validate(json.load(open(sys.argv[1], encoding='utf-8')),json.load(open(sys.argv[2], encoding='utf-8')));print('episode ok')" "podcasts/<slug>/episode.json" "${CLAUDE_SKILL_DIR}/references/podcast-episode.schema.json"
 ```
 
 ## Step 5: Audit gate

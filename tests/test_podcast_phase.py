@@ -114,6 +114,23 @@ def test_evidence_stays_apart_from_the_article(text):
     assert "work/.academic-helper/evidence.json" in text
 
 
+def test_inline_python_opens_text_files_as_utf8():
+    files = [PHASE] + sorted(REFS.glob("podcast-*.md"))
+    calls = []
+    for f in files:
+        for m in re.finditer(r"\bopen\(", f.read_text(encoding="utf-8")):
+            calls.append((f.name, m.start()))
+    assert calls, "expected inline open() calls in podcast.md"
+    for f in files:
+        body = f.read_text(encoding="utf-8")
+        for m in re.finditer(r"\bopen\(", body):
+            depth, i = 1, m.end()
+            while depth and i < len(body):
+                depth += {"(": 1, ")": -1}.get(body[i], 0)
+                i += 1
+            assert "encoding=" in body[m.start():i], f"{f.name}: {body[m.start():i]} has no encoding="
+
+
 def test_default_minutes_in_thresholds():
     assert isinstance(THRESHOLDS["defaultMinutes"], int) and THRESHOLDS["defaultMinutes"] > 0
 
