@@ -1,0 +1,142 @@
+{
+  "title": "מסע אל שולי הספר",
+  "slug": "margins-he",
+  "language": "he",
+  "format": "dialogue",
+  "sources": [
+    {
+      "id": "src-he-1",
+      "title": "מסע אל שוליים של ספר"
+    }
+  ],
+  "hosts": {
+    "A": {
+      "name": "נועה",
+      "role": "מגישה",
+      "gender": "female"
+    },
+    "B": {
+      "name": "אורי",
+      "role": "אורח",
+      "gender": "male"
+    }
+  },
+  "nlm": false,
+  "factChecked": true,
+  "segments": [
+    {
+      "id": "s1",
+      "title": "הקורא הראשון",
+      "turns": [
+        {
+          "id": "t1",
+          "speaker": "A",
+          "text": "היום נדבר על ההערות שקוראים השאירו בשולי הספרים.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t2",
+          "speaker": "B",
+          "text": "ומי היה הראשון לקרוא ספר?",
+          "kind": "question",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t3",
+          "speaker": "A",
+          "text": "לפי המקור, העורך הראשון של הספר היה גם הקורא הראשון שלו.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "העורך הראשון היה גם הקורא הראשון.",
+              "passages": [
+                "p-he-1"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t4",
+          "speaker": "B",
+          "text": "ואיך מבדילים בין ההערות לטקסט?",
+          "kind": "question",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "title": "מן כתב היד אל הדפוס",
+      "turns": [
+        {
+          "id": "t5",
+          "speaker": "A",
+          "text": "ההערות בשוליים נכתבו בדיו כהה יותר מן הטקסט.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "ההערות נכתבו בדיו כהה יותר.",
+              "passages": [
+                "p-he-2"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "fail",
+            "note": "The source says lighter ink, not darker."
+          }
+        },
+        {
+          "id": "t6",
+          "speaker": "B",
+          "text": "ומתי נכנסו ההערות לדפוס?",
+          "kind": "question",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t7",
+          "speaker": "A",
+          "text": "רק במאה התשע עשרה הפכו ההערות לחלק קבוע מן הדפוס.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "ההערות הפכו לחלק קבוע מן הדפוס במאה התשע עשרה.",
+              "passages": [
+                "p-he-3"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t8",
+          "speaker": "B",
+          "text": "תודה שהקשבתם לפרק הקצר הזה.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        }
+      ]
+    }
+  ]
+}
