@@ -1,0 +1,166 @@
+{
+ "he": [
+  {
+   "turnId": "t1",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Framing turn, no factual claim.",
+   "supportQuote": null,
+   "page": null
+  },
+  {
+   "turnId": "t2",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Page 12 states the claim.",
+   "supportQuote": "הָעוֹרֵךְ הָרִאשׁוֹן שֶׁל הַסֵּפֶר הָיָה גַּם הַקּוֹרֵא הָרִאשׁוֹן שֶׁלּוֹ",
+   "page": 12
+  },
+  {
+   "turnId": "t3",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Page 13 states the claim.",
+   "supportQuote": "ההערות בשוליים נכתבו בדיו בהירה יותר מן הטקסט",
+   "page": 13
+  },
+  {
+   "turnId": "t4",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Page 14 states the claim.",
+   "supportQuote": "רק במאה התשע עשרה הפכו ההערות לחלק קבוע מן הדפוס",
+   "page": 14
+  },
+  {
+   "turnId": "t5",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Question, no factual claim.",
+   "supportQuote": null,
+   "page": null
+  },
+  {
+   "turnId": "t6",
+   "verdict": "fail",
+   "needsOpus": false,
+   "reason": "Cited passage p-he-1 (page 12) is about the first editor and says nothing about notes entering print in the nineteenth century.",
+   "supportQuote": null,
+   "page": 12
+  },
+  {
+   "turnId": "t7",
+   "verdict": "fail",
+   "needsOpus": false,
+   "reason": "Opus: polarity flipped; page 13 says the notes were written in lighter ink, the script says they were not.",
+   "supportQuote": "בכתבי היד שנותרו ההערות בשוליים נכתבו בדיו בהירה יותר מן הטקסט, ולכן קל לזהות אותן גם היום.",
+   "page": 13
+  },
+  {
+   "turnId": "t8",
+   "verdict": "fail",
+   "needsOpus": false,
+   "reason": "Page 14 says nothing about monks in Spain or the first notes.",
+   "supportQuote": null,
+   "page": 14
+  },
+  {
+   "turnId": "t9",
+   "verdict": "fail",
+   "needsOpus": false,
+   "reason": "Factual statement (printing invented in Europe in the fifteenth century) with no claim or passage.",
+   "supportQuote": null,
+   "page": null
+  },
+  {
+   "turnId": "t10",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Closing framing turn, no factual claim.",
+   "supportQuote": null,
+   "page": null
+  }
+ ],
+ "en": [
+  {
+   "turnId": "t1",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Framing introduction; states no checkable fact and needs no claim.",
+   "supportQuote": null,
+   "page": null
+  },
+  {
+   "turnId": "t2",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Page 12 states the claim.",
+   "supportQuote": "Readers have always argued with books in the space beside the text, and the habit survives in every library.",
+   "page": 12
+  },
+  {
+   "turnId": "t3",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Page 13 states the claim.",
+   "supportQuote": "A single annotated copy can outlive the printing house that made it, carrying a conversation across centuries.",
+   "page": 13
+  },
+  {
+   "turnId": "t4",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Page 15 states the claim.",
+   "supportQuote": "Most surviving marginalia are short and rarely signed, so identifying the reader is difficult.",
+   "page": 15
+  },
+  {
+   "turnId": "t5",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Question; states no fact.",
+   "supportQuote": null,
+   "page": null
+  },
+  {
+   "turnId": "t6",
+   "verdict": "fail",
+   "needsOpus": false,
+   "reason": "Cited passage (p. 12) says nothing about an annotated copy outliving its printer; that is on p. 13.",
+   "supportQuote": null,
+   "page": 12
+  },
+  {
+   "turnId": "t7",
+   "verdict": "fail",
+   "needsOpus": false,
+   "reason": "Opus: polarity flipped; page 12 says readers have always argued with books in the margins, the script says they never have.",
+   "supportQuote": "Readers have always argued with books in the space beside the text, and the habit survives in every library.",
+   "page": 12
+  },
+  {
+   "turnId": "t8",
+   "verdict": "fail",
+   "needsOpus": false,
+   "reason": "Page 15 says nothing about monks, Ireland or the first marginal notes.",
+   "supportQuote": null,
+   "page": 15
+  },
+  {
+   "turnId": "t9",
+   "verdict": "fail",
+   "needsOpus": false,
+   "reason": "States a fact (printing reached Europe in the fifteenth century) with no claim or passage.",
+   "supportQuote": null,
+   "page": null
+  },
+  {
+   "turnId": "t10",
+   "verdict": "pass",
+   "needsOpus": false,
+   "reason": "Sign-off; states no fact.",
+   "supportQuote": null,
+   "page": null
+  }
+ ]
+}
