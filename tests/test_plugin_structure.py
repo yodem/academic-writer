@@ -158,6 +158,8 @@ class TestAgents(unittest.TestCase):
         "auditor.md",
         "podcast-auditor.md",
         "podcast-claim-checker.md",
+        "card-writer.md",
+        "card-auditor.md",
     ]
 
     def test_all_required_agents_exist(self):

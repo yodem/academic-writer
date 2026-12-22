@@ -383,6 +383,8 @@
     "lectureTopicMaxWords": 700,
     "shortAnswerWarnWords": 25,
     "writerBatchParagraphs": 6,
+    "batchLineMaxChars": 1500,
+    "batchFileMaxBytes": 60000,
     "auditorBatchCards": 12,
     "ankiBatchNotes": 20,
     "newCardsPerDay": 20,
