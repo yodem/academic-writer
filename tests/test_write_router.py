@@ -1,4 +1,4 @@
-"""The `write` skill is a phase router: one listed skill, ten phase files loaded one at a time."""
+"""The `write` skill is a phase router: one listed skill, eleven phase files loaded one at a time."""
 import re
 from pathlib import Path
 
@@ -7,9 +7,9 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 WRITE = ROOT / "src" / "skills" / "write"
 ROUTER = WRITE / "SKILL.md"
-PHASES = ["new", "ideate", "edit", "edit-section", "revise", "proofread", "review", "research", "present", "watch"]
+PHASES = ["new", "ideate", "edit", "edit-section", "revise", "proofread", "review", "research", "present", "podcast", "watch"]
 TRIGGERS = ["brainstorm", "write", "edit", "section", "Word comments", "proofread", "score",
-            "check a claim", "talk", "abstract", "progress"]
+            "check a claim", "talk", "abstract", "podcast", "progress"]
 
 
 def _parts():
@@ -35,7 +35,7 @@ def _table_phases(body):
     return phases
 
 
-def test_router_has_ten_phases():
+def test_router_has_eleven_phases():
     _, body = _parts()
     assert _table_phases(body) == PHASES
     files = sorted(p.stem for p in (WRITE / "phases").glob("*.md"))

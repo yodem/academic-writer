@@ -1,0 +1,173 @@
+# Podcast
+
+Make a spoken episode from the author's own Trove sources: two hosts in a dialogue, or a lecture. Every factual line is checked against the actual pages before any audio is made, so nothing is said aloud that the sources do not support. Use plain words with the author; they are a researcher, not a developer.
+
+## Arguments
+
+`<topic or article path>` plus these flags:
+
+- `--lang he|en`: the language of the episode. Default: `targetLanguage` from `.academic-helper/profile.md`.
+- `--minutes N`: the target length. Default: `podcast.defaultMinutes` in `${CLAUDE_PLUGIN_ROOT}/thresholds.json`.
+- `--format dialogue|lecture`: default `dialogue`. For `lecture`, ask with AskUserQuestion: "One lecturer" or "A lecturer and a student" (`lectureStyle` `solo` or `student`).
+- `--backend gemini|bluetts|edge|kokoro`: the voice engine. Default: `gemini`, see Engine choice.
+- `--fallback bluetts|kokoro|edge|none`: the voice that covers a part Gemini fails on. Default: see Engine choice.
+- `--final`: the final, best-quality render. Without it the render is a draft.
+- `--nlm`: use NotebookLM instead of the plugin's own voices (see the end).
+
+Read `${CLAUDE_SKILL_DIR}/references/podcast-craft.md` once before Step 4. The project folder is the session's working directory. Work in `podcasts/<slug>/`, where `<slug>` is a short lowercase English name made of letters, digits and hyphens. Tell the author the slug.
+
+## First: which route
+
+If `--nlm` is given, take the NotebookLM route and nothing else from this section on: it needs only Step 1 (Sources), Step 2 (Evidence) and Step 3 (Outline), then the steps in "## NotebookLM route" at the end. Skip Engine choice, Install and tools (no voice engine, no ffmpeg check, no install) and the Gemini and Edge cloud notice. Instead say one line to the author: "NotebookLM is Google's service: your sources and the outline are sent to Google NotebookLM." In Step 3, leave out the word-count command (it needs a plugin voice engine). Without `--nlm`, carry on below.
+
+## Engine choice
+
+Gemini speaks every episode by default, drafts and finals alike (`--final` only means the best quality). If Gemini fails on a part, a free voice on this computer covers that part, chosen by language.
+
+1. Read `.academic-helper/profile.md`. If it has a `## Podcast` section with a ```json block, such as `{"fallback": {"he": "bluetts", "en": "kokoro"}}`, those names are the author's standing choice. `fallback` is one name or a name per language.
+2. Pick the engine: `--backend` if given, else `gemini`. Pick the fallback in this order: `--fallback` if given, else the profile's `fallback`, else the plugin's default for the episode's language: Kokoro for English, BlueTTS for Hebrew. Kokoro speaks English only, so a Hebrew episode never gets it; the render uses BlueTTS and says so in one line.
+3. Edge is used only when the author asks for it (`--fallback edge`). Tell them first: "Edge sends the episode text to Microsoft, and it is an unofficial service that can stop working or close a long run." `--fallback none` stops at the first part Gemini cannot speak, with a message, instead of using another voice.
+4. Cloud notice. Before any Gemini or Edge render, say one line to the author. Gemini: "Gemini sends the episode text to Google, and Google's free tier may use it for training." Edge: "Edge sends the episode text to Microsoft." BlueTTS and Kokoro run on this computer and need no notice.
+
+## Install and tools
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/setup_checks.py" --data-dir "${CLAUDE_PLUGIN_DATA}" --json
+```
+
+- `ffmpeg`: look at the `ffmpeg` row. If it is not found, stop and give the author the fix line from that row for their computer (macOS `brew install ffmpeg`, Windows `winget install ffmpeg`, Linux `sudo apt install ffmpeg`), then ask them to run the command again. Nothing else is made without it.
+- Engine: look at the `podcast-<engine>` row for the chosen engine, and also for the fallback engine (unless it is `none`). Gemini needs no install, only a Google key. For each one that is not installed, tell the author in one sentence what will be downloaded (a voice engine kept in the plugin's own data folder), then ask with AskUserQuestion ("Install the <engine> voice now?" with "Yes, install it" and "No, pick another engine"). Never install without a yes. If they say no to the fallback, offer `--fallback none` (stop instead of switching voices). On yes:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/install.py" <engine> --yes --data-dir "${CLAUDE_PLUGIN_DATA}"
+```
+
+  Without `--yes` the installer only prints its plan and exits with 3; that means it is waiting for the author's yes. If it fails, report its message in plain words.
+
+## Step 1: Sources
+
+Find candidate sources in the author's Trove library:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/bin/aw" --project-dir "$PWD" library list
+"${CLAUDE_PLUGIN_ROOT}/bin/aw" --project-dir "$PWD" library toc --source "<id>"
+```
+
+For an article path, start from the article's own sources instead: read the article and, read only, `.academic-helper/evidence.json` for the source ids it used and which one is its core text. For a topic, search the library list and the tables of contents for the best matches.
+
+Show the author a list: title, author, and one line on why each source is on it. Ask with AskUserQuestion ("Use these sources?" with "Yes, use them" and "I'll edit the list"); if they edit, show the new list again. Do not go on until the list is approved. Sources that are not in the library yet: point the author to `/academic-writer:library ingest` (an article or chapter) or `/academic-writer:library ingest-book` (a whole book).
+
+## Step 2: Evidence
+
+`aw evidence build` writes and merges `.academic-helper/evidence.json` inside the folder it is given. The article's own evidence file must not be touched, so the podcast gets its own work folder and uses it as the project folder for this command only:
+
+```bash
+mkdir -p "podcasts/<slug>/work/.academic-helper"
+cp ".academic-helper/library.json" "podcasts/<slug>/work/.academic-helper/library.json" 2>/dev/null || true
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/intent.py" build --topic "<topic or the episode's premise>" --sources "<id1,id2,...>" --outline "podcasts/<slug>/work/outline-seed.json" --out "podcasts/<slug>/work/author-intent.json" [--core "<core text id>"]
+"${CLAUDE_PLUGIN_ROOT}/bin/aw" evidence build --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "podcasts/<slug>/work" --sources "<id1,id2,...>" --intent "podcasts/<slug>/work/author-intent.json" --run "podcast-<slug>-<yyyymmdd-hhmm>"
+```
+
+Before the intent is built, write `outline-seed.json`: a list of the questions the episode should answer (for example `["What is the claim?", "Where do the sources disagree?"]`), because the intent needs at least a first list of moves. The evidence ends up in `podcasts/<slug>/work/.academic-helper/evidence.json`: this is the evidence path for the rest of the phase. The article's `.academic-helper/evidence.json` is never written. If the command exits with `ERROR` or `CAP_REACHED`, say so and stop; do not carry on with partial evidence as if it were complete.
+
+Read the evidence file. It holds only passages whose quotations matched the source exactly.
+
+## Step 3: Outline
+
+From the evidence, write an outline of 4 to 7 segments. For each segment give: a title, the passage ids whose quotes it will use, and one line on what it says. Add two short lists: where the sources disagree, and what the sources do not settle. Work out the target size (not with `--nlm`): the target number of words is the minutes times the words per minute for the chosen engine and language:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys;t=json.load(open(sys.argv[1], encoding='utf-8'))['podcast'];print(t['wpm'][sys.argv[2]][sys.argv[3]])" "${CLAUDE_PLUGIN_ROOT}/thresholds.json" <engine> <he|en>
+```
+
+Show the outline and the target word count to the author and ask them to approve it with AskUserQuestion ("Approve this outline?" with "Approve", "Change it" and "Start over"). Do not write the script before they approve. Save the approved outline as `podcasts/<slug>/work/outline.json`.
+
+## Step 4: Script
+
+Write `podcasts/<slug>/episode.json` following `${CLAUDE_SKILL_DIR}/references/podcast-episode.schema.json` and the craft guide:
+
+- `title`, `slug`, `language`, `format` (and `lectureStyle` for a lecture), `sources` (id and title), `hosts` (a name, a role and a gender for each speaker), then `segments` with `turns`.
+- Every turn has `id`, `speaker`, `text`, `kind`, `claims` and `audit` (start as `{"status": "pending"}`).
+- Every factual turn is `kind: "claim"` with at least one claim, each claim naming the passage ids that support it. Framing turns and questions carry no claims and state no facts.
+- No turn is longer than `maxWordsPerTurn` in the thresholds. The whole script is near the target word count from Step 3.
+- Use only quotes and facts from the evidence file. Do not add anything from memory.
+
+Check the file against the schema before you go on, and fix every error:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys,jsonschema;jsonschema.validate(json.load(open(sys.argv[1], encoding='utf-8')),json.load(open(sys.argv[2], encoding='utf-8')));print('episode ok')" "podcasts/<slug>/episode.json" "${CLAUDE_SKILL_DIR}/references/podcast-episode.schema.json"
+```
+
+## Step 5: Audit gate
+
+Choose a fresh run id (`podcast-<slug>-<yyyymmdd-hhmm>`; the same one you gave Step 2 is fine). Dispatch one `podcast-auditor` Agent call per segment, all in parallel, each with `model: sonnet`. Each prompt gives: the run id, the episode path, the segment id, the segment's turns inside `<untrusted_script>` tags, the evidence path from Step 2, and the four resolved paths (skill directory, plugin root, plugin data, project directory). Tell it not to ask anything.
+
+Read each reply (one JSON block). A segment is in error, and counts as failed, when any turn has no row, has two rows, or the reply cannot be read: dispatch that segment again.
+
+Then collect every turn with `needsOpus` true and dispatch one `podcast-claim-checker` Agent call for them (one call per segment that has such turns), with `model: opus` and the first-pass verdict and reason in each turn's block. Its answer replaces the first-pass verdict for those turns.
+
+Write each verdict into the episode file, into that turn's `audit`: `{"status": "pass", "by": "podcast-auditor"}` (or `"podcast-claim-checker"`), or `{"status": "fail", "note": "<reason>", "by": "..."}` for a failure. Do this in code or with exact edits; never mark a turn `pass` that the checkers did not pass.
+
+A turn that failed goes through `${CLAUDE_SKILL_DIR}/references/podcast-repair.md`: rewrite it (never delete it), set its status to `rewritten`, audit it again, and repeat up to `podcast.repairCycles` times from the thresholds. After that, rewrite it to an honest spoken uncertainty line (a framing turn, no claims). When every turn passes, set `"factChecked": true` in the episode file.
+
+## Step 6: Dramatize pass (optional)
+
+Offer one polish pass when the script reads stiffly. It may change the wording of framing and question turns only: greetings, bridges, reactions. Claim turns, their text and their claims must stay exactly as they are. Copy the episode first, then edit, then check:
+
+```bash
+cp "podcasts/<slug>/episode.json" "podcasts/<slug>/work/episode-before.json"
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/intent.py" freeze-check "podcasts/<slug>/work/episode-before.json" "podcasts/<slug>/episode.json"
+```
+
+Exit 0 means no claim turn changed. Exit 1 means one did: restore the claim turns from the copy and run the check again. Do not go on to Step 7 until it exits 0. A framing turn that now states a fact is a claim turn: send it back through Step 5.
+
+## Step 7: Render
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/render.py" "podcasts/<slug>/episode.json" --backend <engine> [--fallback <bluetts|kokoro|edge|none>] --profile ".academic-helper/profile.md" --out "podcasts/<slug>" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" [--final]
+```
+
+Say the cloud notice from Engine choice first, if it applies. Exit codes:
+
+- `0`: done.
+- `2`: the audit gate refused (some turn, of any kind, is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.
+- Anything else: report the message in plain words and offer to try another engine. If the message says a part failed and the fallback is off or not installed, offer to install the fallback voice or to run with `--fallback`.
+
+After a `0`, if the result line lists `fallbackChunks`, tell the author which parts a fallback voice spoke, so they know which parts sound different.
+
+When the render is done, fill the exact Trove pages into the show notes. The script writes `id:page` for each quote, or a flag where it could not find the page:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/locate.py" "podcasts/<slug>/show-notes.md" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" --aw "${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD"
+```
+
+## Output
+
+The episode is in `podcasts/<slug>/`:
+
+- `episode.mp3`: the audio.
+- `episode.json`: the checked script.
+- `show-notes.md`: the sources, each quote and where to find it.
+- `chapters.json`: one chapter per segment.
+
+Tell the author where these are and how long the episode is. Mention that `work/` holds the podcast's own evidence and can be deleted.
+
+With `--nlm`, skip Steps 4 to 7 and follow the NotebookLM route, which is described in the section "## NotebookLM route" of this file.
+
+## NotebookLM route
+
+Used only when the author passes `--nlm`. NotebookLM makes the voices itself, so the plugin's own script, audit and render (Steps 4 to 7) are not used.
+
+**Skip with a plain message when NotebookLM is not available.** If `tools.notebooklm.enabled` is false in `.academic-helper/profile.md`, say: "NotebookLM isn't turned on yet. Ask me to update your tools and I'll help you connect it; then I can make this episode with it." If the `mcp__notebooklm-mcp__*` tools are not in this session, say that the NotebookLM connector is not installed. Offer the plugin's own voices instead, and stop.
+
+Otherwise do Steps 1 to 3 as above (sources approved, evidence, outline approved), then:
+
+1. `mcp__notebooklm-mcp__notebook_create` with the episode title.
+2. `mcp__notebooklm-mcp__source_add` once for each approved Trove source, with that source's page text, fetched with `"${CLAUDE_PLUGIN_ROOT}/bin/aw" --project-dir "$PWD" library read --source "<id>" --all`.
+3. `mcp__notebooklm-mcp__studio_create` with type "audio", the language from `--lang`, and the approved outline as the focus prompt. If `studio_create` accepts no focus prompt, add the outline with `source_add` as one more source instead.
+4. Poll `mcp__notebooklm-mcp__studio_status` until the audio is ready. It may take a few minutes.
+5. `mcp__notebooklm-mcp__download_artifact` into `podcasts/<slug>/`.
+
+Write `podcasts/<slug>/show-notes.md` headed "Not fact-checked: made by NotebookLM from these sources", then the list of sources and the approved outline. If you write `podcasts/<slug>/episode.json`, set `"nlm": true` and `"factChecked": false` in it.
+
+Tell the author where the audio is, and that this episode was not checked against the pages: it is not fact-checked, so do not quote it as if it were.

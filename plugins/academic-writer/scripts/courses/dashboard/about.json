@@ -1,5 +1,5 @@
 {
-  "version": "0.24.0",
+  "version": "0.25.0",
   "features": [
     {
       "id": "onboarding",
@@ -891,6 +891,30 @@
         {
           "id": "setup-checks-no-secrets",
           "name": "Gemini key presence only; never printed, nothing written or installed",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
+        }
+      ]
+    },
+    {
+      "id": "podcast",
+      "name_he": "פודקאסט מצוטט",
+      "description_he": "פרק אודיו עם ציטוטים מהמקורות שלך, שכל טענה בו נבדקה מול המקור.",
+      "command": "/academic-writer:write podcast",
+      "status": "partial",
+      "tested": "unit",
+      "subfeatures": [
+        {
+          "id": "podcast-audit-gate",
+          "name": "Every spoken claim is checked against its quoted passages before any audio is made",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "podcast-show-notes",
+          "name": "Show notes list each quote with its exact Trove page, or a flag when it cannot be placed",
           "status": "ok",
           "tested": "unit",
           "subfeatures": []

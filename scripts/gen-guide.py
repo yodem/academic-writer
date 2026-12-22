@@ -36,7 +36,7 @@ PREFIX = "/academic-writer:"
 # A router's phases are listed as "<router> <phase>".
 ORDER = [
     "setup intro", "setup", "setup init", "write new", "write revise", "write edit", "write edit-section",
-    "write proofread", "write review", "write research", "write ideate", "write present",
+    "write proofread", "write review", "write research", "write ideate", "write present", "write podcast",
     "write watch", "ocr",
     "ingest", "ingest-book", "library-eval", "setup voice", "setup health", "setup help",
 ]

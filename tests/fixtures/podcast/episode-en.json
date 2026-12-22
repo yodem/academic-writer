@@ -1,0 +1,141 @@
+{
+  "title": "The Margins of the Page",
+  "slug": "margins-of-the-page",
+  "language": "en",
+  "format": "dialogue",
+  "sources": [
+    {
+      "id": "src-en-1",
+      "title": "The Margins of the Page"
+    }
+  ],
+  "hosts": {
+    "A": {
+      "name": "Maya",
+      "role": "host",
+      "gender": "female"
+    },
+    "B": {
+      "name": "Daniel",
+      "role": "guest",
+      "gender": "male"
+    }
+  },
+  "nlm": false,
+  "factChecked": true,
+  "segments": [
+    {
+      "id": "s1",
+      "title": "Arguing with books",
+      "turns": [
+        {
+          "id": "t1",
+          "speaker": "A",
+          "text": "Today we look at what readers leave behind in the margins of books.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t2",
+          "speaker": "B",
+          "text": "Where does this habit begin?",
+          "kind": "question",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t3",
+          "speaker": "A",
+          "text": "According to the source, readers have always argued with books in the space beside the text.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Readers have always argued with books in the margins.",
+              "passages": [
+                "p-en-1"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t4",
+          "speaker": "B",
+          "text": "And do those arguments last?",
+          "kind": "question",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "title": "What survives",
+      "turns": [
+        {
+          "id": "t5",
+          "speaker": "A",
+          "text": "A single annotated copy can outlive the printing house that made it.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "An annotated copy can outlive its printer.",
+              "passages": [
+                "p-en-2"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t6",
+          "speaker": "B",
+          "text": "So we can read old conversations. Who wrote them?",
+          "kind": "question",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t7",
+          "speaker": "A",
+          "text": "Mostly we cannot tell, because most surviving marginalia are short and rarely signed.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Surviving marginalia are mostly short and unsigned.",
+              "passages": [
+                "p-en-3"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pass"
+          }
+        },
+        {
+          "id": "t8",
+          "speaker": "B",
+          "text": "Thank you for listening to this short episode.",
+          "kind": "framing",
+          "claims": [],
+          "audit": {
+            "status": "pass"
+          }
+        }
+      ]
+    }
+  ]
+}

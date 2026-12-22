@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Feature inventory for the academic-writer plugin. A checklist for future audits: each top-level feature lists its subfeatures, the source of truth, runtime status, and known issues. status: ok | partial | broken | missing. Regenerate/extend this file whenever features are added or removed.",
   "generatedAt": "2026-10-01T00:00:00Z",
-  "pluginVersion": "0.24.0",
+  "pluginVersion": "0.25.0",
   "features": [
     {
       "id": "onboarding",
@@ -1012,6 +1012,36 @@
       "name_he": "בדיקות הגדרה",
       "description_he": "בדיקה אחת, ללא התקנה, שמשרתת את הבדיקה, ההגדרה ולוח ההגדרה.",
       "notes": "Unit tests in tests/test_setup_checks.py and tests/e2e/dashboard/views-setup-about.test.mjs; the e2e suite renders the Setup page for the empty, home-unreachable and python-missing fixtures."
+    },
+    {
+      "id": "podcast",
+      "name": "Cited, fact-checked audio episodes from Trove sources (/academic-writer:write podcast)",
+      "sources": [
+        "src/skills/write/phases/podcast.md",
+        "src/scripts/podcast/render.py",
+        "src/scripts/podcast/locate.py",
+        "src/agents/podcast-auditor.md",
+        "src/agents/podcast-claim-checker.md"
+      ],
+      "status": "partial",
+      "tested": "unit",
+      "subfeatures": [
+        {
+          "id": "podcast-audit-gate",
+          "name": "Every spoken claim is checked against its quoted passages before any audio is made",
+          "status": "ok",
+          "tested": "unit"
+        },
+        {
+          "id": "podcast-show-notes",
+          "name": "Show notes list each quote with its exact Trove page, or a flag when it cannot be placed",
+          "status": "ok",
+          "tested": "unit"
+        }
+      ],
+      "notes": "The audio step needs ffmpeg; the unit tests use a fake voice engine and skip the audio tests when ffmpeg is missing.",
+      "name_he": "פודקאסט מצוטט",
+      "description_he": "פרק אודיו עם ציטוטים מהמקורות שלך, שכל טענה בו נבדקה מול המקור."
     }
   ]
 }

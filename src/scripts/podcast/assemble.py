@@ -1,0 +1,206 @@
+"""Join per-chunk WAV files into one episode: pauses, loudness, MP3 with chapters.
+
+WAV work uses the stdlib ``wave`` module; ffmpeg is used only to convert a WAV whose
+rate or channels differ, and for the final loudness-normalised MP3 with chapters.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+import wave
+from pathlib import Path
+from typing import Any, Dict, List, Sequence, Tuple
+
+
+class AssembleError(Exception):
+    pass
+
+
+def require_ffmpeg() -> None:
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        raise AssembleError("ffmpeg is not installed: see setup health")
+
+
+def _run(cmd: List[str]) -> None:
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        tail = exc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
+        raise AssembleError("ffmpeg failed: " + " | ".join(tail))
+
+
+def _run_capture(cmd: List[str]) -> str:
+    """Run a command and return its stderr text (ffmpeg prints the loudnorm report there)."""
+    try:
+        done = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        tail = exc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
+        raise AssembleError("ffmpeg failed: " + " | ".join(tail))
+    return done.stderr.decode("utf-8", "replace")
+
+
+def _measure(report: str) -> Any:
+    """The measured values from a loudnorm print_format=json report, or None when they cannot be read."""
+    start, end = report.rfind("{"), report.rfind("}")
+    if start < 0 or end < start:
+        return None
+    try:
+        data = json.loads(report[start:end + 1])
+        got = {k: float(data[k]) for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")}
+    except (ValueError, KeyError, TypeError):
+        return None
+    if any(v != v or v in (float("inf"), float("-inf")) for v in got.values()):
+        return None
+    return got
+
+
+def loudnorm_filter(joined: Path, loud: Dict[str, Any], sample_rate: int = 0) -> str:
+    """The -af filter for the final pass. Two-pass loudnorm: a first pass measures the joined audio, the second
+    uses those numbers (linear when the peak ceiling allows it; ffmpeg falls back to dynamic mode when it does
+    not, so the integrated target is still reached). An alimiter then holds the peak at the true-peak target minus
+    the encoder headroom (loudness.encoderHeadroomDb), because the MP3 encoder adds a little peak of its own.
+    The limiter is short (5 ms attack, 50 ms release) and does not re-normalise (level=false).
+    When the first pass cannot be read, a single loudnorm pass is used, followed by the same limiter."""
+    tp = float(loud["TP"])
+    base = "loudnorm=I=%s:TP=%s:LRA=%s" % (loud["I"], loud["TP"], loud["LRA"])
+    ceiling = 10 ** ((tp - float(loud["encoderHeadroomDb"])) / 20.0)
+    one = "alimiter=limit=%.6f:attack=5:release=50:level=false" % ceiling
+    # loudnorm works at 192 kHz: limit there (it sees inter-sample peaks), bring the audio to the output rate, and
+    # limit once more so the peaks the encoder receives are under the ceiling too.
+    limiter = "," + one + ((",aresample=%d," % sample_rate + one) if sample_rate else "")
+    try:
+        report = _run_capture(["ffmpeg", "-hide_banner", "-nostats", "-i", str(joined), "-af",
+                               base + ":print_format=json", "-f", "null", "-"])
+    except AssembleError:
+        report = ""
+    m = _measure(report)
+    if m is None:
+        return base + limiter
+    return (base + ":measured_I=%s:measured_TP=%s:measured_LRA=%s:measured_thresh=%s:offset=%s:linear=true"
+            % (m["input_i"], m["input_tp"], m["input_lra"], m["input_thresh"], m["target_offset"])) + limiter
+
+
+def _read_pcm(path: Path, sample_rate: int, workdir: Path) -> bytes:
+    """Mono 16-bit PCM at sample_rate; converts through ffmpeg when the file differs."""
+    with wave.open(str(path), "rb") as w:
+        ok = (w.getframerate() == sample_rate and w.getnchannels() == 1 and w.getsampwidth() == 2)
+        if ok:
+            return w.readframes(w.getnframes())
+    require_ffmpeg()
+    converted = workdir / (path.stem + ".conv.wav")
+    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", str(sample_rate),
+          "-c:a", "pcm_s16le", str(converted)])
+    with wave.open(str(converted), "rb") as w:
+        return w.readframes(w.getnframes())
+
+
+def pause_ms(prev: Tuple[str, Dict[str, Any]], cur: Tuple[str, Dict[str, Any]], pauses: Dict[str, int]) -> int:
+    if prev[0] != cur[0]:
+        return int(pauses["segment"])
+    if prev[1]["speaker"] != cur[1]["speaker"]:
+        return int(pauses["speakerChange"])
+    return int(pauses["sameSpeaker"])
+
+
+def join(chunks: Sequence[Dict[str, Any]], pauses: Dict[str, int], sample_rate: int,
+         out_wav: Path, workdir: Path) -> List[Dict[str, Any]]:
+    """Concatenate chunk audio with pauses into out_wav; return segment timings.
+
+    Each chunk is {"wav": path, "turns": [(segment_id, turn), ...], "durationsMs": [int, ...], "timing": "exact"}.
+    "timing" is the engine's turn_timing: with "exact" the audio is sliced at the per-turn durations and a
+    pause is put between turns; with "chunk" (the durations are estimates) the chunk audio is kept whole, with
+    no pause inside it, and a pause goes only between chunks. A chunk then holds one segment, so its chapter
+    starts at the chunk's start; a segment that spans several chunks starts at its first chunk.
+    Returns [{"segmentId", "startMs", "endMs"}] in order (a segment's start is its first
+    turn's start, so the pause before it is not part of it).
+    """
+    frame_bytes = 2
+    segments: List[Dict[str, Any]] = []
+    prev = None
+    pos_frames = 0
+    with wave.open(str(out_wav), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(sample_rate)
+        for ch in chunks:
+            pcm = _read_pcm(Path(ch["wav"]), sample_rate, workdir)
+            if ch.get("timing", "exact") == "chunk":
+                pairs = ch["turns"]
+                if len({p[0] for p in pairs}) != 1:
+                    raise AssembleError("a chunk with estimated timing must hold one segment only")
+                if prev is not None:
+                    gap = pause_ms(prev, pairs[0], pauses) * sample_rate // 1000
+                    out.writeframes(b"\x00" * (gap * frame_bytes))
+                    pos_frames += gap
+                start = pos_frames
+                out.writeframes(pcm)
+                pos_frames += len(pcm) // frame_bytes
+                if not segments or segments[-1]["segmentId"] != pairs[0][0]:
+                    segments.append({"segmentId": pairs[0][0], "startMs": start * 1000 // sample_rate})
+                segments[-1]["endMs"] = pos_frames * 1000 // sample_rate
+                prev = pairs[-1]
+                continue
+            offset = 0
+            n_turns = len(ch["turns"])
+            for i, pair in enumerate(ch["turns"]):
+                if i == n_turns - 1:
+                    piece = pcm[offset:]
+                else:
+                    size = ch["durationsMs"][i] * sample_rate // 1000 * frame_bytes
+                    piece = pcm[offset:offset + size]
+                offset += len(piece)
+                if prev is not None:
+                    gap = pause_ms(prev, pair, pauses) * sample_rate // 1000
+                    out.writeframes(b"\x00" * (gap * frame_bytes))
+                    pos_frames += gap
+                start = pos_frames
+                out.writeframes(piece)
+                pos_frames += len(piece) // frame_bytes
+                end = pos_frames
+                if not segments or segments[-1]["segmentId"] != pair[0]:
+                    segments.append({"segmentId": pair[0], "startMs": start * 1000 // sample_rate})
+                segments[-1]["endMs"] = end * 1000 // sample_rate
+                prev = pair
+    return segments
+
+
+def _meta_escape(text: str) -> str:
+    for ch in ("\\", "=", ";", "#", "\n"):
+        text = text.replace(ch, "\\" + ch)
+    return text
+
+
+def write_ffmetadata(path: Path, title: str, chapters: Sequence[Dict[str, Any]]) -> None:
+    lines = [";FFMETADATA1", "title=" + _meta_escape(title)]
+    for c in chapters:
+        lines += ["[CHAPTER]", "TIMEBASE=1/1000", "START=%d" % c["startMs"], "END=%d" % c["endMs"],
+                  "title=" + _meta_escape(c["title"])]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def assemble(chunks: Sequence[Dict[str, Any]], episode: Dict[str, Any], thresholds: Dict[str, Any],
+             out_mp3: Path) -> Dict[str, Any]:
+    """Build out_mp3 and return {"chapters": [...], "seconds": float}."""
+    require_ffmpeg()
+    sr = int(thresholds["sampleRate"])
+    loud = thresholds["loudness"]
+    titles = {s["id"]: s["title"] for s in episode["segments"]}
+    out_mp3.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(out_mp3.parent)) as td:
+        work = Path(td)
+        joined = work / "joined.wav"
+        timings = join(chunks, thresholds["pauseMs"], sr, joined, work)
+        chapters = [{"segmentId": t["segmentId"], "title": titles[t["segmentId"]],
+                     "startMs": t["startMs"], "endMs": t["endMs"]} for t in timings]
+        meta = work / "meta.txt"
+        write_ffmetadata(meta, episode["title"], chapters)
+        af = loudnorm_filter(joined, loud, sr)
+        _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(joined), "-i", str(meta),
+              "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1", "-af", af,
+              "-ac", "1", "-ar", str(sr), "-c:a", "libmp3lame", "-b:a", str(thresholds["mp3Bitrate"]),
+              "-id3v2_version", "3", str(out_mp3)])
+        with wave.open(str(joined), "rb") as w:
+            seconds = w.getnframes() / float(w.getframerate())
+    return {"chapters": chapters, "seconds": seconds}

@@ -110,14 +110,17 @@ def _workspace(tmp: Path, home: Path, folder: str, wtype: str, run: str, source:
 
 def _checks(tmp: Path, home, project, python: bool = True):
     """The real setup_checks.run_checks on a fake machine: every tool present, Python present or not."""
-    env = {"HOME": str(tmp / "machine"), "CLAUDE_PROJECT_DIR": str(project or tmp / "none")}
+    env = {"HOME": str(tmp / "machine"), "CLAUDE_PROJECT_DIR": str(project or tmp / "none"),
+           # the podcast voices are read from the fixture's own folder, empty: never the host's
+           "AW_PODCAST_HOME": str(tmp / "machine" / "podcast")}
     if home is not None:
         env["ACADEMIC_HOME"] = str(home)
 
     def which(cmd):
         if cmd in ("python3", "python", "py"):  # `py` is the Windows launcher candidate; absent on this machine
             return "/usr/bin/python3" if python and cmd != "py" else None
-        return None if cmd in ("nlm", "pilib") else f"/usr/bin/{cmd}"
+        # ffmpeg/ffprobe are stated absent (as in CI) so the Setup page is the same on every machine
+        return None if cmd in ("nlm", "pilib", "ffmpeg", "ffprobe") else f"/usr/bin/{cmd}"
 
     def run(cmd):
         if "-c" in cmd:

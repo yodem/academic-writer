@@ -51,6 +51,7 @@ This table is generated from the plugin itself, so it is always complete.
 | `/academic-writer:write research` | Check a claim or ask what the author's sources say, with verified quotations only |
 | `/academic-writer:write ideate` | Brainstorm: turn a vague topic into a sharp research question and save a research brief |
 | `/academic-writer:write present` | Turn a finished article into a talk outline, abstract with keywords, chapter proposal or study materials |
+| `/academic-writer:write podcast` | Turn a topic or article into a cited, fact-checked audio episode from the author's Trove sources |
 | `/academic-writer:write watch` | Show what Academic Writer is doing right now: current step, progress and anything rejected |
 | `/academic-writer:setup voice` | Build or update the voice profile: import old voice files, choose exemplar paragraphs, derive writing rules, sync to Trove (by name only) |
 | `/academic-writer:setup health` | Check that Academic Writer is ready: profile, tools, connections, Gemini key and past articles, with a plain fix for anything missing |

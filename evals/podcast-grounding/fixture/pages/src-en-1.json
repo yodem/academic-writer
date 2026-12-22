@@ -1,0 +1,18 @@
+{
+  "lookup_id": "src-en-1",
+  "pages": [
+    {
+      "trove_page": 12,
+      "text": "Marginalia are as old as the codex. Readers have always argued with books in the space beside the text, and the habit survives in every library."
+    },
+    {
+      "trove_page": 13,
+      "text": "The evidence is durable. A single annotated copy can outlive the printing house that made it, carrying a conversation across centuries."
+    },
+    {
+      "trove_page": 15,
+      "text": "Scholars should be cautious, however. Most surviving marginalia are short and rarely signed, so identifying the reader is difficult."
+    }
+  ],
+  "missing_pages": []
+}

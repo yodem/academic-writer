@@ -1,0 +1,68 @@
+{
+  "sources": [
+    {
+      "id": "src-he-1",
+      "title": "מסע אל שוליים של ספר",
+      "author": "דנה לוי-דוגמה",
+      "role": "secondary",
+      "isCoreText": true
+    },
+    {
+      "id": "src-en-1",
+      "title": "The Margins of the Page",
+      "author": "Alex Example",
+      "role": "secondary",
+      "isCoreText": true
+    }
+  ],
+  "passages": [
+    {
+      "id": "p-he-1",
+      "sourceId": "src-he-1",
+      "locator": "p. 12",
+      "quote": "העורך הראשון של הספר היה גם הקורא הראשון שלו",
+      "gloss": "The first editor of the book was also its first reader.",
+      "relevance": 3
+    },
+    {
+      "id": "p-he-2",
+      "sourceId": "src-he-1",
+      "locator": "p. 13",
+      "quote": "ההערות בשוליים נכתבו בדיו בהירה יותר מן הטקסט",
+      "gloss": "Marginal notes were written in lighter ink than the main text.",
+      "relevance": 2
+    },
+    {
+      "id": "p-he-3",
+      "sourceId": "src-he-1",
+      "locator": "p. 14",
+      "quote": "רק במאה התשע עשרה הפכו ההערות לחלק קבוע מן הדפוס",
+      "gloss": "Only in the nineteenth century did notes become a fixed part of print.",
+      "relevance": 2
+    },
+    {
+      "id": "p-en-1",
+      "sourceId": "src-en-1",
+      "locator": "p. 12",
+      "quote": "Readers have always argued with books in the space beside the text",
+      "gloss": "Readers argue with books in the margins.",
+      "relevance": 3
+    },
+    {
+      "id": "p-en-2",
+      "sourceId": "src-en-1",
+      "locator": "p. 13",
+      "quote": "A single annotated copy can outlive the printing house that made it",
+      "gloss": "An annotated copy can outlast its printer.",
+      "relevance": 2
+    },
+    {
+      "id": "p-en-3",
+      "sourceId": "src-en-1",
+      "locator": "p. 15",
+      "quote": "Most surviving marginalia are short and rarely signed",
+      "gloss": "Surviving marginalia are mostly short and unsigned.",
+      "relevance": 1
+    }
+  ]
+}
