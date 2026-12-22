@@ -52,8 +52,18 @@ def normalize_text(text: str) -> str:
     return _SPACES.sub(" ", text.lower()).strip()
 
 
+# How aw words its own time limits (src/cli/src/library/exec.ts and backends.ts).
+AW_TIMED_OUT = ("did not answer within", "took too long")
+
+
 class LocateError(Exception):
     pass
+
+
+def aw_limit_seconds() -> float:
+    """Longer than aw's own limit on one page read, so that aw gives up first and stops what it started."""
+    total = json.loads(procs.BUNDLED.read_text(encoding="utf-8"))["library"]["timeoutMs"]["readTotal"]
+    return total / 1000.0 + procs.limits()["awMarginSeconds"]
 
 
 def bundled_aw() -> Path:
@@ -95,7 +105,7 @@ def _aw_read(source_id: str, args: argparse.Namespace, first: int, last: int) ->
         cmd += ["--project-dir", args.project_dir]
     if args.data_dir:
         cmd += ["--data-dir", args.data_dir]
-    done = procs.run(cmd, total_s=procs.limits()["awSeconds"], check=True, text=False)
+    done = procs.run(cmd, total_s=aw_limit_seconds(), check=True, text=False)
     return json.loads(done.stdout.decode("utf-8"))
 
 
@@ -140,7 +150,9 @@ class AwPages:
         except procs.ProcTimeout as exc:  # never "no such page": stop and say so
             raise LocateError("reading the pages of %s with aw took longer than %s"
                               % (self.source_id, procs.duration(exc.seconds)))
-        except (OSError, ValueError, procs.ProcFailed):
+        except (OSError, ValueError, procs.ProcFailed) as exc:
+            if any(words in getattr(exc, "stderr", "") for words in AW_TIMED_OUT):  # aw's own limit: also never "no such page"
+                raise LocateError("reading the pages of %s took too long" % self.source_id)
             if first == last and self.worked:
                 self.absent.add(first)  # most likely past the end of the book
                 return

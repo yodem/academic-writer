@@ -425,6 +425,40 @@ def test_locate_timeout_is_a_plain_error_even_after_pages_were_read(monkeypatch)
     assert not source.absent
 
 
+def test_locate_waits_longer_than_aw_gives_itself(monkeypatch):
+    library = json.loads(procs.BUNDLED.read_text(encoding="utf-8"))["library"]["timeoutMs"]
+    # the margin covers the one Trove title lookup aw may make after the read
+    assert procs.limits()["awMarginSeconds"] * 1000 > library["primary"]
+    assert locate.aw_limit_seconds() * 1000 > library["readTotal"] + library["primary"]
+    given = []
+
+    def fake(cmd, **kw):
+        given.append(kw["total_s"])
+        raise procs.ProcTimeout("total", kw["total_s"])
+
+    monkeypatch.setattr(locate.procs, "run", fake)
+    source = locate.AwPages("s1", locate.argparse.Namespace(aw=None, run=None, project_dir=None, data_dir=None))
+    with pytest.raises(locate.LocateError):
+        source.fetch(3, 3)
+    assert given == [locate.aw_limit_seconds()]
+
+
+@pytest.mark.parametrize("message", [
+    "ERROR library: trove did not answer within 60000 ms",
+    "ERROR library: reading s1 from Trove took too long: gave up after 3 minutes and 9 trove calls",
+])
+def test_locate_never_takes_an_aw_timeout_for_a_missing_page(monkeypatch, message):
+    def gave_up(cmd, **kw):
+        raise procs.ProcFailed(4, message + "\n")
+
+    monkeypatch.setattr(locate.procs, "run", gave_up)
+    source = locate.AwPages("s1", locate.argparse.Namespace(aw=None, run=None, project_dir=None, data_dir=None))
+    source.worked = True
+    with pytest.raises(locate.LocateError, match="took too long"):
+        source.fetch(3, 3)
+    assert not source.absent
+
+
 def test_a_stuck_loudness_measurement_is_not_followed_by_an_encode(monkeypatch, tmp_path):
     def slow(cmd, **kw):
         raise procs.ProcTimeout("total", 600)

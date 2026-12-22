@@ -3,7 +3,7 @@ import { runCommand, type CommandScope } from './exec.ts';
 import { formatPageRanges, parseBanners } from './pages.ts';
 import { LibraryError, type BookInfo, type LibraryBackend, type PageText, type RawRead, type TocEntry, type TocResult } from './types.ts';
 
-export type BackendOptions = { command: string[]; env?: NodeJS.ProcessEnv; timeoutMs: number; /** Timeout of a whole-book read (`all`); defaults to timeoutMs. */ readAllTimeoutMs?: number; /** The project folder: the child runs there, not in the caller's directory. */ cwd?: string; /** Commands of one lookup that must stop together (the shadow worker). */ scope?: CommandScope };
+export type BackendOptions = { command: string[]; env?: NodeJS.ProcessEnv; timeoutMs: number; /** Timeout of a whole-book read (`all`); defaults to timeoutMs. */ readAllTimeoutMs?: number; /** Limit on all calls of one page read together; default thresholds.json library.timeoutMs.readTotal, never under the per-call limit. */ readTotalMs?: number; /** The same for a whole-book read (`all`); default library.timeoutMs.readAllTotal. */ readAllTotalMs?: number; /** The project folder: the child runs there, not in the caller's directory. */ cwd?: string; /** Commands of one lookup that must stop together (the shadow worker). */ scope?: CommandScope };
 const limits = thresholds.library;
 /** The last line of a read that Trove cut short: where the rest of the pages (or of a page too big for one call) starts. */
 const NEXT_LINE = /Next: trove items read (\S+) --pages (\S+?)(?: --part (\d+))?\s*$/u;
@@ -19,6 +19,12 @@ function parsePageSpec(spec: string): PageRange[] | undefined {
 const FIRST_BANNER = /^[─—-]{2}\s*Page\s+\d+\s*[─—-]{2}\s*$/mu;
 /** A guard on that loop, not a quality gate: a book never needs more than a few dozen calls. */
 const MAX_READ_CALLS = 200;
+
+function spokenTime(ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  const [count, unit] = seconds >= 120 ? [Math.round(seconds / 60), 'minute'] : [seconds, 'second'];
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
 
 /**
  * The ids an agent may write into a shell command line (source, lookup, paragraph, run, claim). Ids are checked here, where
@@ -140,6 +146,13 @@ export class TroveBackend implements LibraryBackend {
    */
   async read(book: string, pages: number[] | 'all'): Promise<RawRead> {
     const timeoutMs = pages === 'all' ? this.options.readAllTimeoutMs ?? this.options.timeoutMs : this.options.timeoutMs;
+    // One limit for all the calls together: each call may be quick enough while the read as a whole never ends.
+    const totalMs = pages === 'all'
+      ? this.options.readAllTotalMs ?? Math.max(limits.timeoutMs.readAllTotal, timeoutMs)
+      : this.options.readTotalMs ?? Math.max(limits.timeoutMs.readTotal, timeoutMs);
+    const started = performance.now();
+    const tooLong = (calls: number): LibraryError => new LibraryError('timeout',
+      `ERROR library: reading ${book} from Trove took too long: gave up after ${spokenTime(performance.now() - started)} and ${calls} trove call${calls === 1 ? '' : 's'}, so nothing is returned rather than only part of it`);
     const wanted = pages === 'all' ? undefined : new Set(pages);
     const lastWanted = pages === 'all' ? Infinity : Math.max(...pages);
     let args = pages === 'all' ? ['items', 'read', `${book}:all`] : ['items', 'read', book, '--pages', formatPageRanges(pages)];
@@ -150,7 +163,15 @@ export class TroveBackend implements LibraryBackend {
     for (let call = 0; ; call += 1) {
       if (call >= MAX_READ_CALLS) throw new LibraryError('too_large', `ERROR library: reading ${book} needed more than ${MAX_READ_CALLS} trove calls`);
       seen.add(args.join(' '));
-      let raw = await this.run(args, timeoutMs);
+      const left = totalMs - (performance.now() - started);
+      if (left <= 0) throw tooLong(call);
+      let raw: string;
+      try { raw = await this.run(args, Math.min(timeoutMs, Math.ceil(left))); }
+      catch (error) {
+        // The call got only what was left of the total: running out of that is the total's doing.
+        if (left < timeoutMs && error instanceof LibraryError && error.code === 'timeout') throw tooLong(call + 1);
+        throw error;
+      }
       const lines = raw.replace(/\s+$/u, '').split('\n');
       const lastLine = lines[lines.length - 1] ?? '';
       const next = lastLine.match(NEXT_LINE);
