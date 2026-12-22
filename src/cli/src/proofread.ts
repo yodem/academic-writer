@@ -44,7 +44,10 @@ export type ProofreadResult = { changes: Change[]; memo: string; proofed: string
 /** The replies already paid for, on disk until a run of this output folder is complete: a rerun of the same request does not pay again. */
 type Paid = <T>(request: unknown, call: () => Promise<T>, valid: (value: T) => boolean) => Promise<T>;
 function paidReplies(path: string): Paid {
-  const replies = new Map(jsonLines<{ key: string; value: unknown }>(path).map((row) => [row.key, row.value]));
+  const rows = jsonLines<unknown>(path);
+  const saved = rows.filter((row): row is { key: string; value: unknown } => isRecord(row) && typeof row.key === 'string');
+  if (saved.length < rows.length) process.stderr.write(`warning: ${path} has ${rows.length - saved.length} row(s) that are no saved reply, left out; what they held may be asked and paid for again\n`);
+  const replies = new Map(saved.map((row) => [row.key, row.value]));
   return async <T>(request: unknown, call: () => Promise<T>, valid: (value: T) => boolean): Promise<T> => {
     const key = createHash('sha256').update(JSON.stringify(request)).digest('hex');
     // a reply that is not valid is neither saved nor replayed

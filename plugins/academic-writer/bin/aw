@@ -42200,7 +42200,11 @@ function contractChange(change) {
   return { change_id: createHash("sha256").update(idSeed).digest("hex").slice(0, 12), stage, line: change.line, type, level: ["typo", "punctuation", "typography"].includes(type) ? "letter" : type === "word" ? "word" : "sentence", before: change.before, after: change.after, rationale: typeof change.rationale === "string" ? change.rationale : "Proofread suggestion; compare with the surrounding context.", meaningRisk: change.meaningRisk, ...change.mustCatch ? { mustCatch: true } : {}, ...applied !== void 0 ? { applied } : {}, ...skipReason ? { skipReason } : {}, ...typeof change.occurrence === "number" ? { occurrence: change.occurrence } : {} };
 }
 function paidReplies(path2) {
-  const replies = new Map(jsonLines(path2).map((row) => [row.key, row.value]));
+  const rows = jsonLines(path2);
+  const saved = rows.filter((row) => isRecord(row) && typeof row.key === "string");
+  if (saved.length < rows.length) process.stderr.write(`warning: ${path2} has ${rows.length - saved.length} row(s) that are no saved reply, left out; what they held may be asked and paid for again
+`);
+  const replies = new Map(saved.map((row) => [row.key, row.value]));
   return async (request, call, valid) => {
     const key = createHash("sha256").update(JSON.stringify(request)).digest("hex");
     if (replies.has(key) && valid(replies.get(key))) return replies.get(key);

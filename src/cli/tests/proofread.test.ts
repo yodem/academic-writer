@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { runProofread, __stubs } from '../src/proofread.js';
 import { __setTransport } from '../src/gemini.js';
 import { setPathArguments } from '../src/paths.js';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -233,4 +233,21 @@ test('a paid reply that is not valid is not saved, so a rerun asks again', async
     const result = await runProofread({ chunks: oneChunk, runId: 'bad-reply', out });
     assert.equal(result.changes[0]?.status, 'verified');
   });
+});
+
+test('a saved row that is no record with a text key is skipped with a warning, not fatal', async () => {
+  const out = paths();
+  writeFileSync(join(out, '.proofread-paid.jsonl'), 'null\n7\n"text"\n[]\n{"value":1}\n{"key":3,"value":1}\n');
+  __stubs({ mustCatch: async () => [], verify: async (changes) => changes.map((change) => ({ id: change.id, verdict: 'uphold' })), memo: async () => 'Memo' });
+  __setTransport(async () => ({ text: found, finishReason: 'STOP', usage: { in: 1, out: 1 } }));
+  const warnings: string[] = [];
+  const write = process.stderr.write;
+  process.stderr.write = ((text: string) => { warnings.push(String(text)); return true; }) as typeof process.stderr.write;
+  try {
+    await withKey(async () => {
+      const result = await runProofread({ chunks: oneChunk, runId: 'bad-rows', out });
+      assert.equal(result.changes[0]?.status, 'verified');
+    });
+  } finally { process.stderr.write = write; }
+  assert.match(warnings.join(''), /\.proofread-paid\.jsonl has 6 row\(s\)/);
 });
