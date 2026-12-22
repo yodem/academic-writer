@@ -78,11 +78,17 @@ class Anki:
     def deckNames(self):
         return list(self.decks)
 
+    def _deck(self, deck):
+        """The stored name of a deck: Anki ignores case in deck names."""
+        return next((name for name in self.decks if name.casefold() == deck.casefold()), None)
+
     def createDeck(self, deck):
-        parts = deck.split("::")
-        for i in range(len(parts)):
-            self.decks.setdefault("::".join(parts[:i + 1]), 1)
-        return list(self.decks).index(deck) + 1
+        name = None
+        for part in deck.split("::"):
+            wanted = f"{name}::{part}" if name else part
+            name = self._deck(wanted) or wanted
+            self.decks.setdefault(name, 1)
+        return list(self.decks).index(name) + 1
 
     def modelNames(self):
         return list(self.models)
@@ -159,7 +165,7 @@ class Anki:
 
     def _make(self, note, batch):
         model = self._model(note["modelName"])
-        if note["deckName"] not in self.decks:
+        if self._deck(note["deckName"]) is None:
             raise Exception(f"deck was not found: {note['deckName']}")
         fields = dict.fromkeys(model["fields"], "")
         for name, value in note["fields"].items():
@@ -189,7 +195,7 @@ class Anki:
         made, errors = [], []
         for note in notes:
             try:
-                made.append((note["deckName"], self._make(note, [m for _, m in made])))
+                made.append((self._deck(note["deckName"]) or note["deckName"], self._make(note, [m for _, m in made])))
             except Exception as exc:
                 errors.append(str(exc))
         if errors:
@@ -220,9 +226,9 @@ class Anki:
         return True
 
     def getDeckConfig(self, deck):
-        if deck not in self.decks:
+        if self._deck(deck) is None:
             return False
-        return copy.deepcopy(self.configs.get(self.decks[deck], self.configs[1]))
+        return copy.deepcopy(self.configs.get(self.decks[self._deck(deck)], self.configs[1]))
 
     def cloneDeckConfigId(self, name, cloneFrom="1"):
         if int(cloneFrom) not in self.configs:
@@ -232,10 +238,10 @@ class Anki:
         return new
 
     def setDeckConfigId(self, decks, configId):
-        if any(deck not in self.decks for deck in decks):
+        if any(self._deck(deck) is None for deck in decks):
             return False
         for deck in decks:
-            self.decks[deck] = int(configId)
+            self.decks[self._deck(deck)] = int(configId)
         return True
 
     def saveDeckConfig(self, config):

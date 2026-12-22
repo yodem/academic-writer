@@ -335,3 +335,21 @@ def test_a_left_out_point_can_be_taken_into_the_main_depth(course, tmp_path):
     made = deck.load(folder, "plan", 1)
     assert entry(made, "p14")["ideas"][0]["main"] is True
     assert made["gapCheck"]["causes"] == {"left-out-of-main": 1}
+
+
+def test_sentences_that_are_no_list_are_skipped(course, capsys, tmp_path):
+    _, args = course
+    path = tmp_path / "gaps.json"
+    path.write_text(json.dumps({"add": [{"para": "p16", "type": "claim", "sentences": 2, "gist": "g"}]}),
+                    encoding="utf-8")
+    assert plan.main(["add", *args, str(path)]) == 0
+    assert "p16: no such paragraph" in capsys.readouterr().out
+
+
+def test_show_reports_a_stale_lesson(course, capsys):
+    folder, args = course
+    made = deck.load(folder, "plan", 1)
+    made["paragraphs"] = [e for e in made["paragraphs"] if e["id"] != "p16"]
+    deck.save(folder, "plan", made, 1)
+    assert plan.main(["show", SLUG, *args[3:]]) == 1
+    assert "p16: missing from the plan" in capsys.readouterr().out

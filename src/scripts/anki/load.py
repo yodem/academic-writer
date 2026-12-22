@@ -340,15 +340,16 @@ def _preset(client: connect.Client, state: Dict[str, Any], decks: Sequence[str])
     """Give the decks of this course their own preset, so new cards come mixed. Only decks still on Default."""
     name = PRESET.format(state["title"])
     root = state["root"]
-    configs = {d: client.call("getDeckConfig", deck=d) for d in client.call("deckNames")
-               if d == root or d.startswith(root + "::")}
-    targets = [d for d in decks if configs[d]["id"] == DEFAULT_PRESET_ID]
+    # Anki ignores case in deck names
+    configs = {d.casefold(): client.call("getDeckConfig", deck=d) for d in client.call("deckNames")
+               if (d.casefold() + "::").startswith(root.casefold() + "::")}
+    targets = [d for d in decks if configs[d.casefold()]["id"] == DEFAULT_PRESET_ID]
     if not targets:
         return
     own = next((c["id"] for c in configs.values() if c["name"] == name and c["id"] != DEFAULT_PRESET_ID), None)
     created = own is None
     if created:
-        source = configs[root]["id"]
+        source = configs[root.casefold()]["id"]
         own = client.call("cloneDeckConfigId", name=name, cloneFrom=str(source))
         if not own:
             print("Anki could not make a deck preset for the course; the order of new cards was left as it is.")
@@ -406,12 +407,13 @@ def apply(client: connect.Client, folder: Path, slug: str, state: Dict[str, Any]
     added = updated = 0
     if new:
         tree = _tree([item["deck"] for item in new])
-        existing = client.call("deckNames")
+        existing = {name.casefold() for name in client.call("deckNames")}
         for name in tree:
-            if name not in existing:
+            if name.casefold() not in existing:
                 client.call("createDeck", deck=name)
         given = log.get("presetDecks", [])
-        fresh = [name for name in tree if name not in given]
+        # a deck the student already had keeps its preset
+        fresh = [name for name in tree if name not in given and name.casefold() not in existing]
         if fresh:
             _preset(client, state, fresh)
             log["presetDecks"] = sorted(set(given) | set(fresh))

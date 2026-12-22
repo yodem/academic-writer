@@ -286,7 +286,8 @@ def add(course_map: Dict[str, Any], pack: Dict[str, Any], made: Dict[str, Any],
                 done(ident, idea, "left-out-of-main", point.get("why"))
             continue
         ident = str(point.get("para"))
-        numbers = point.get("sentences") or []
+        numbers = point.get("sentences")
+        numbers = numbers if isinstance(numbers, list) else []
         if ident not in items or point.get("type") not in allowed or not str(point.get("gist") or "").strip() \
                 or not numbers or not all(type(n) is int and 1 <= n <= len(items[ident][1]["sentences"])
                                           for n in numbers):
@@ -407,8 +408,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             planned = [(n, _need(folder, "pack", n), made) for n, made in _others(folder).items()]
             if not planned:
                 raise deck.DeckError("no lesson has a plan yet")
-            print(render_course(planned))
-            return 0
+            course_map, others = _need(folder, "course"), _others(folder)
+            stale = {n: check(course_map, pack, made, others)[0] for n, pack, made in planned}
+            fine = [row for row in planned if not stale[row[0]]]
+            for n, problems in stale.items():
+                if problems:
+                    print(f"שיעור {n}: the plan does not fit the lesson's text, so it is not counted")
+                    print("\n".join(f"  {problem}" for problem in problems))
+            if fine:
+                print(render_course(fine))
+            return int(len(fine) != len(planned))
         pack = _need(folder, "pack", args.lesson)
         if args.cmd == "topics":
             if pack.get("lecture") is None:

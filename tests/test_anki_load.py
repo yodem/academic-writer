@@ -409,3 +409,19 @@ def test_wrong_field_list_stops_before_any_write(course, stub):
     stub.anki.actions.clear()
     code, out = course.run()
     assert code == 1 and "fields" in out and stub.anki.writes() == []
+
+
+def test_a_course_deck_in_another_letter_case_is_loaded(course, stub):
+    data = json.loads((course.folder / "course.json").read_text(encoding="utf-8"))
+    data["title"] = "River Ethics"
+    deck.save(course.folder, "course", data)
+    stub.anki.decks["river ethics"] = 1
+    course.load()
+    assert "River Ethics" not in stub.anki.decks
+
+
+def test_an_existing_root_deck_keeps_the_students_preset(course, stub):
+    stub.anki.decks[ROOT_DECK] = 1
+    course.load()
+    assert stub.anki.decks[ROOT_DECK] == 1
+    assert stub.anki.decks[LESSON] != 1

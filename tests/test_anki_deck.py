@@ -185,7 +185,7 @@ def test_merge_keeps_returned_ids_adds_new_and_reports_left_out():
     assert by_id[kept["id"]] == kept and report["unchanged"] == [kept["id"]]
     assert report["changed"] == [reworded["id"]] and by_id[reworded["id"]]["question"] == edited["question"]
     assert not deck.loadable(by_id[reworded["id"]])
-    assert by_id[reworded["id"]]["sources"][0]["text"] == reworded["sources"][0]["text"]
+    assert "text" not in by_id[reworded["id"]]["sources"][0]  # check.py run writes the quote again
     [added] = report["added"]
     assert deck.is_card_id(added, SLUG) and "verdict" not in by_id[added]
     assert left["id"] in report["leftOut"] and by_id[left["id"]] == left

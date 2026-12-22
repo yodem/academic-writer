@@ -182,7 +182,7 @@ def test_save_merges_batches_and_refuses_typed_quotes(run):
             path = run.tmp / f"b{i}.json"
             path.write_text(json.dumps({"cards": cards}), encoding="utf-8")
             names.append(str(path))
-        return run("save", *names, code=code)
+        return run("save", "--without-gap-check", *names, code=code)
 
     added = json.loads(save([card()], [card(question="q2")]))["added"]
     assert len(added) == 2 and [c["id"] for c in deck.load_cards(run.folder)] == added
@@ -200,7 +200,7 @@ def test_folder(run):
 def test_second_save_makes_no_copies(run):
     path = run.tmp / "b.json"
     path.write_text(json.dumps({"cards": [card(), card("e1")]}), encoding="utf-8")
-    first = json.loads(run("save", str(path)))["added"]
+    first = json.loads(run("save", "--without-gap-check", str(path)))["added"]
     path.write_text(json.dumps({"cards": [card(question="q2"), card("e1")]}), encoding="utf-8")
     second = json.loads(run("save", str(path)))
     assert second["added"] == [] and second["changed"] == [first[0]] and second["unchanged"] == [first[1]]
@@ -236,3 +236,44 @@ def test_save_waits_for_the_gap_check(run, capsys):
     deck.save(run.folder, "plan", stale, 1)
     run("save", str(path), code=1)
     run("save", "--without-gap-check", str(path))
+
+
+def _plan(run, gist="g"):
+    doc = {"version": 1, "course": SLUG, "lesson": 1, "paragraphs": [
+        {"id": "p16", "labels": [], "ideas": [{"id": "p16-a", "type": "claim", "sentences": [1], "gist": gist}]}]}
+    deck.save(run.folder, "plan", doc, 1)
+
+
+def _file(run, *cards):
+    path = run.tmp / "c.json"
+    path.write_text(json.dumps({"cards": list(cards)}), encoding="utf-8")
+    return str(path)
+
+
+def test_a_fresh_plan_of_a_checked_lesson_needs_its_gap_check_again(run):
+    path = _file(run, card())
+    run("save", path, code=1)  # no plan and no cards: nothing was ever gap checked
+    run("save", "--without-gap-check", path)
+    run("save", path)  # no plan, but the lesson has cards
+    deck.write_json(run.folder / "gaps-1.json", {"add": [], "runs": []})
+    _plan(run, "a later plan")
+    run("save", path, code=1)
+
+
+def test_an_idea_id_that_moved_to_other_text_gets_a_new_card(run):
+    first = json.loads(run("save", "--without-gap-check", _file(run, card())))["added"]
+    cards = deck.load_cards(run.folder)
+    sentence = run.pack["works"][0]["paragraphs"][1]["sentences"][0]
+    cards[0]["sources"][0].update(text=run.pack["works"][0]["paragraphs"][1]["text"], key=[sentence], lang="he", cite="c")
+    deck.save_cards(run.folder, SLUG, cards)
+    again = json.loads(run("save", "--without-gap-check", _file(run, card(question="q2"))))
+    assert again["changed"] == first and not again["added"]
+    cards = deck.load_cards(run.folder)  # check.py run writes the quote again after the change
+    cards[0]["sources"][0].update(text=run.pack["works"][0]["paragraphs"][1]["text"], key=[sentence], lang="he", cite="c")
+    deck.save_cards(run.folder, SLUG, cards)
+    pack = deck.load(run.folder, "pack", 1)
+    moved = pack["works"][0]["paragraphs"][1]
+    moved.update(sentences=["משפט אחר לגמרי."], text="משפט אחר לגמרי.")
+    deck.save(run.folder, "pack", pack, 1)
+    third = json.loads(run("save", "--without-gap-check", _file(run, card(question="q3"))))
+    assert len(third["added"]) == 1 and third["changed"] == []

@@ -12,7 +12,8 @@
 read and audit put the student's accepted rules (learn.py) at the top of what they write. read --plan shows the
 ideas of the course's depth only. A saved card whose idea already has a card takes that card's id.
 save refuses a lesson whose plan has not passed the gap check (plan.py add) as it is now. A lesson that already
-has cards from before the gap check existed is let through; --without-gap-check saves anyway.
+has cards from before the gap check existed is let through; --without-gap-check saves anyway. An idea's old
+card is reused only while it quotes the same text.
 
 One sentence per line. A long line is wrapped onto "(continued)" lines and a large batch is split into several
 files; the commands that write files print their names as a JSON list. All take --data-dir and --term.
@@ -270,19 +271,41 @@ def batches(folder: Path, number: int, audit: bool) -> List[List[str]]:
 
 
 def _unchecked_plan(folder: Path, number: int) -> bool:
+    """Whether a lesson's cards must wait: its plan was not gap checked as it is now. Only a lesson that has cards
+    and was never gap checked (an older course) is let through."""
     import plan  # late: it imports this module
-    made = deck.load(folder, "plan", number) if number else None
-    if not made or plan.gap_checked(made):
+    if not number:
         return False
-    return "gapCheck" in made or not any(card["lesson"] == number for card in deck.load_cards(folder))
+    made = deck.load(folder, "plan", number)
+    if made and plan.gap_checked(made):
+        return False
+    checked = bool(made) and ("gapCheck" in made or (folder / f"gaps-{number}.json").is_file())
+    return checked or not any(card["lesson"] == number for card in deck.load_cards(folder))
+
+
+def _same_source(folder: Path, old: dict, new: dict, packs: Dict[int, Optional[dict]]) -> bool:
+    """Whether the old card still quotes what the new one names. Paragraph ids move when a break changes."""
+    for source in new["sources"]:
+        at = source.get("lesson", new["lesson"])
+        if at not in packs:
+            packs[at] = deck.load(folder, "pack", at) if at else None
+        item = deck.pack_index(packs[at]).get(source["para"]) if packs[at] else None
+        numbers = source["sentences"]
+        if not item or not all(1 <= n <= len(item["sentences"]) for n in numbers):
+            return False
+        named = {item["sentences"][n - 1] for n in numbers}
+        if not any(set(o["key"]) == named and o["text"] == item["text"] if "text" in o and "key" in o
+                   else o["para"] == source["para"] and set(o["sentences"]) == set(numbers) for o in old["sources"]):
+            return False
+    return True
 
 
 def save(folder: Path, slug: str, number: int, files: Sequence[str],
          gate: bool = True) -> Tuple[List[str], Dict[str, List[str]]]:
     """(problems, merge report). Every batch is checked first; one wrong card and nothing is saved."""
     if gate and _unchecked_plan(folder, number):
-        return [f"Lesson {number}: the gap check has not read this plan yet, so no card was saved. Run it "
-                "(plan.py gaps, then plan.py add) and save again."], {}
+        return [f"Lesson {number}: the gap check has not read this lesson's plan as it is now (or there is no "
+                "plan), so no card was saved. Run it (plan.py gaps, then plan.py add) and save again."], {}
     course_map = _need(folder, "course")
     lesson = deck.lesson_of(course_map, number) if number else {}
     domain = deck.load_domain(lesson.get("domain") or course_map["domain"])
@@ -303,16 +326,20 @@ def save(folder: Path, slug: str, number: int, files: Sequence[str],
             new.append(card)
     if bad:
         return bad, {}
-    known: Dict[Tuple[int, str], str] = {}
+    known: Dict[Tuple[int, str], List[dict]] = {}
     for card in deck.load_cards(folder):
         if card.get("idea"):
-            known.setdefault((card["lesson"], card["idea"]), card["id"])
+            known.setdefault((card["lesson"], card["idea"]), []).append(card)
+    packs: Dict[int, Optional[dict]] = {}
     taken = {card["id"] for card in new if card.get("id")}
     for card in new:  # a second save of the same idea updates its card instead of copying it
-        found = known.get((card["lesson"], card.get("idea")))
-        if not card.get("id") and found and found not in taken:
-            card["id"] = found
-            taken.add(found)
+        if card.get("id"):
+            continue
+        for old in known.get((card["lesson"], card.get("idea")), []):
+            if old["id"] not in taken and _same_source(folder, old, card, packs):
+                card["id"] = old["id"]
+                taken.add(old["id"])
+                break
     try:
         cards, report = deck.merge(deck.load_cards(folder), new, slug, lesson=number)
     except deck.DeckError as exc:

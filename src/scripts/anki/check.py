@@ -237,18 +237,24 @@ FIXABLE = ("question", "short", "elaboration", "context", "chain", "link", "role
 REVIEW_LOG = "review-log.json"
 
 
-def _only_cleaned(old: Dict[str, Any], new: Dict[str, Any]) -> bool:
-    """Whether the two differ only by marks collect.tidy removes from the quoted text: same words, same card."""
+def _only_cleaned(old: Dict[str, Any], new: Dict[str, Any], stephanus: Sequence[str] = ()) -> bool:
+    """Whether the two differ only by marks collect.tidy removes from the quoted text: same words, same card.
+
+    stephanus names the paragraphs of works cited that way; only there may a bracketed number go."""
     def card(made: Dict[str, Any]) -> str:
         return deck.content_hash(dict(made, sources=[
             {k: v for k, v in s.items() if k not in deck.CODE_SOURCE_KEYS} for s in made["sources"]]))
 
-    def words(text: str) -> str:
-        return collect._key(collect.tidy(text, stephanus=True)[0])
+    def words(text: str) -> List[str]:
+        return re.findall(r"\w+", unicodedata.normalize("NFKD", text).lower())
+
+    def same(dirty: str, clean: str, numbered: bool) -> bool:
+        return words(collect.tidy(dirty, numbered, frozenset(words(clean)))[0]) == words(clean)
 
     return card(old) == card(new) and all(
-        a.get("lang") == b.get("lang") and words(a.get("text", "")) == words(b.get("text", ""))
-        and [words(s) for s in a.get("key", [])] == [words(s) for s in b.get("key", [])]
+        a.get("lang") == b.get("lang") and len(a.get("key", [])) == len(b.get("key", []))
+        and all(same(x, y, b.get("para") in stephanus) for x, y in
+                [(a.get("text", ""), b.get("text", ""))] + list(zip(a.get("key", []), b.get("key", []))))
         for a, b in zip(old["sources"], new["sources"]))
 
 
@@ -275,7 +281,10 @@ def run(folder: Path, slug: str, number: int, translate: bool) -> Dict[str, Any]
         passed = verdict.get("pass") and verdict.get("hash") == deck.content_hash(old)
         problems, warnings = check_card(card, course_map, packs, translate, lecturers)
         deck.record(card, "codeCheck", not problems, problems)
-        if passed and not problems and verdict["hash"] != deck.content_hash(card) and _only_cleaned(old, card):
+        numbered = [p["id"] for pack in packs.values() for work in pack["works"]
+                    if work["cite"]["style"] == "stephanus" for p in work["paragraphs"]]
+        if passed and not problems and verdict["hash"] != deck.content_hash(card) \
+                and _only_cleaned(old, card, numbered):
             deck.record(card, "verdict", True)
         report[card["id"]] = {"pass": not problems, "hash": card["codeCheck"]["hash"], "problems": problems,
                               "warnings": warnings}

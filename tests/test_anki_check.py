@@ -394,3 +394,29 @@ def test_ready_fixes_are_applied_and_read_again(tmp_path):
     assert check.run(folder, SLUG, 1, False)["cards"][ids[0]]["pass"]
     log = deck._read(folder / "review-log.json")["failed"]
     assert [r["id"] for r in log] == ids and log[0]["problems"] == ["wrong"]
+
+
+def test_changed_word_spacing_or_a_year_in_brackets_is_no_clean_up():
+    def made(text):
+        return {"sources": [{"para": "p16", "sentences": [1], "text": text, "key": [text], "lang": "en"}]}
+
+    for before, after in (("He is a theist.", "He is atheist."), ("It is now here.", "It is nowhere."),
+                          ("Written in 1807 [1870].", "Written in 1807.")):
+        assert not check._only_cleaned(made(before), made(after)), after
+    assert check._only_cleaned(made("The gar- den is a garden."), made("The garden is a garden."))
+    assert check._only_cleaned(made("Love lacks [201] beauty."), made("Love lacks beauty."), {"p16"})
+
+
+def test_a_card_reworded_after_a_text_correction_gets_its_quote_again():
+    old = written(2)
+    assert run(old)[0] == []
+    deck.record(old, "codeCheck", True)
+    pack = load("pack.json")
+    para = paragraph(pack, "p16")
+    first = para["sentences"][0]
+    para["sentences"][0] = "אכן " + first
+    para["text"] = para["text"].replace(first, para["sentences"][0])
+    new = written(2)
+    new.update(id=old.get("id", f"{SLUG}-{'a' * 12}"), question=new["question"] + " (שוב)")
+    merged, _ = deck.merge([dict(old, id=new["id"])], [new], SLUG, lesson=1)
+    assert run(merged[0], pack)[0] == []

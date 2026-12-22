@@ -308,10 +308,11 @@ def merge(old: List[Dict[str, Any]], new: List[Dict[str, Any]], slug: str, lesso
             raise DeckError(f"id returned twice: {card_id}")
         returned.add(card_id)
         previous = result[at[card_id]]
-        _keep_code_keys(previous, card)
         if "idea" in previous:
             card.setdefault("idea", previous["idea"])
-        if content_hash(card) == content_hash(previous):
+        kept = copy.deepcopy(card)
+        _keep_code_keys(previous, kept)  # only an untouched card keeps its quotes; check.py writes them again
+        if content_hash(kept) == content_hash(previous):
             report["unchanged"].append(card_id)
             continue
         for name in RESULTS:  # kept for the record; their hash no longer matches
