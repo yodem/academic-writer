@@ -425,3 +425,230 @@ def test_run_with_a_chunk_timing_engine_puts_chapters_on_chunk_boundaries(tmp_pa
     fk = backends.get("fake", THRESHOLDS, "en")
     for c, seg in zip(chapters, ep["segments"]):
         assert abs((c["endMs"] - c["startMs"]) - sum(fk.turn_ms(t) for t in seg["turns"])) <= 2
+
+
+# ---------------------------------------------------------------- Gemini first, per-language fallback
+
+def test_thresholds_name_a_fallback_per_language():
+    assert THRESHOLDS["fallback"] == {"he": "bluetts", "en": "kokoro"}
+    assert THRESHOLDS["engines"]["edge"]["attempts"] == 8 and THRESHOLDS["engines"]["edge"]["retrySeconds"] == 30
+
+
+def _args(*extra):
+    import render as render_mod
+    ap_args = ["x.json", "--out", "o", *extra]
+    import argparse
+    captured = {}
+
+    def fake_run(a):
+        captured["a"] = a
+        return 0
+    orig = render_mod.run
+    render_mod.run = fake_run
+    try:
+        render_mod.main(ap_args)
+    finally:
+        render_mod.run = orig
+    return captured["a"]
+
+
+def test_default_backend_is_gemini_for_drafts_and_finals():
+    assert _args().backend == "gemini" and _args("--final").backend == "gemini"
+    assert _args().fallback is None and _args("--fallback", "none").fallback == "none"
+
+
+def test_bad_fallback_name_is_refused(tmp_path):
+    r = subprocess.run([sys.executable, str(RENDER), str(FIX / "episode-en.json"), "--out", str(tmp_path / "o"),
+                        "--fallback", "festival"], capture_output=True, text=True)
+    assert r.returncode == 2 and "fallback" in r.stderr
+
+
+def _profile(tmp_path, value, text=None):
+    p = tmp_path / "profile.md"
+    p.write_text(text if text is not None else
+                 "# Profile\n\n## Podcast\n\n```json\n%s\n```\n\n## Other\n" % json.dumps(value), encoding="utf-8")
+    return str(p)
+
+
+def test_fallback_resolution_order_flag_then_profile_then_thresholds(tmp_path, capsys):
+    import render as r
+    prof = _profile(tmp_path, {"fallback": "edge"})
+    assert r.resolve_fallback("none", prof, THRESHOLDS, "en") == "none"          # flag wins
+    assert r.resolve_fallback(None, prof, THRESHOLDS, "en") == "edge"            # then the profile
+    assert r.resolve_fallback(None, None, THRESHOLDS, "en") == "kokoro"          # then thresholds
+    assert r.resolve_fallback(None, None, THRESHOLDS, "he") == "bluetts"
+    per_lang = _profile(tmp_path, {"fallback": {"en": "bluetts"}})
+    assert r.resolve_fallback(None, per_lang, THRESHOLDS, "en") == "bluetts"
+    assert r.resolve_fallback(None, per_lang, THRESHOLDS, "he") == "bluetts"     # no he entry: thresholds
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("bad", ["missing", "broken", "nofence", "unknown", "nokey"])
+def test_unreadable_profile_is_ignored(tmp_path, bad):
+    import render as r
+    if bad == "missing":
+        path = str(tmp_path / "nope.md")
+    elif bad == "broken":
+        path = _profile(tmp_path, None, "## Podcast\n\n```json\n{not json\n```\n")
+    elif bad == "nofence":
+        path = _profile(tmp_path, None, "## Podcast\n\nfallback: edge\n")
+    elif bad == "unknown":
+        path = _profile(tmp_path, {"fallback": "festival"})
+    else:
+        path = _profile(tmp_path, {"draftBackend": "bluetts"})
+    assert r.resolve_fallback(None, path, THRESHOLDS, "en") == "kokoro"
+
+
+def test_hebrew_never_gets_kokoro(tmp_path, capsys):
+    import render as r
+    for flag, prof in (("kokoro", None), (None, _profile(tmp_path, {"fallback": "kokoro"}))):
+        assert r.resolve_fallback(flag, prof, THRESHOLDS, "he") == "bluetts"
+        err = capsys.readouterr().err
+        assert err.count("\n") == 1 and "Kokoro" in err and "BlueTTS" in err
+    th = dict(THRESHOLDS, fallback={"he": "kokoro", "en": "kokoro"})
+    assert r.resolve_fallback(None, None, th, "he") == "bluetts"
+    capsys.readouterr()
+    assert r.resolve_fallback("kokoro", None, THRESHOLDS, "en") == "kokoro" and capsys.readouterr().err == ""
+
+
+class _Down(backends.BackendError):
+    pass
+
+
+def _patch_flaky(monkeypatch, fail_on):
+    """The fake engine, made cloud-like: it fails on the chunks whose first turn id is in ``fail_on``. The
+    named fallback engines are replaced by fakes too, so nothing needs installing and nothing touches a network."""
+    fake = pytest.importorskip("backends.fake")
+    real = fake.Backend.render_chunk
+    calls = {"fallback": []}
+
+    def flaky(self, turns, voices, wav, rate):
+        if self.__class__ is fake.Backend and turns[0]["id"] in fail_on:
+            raise backends.BackendError("quota")
+        return real(self, turns, voices, wav, rate)
+
+    monkeypatch.setattr(fake.Backend, "render_chunk", flaky)
+    monkeypatch.setattr(fake.Backend, "cloud", True, raising=False)
+    monkeypatch.setattr(fake.Backend, "label", "Fake", raising=False)
+    return fake, calls
+
+
+def _standin(monkeypatch, name, installed, spoken):
+    fake = pytest.importorskip("backends.fake")
+    cls = type("Stand" + name, (fake.Backend,), {})
+    cls.name = name
+    cls.label = name.capitalize()
+    cls.cloud = False
+    cls.installed = lambda self: installed
+
+    def rc(self, turns, voices, wav, rate):
+        spoken.append(turns[0]["id"])
+        return fake.Backend.render_chunk(self, turns, voices, wav, rate)
+    cls.render_chunk = rc
+    real_get = backends.get
+
+    def get(n, th=None, language="en"):
+        if n == name:
+            return cls(th or {}, language)
+        return real_get(n, th, language)
+    monkeypatch.setattr(backends, "get", get)
+
+
+def _run(tmp_path, *extra, ep="episode-en.json"):
+    import render as r
+    out = tmp_path / "o"
+    return r, r.main([str(FIX / ep), "--backend", "fake", "--out", str(out), *extra]), out
+
+
+def _first_turns():
+    ep = load("episode-en.json")
+    return ep, [s["turns"][0]["id"] for s in ep["segments"]]
+
+
+@needs_ffmpeg
+def test_fallback_voices_the_failed_chunks_and_lists_them(tmp_path, monkeypatch, capsys):
+    ep, firsts = _first_turns()
+    _patch_flaky(monkeypatch, {firsts[1]})
+    spoken = []
+    _standin(monkeypatch, "kokoro", True, spoken)
+    r, code, out = _run(tmp_path)
+    assert code == 0 and spoken == [firsts[1]]
+    cap = capsys.readouterr()
+    summary = json.loads(cap.out.strip().splitlines()[-1])
+    assert summary["fallbackChunks"] == [ep["segments"][1]["title"]]
+    assert "Kokoro spoke these parts instead of Fake: %s." % ep["segments"][1]["title"] in cap.err
+    assert cap.err.count("spoke these parts") == 1
+
+
+@needs_ffmpeg
+def test_no_failure_means_no_fallback_line_and_an_empty_list(tmp_path, monkeypatch, capsys):
+    _patch_flaky(monkeypatch, set())
+    spoken = []
+    _standin(monkeypatch, "kokoro", True, spoken)
+    r, code, out = _run(tmp_path)
+    cap = capsys.readouterr()
+    assert code == 0 and spoken == [] and "spoke these parts" not in cap.err
+    assert json.loads(cap.out.strip().splitlines()[-1])["fallbackChunks"] == []
+
+
+@needs_ffmpeg
+def test_fallback_none_stops_with_exit_1_and_names_the_chunk(tmp_path, monkeypatch, capsys):
+    ep, firsts = _first_turns()
+    _patch_flaky(monkeypatch, {firsts[1]})
+    spoken = []
+    _standin(monkeypatch, "kokoro", True, spoken)
+    r, code, out = _run(tmp_path, "--fallback", "none")
+    err = capsys.readouterr().err
+    assert code == 1 and spoken == []
+    assert ep["segments"][1]["title"] in err and "--fallback" in err and "quota" in err
+
+
+@needs_ffmpeg
+def test_uninstalled_fallback_stops_with_the_install_hint(tmp_path, monkeypatch, capsys):
+    ep, firsts = _first_turns()
+    _patch_flaky(monkeypatch, {firsts[0]})
+    _standin(monkeypatch, "kokoro", False, [])
+    r, code, out = _run(tmp_path)
+    err = capsys.readouterr().err
+    assert code == 1 and "kokoro is not installed" in err and "install.py kokoro" in err
+    assert "--fallback none" in err
+
+
+@needs_ffmpeg
+def test_profile_fallback_is_used_when_no_flag(tmp_path, monkeypatch, capsys):
+    ep, firsts = _first_turns()
+    _patch_flaky(monkeypatch, {firsts[0]})
+    kokoro_spoke, edge_spoke = [], []
+    _standin(monkeypatch, "kokoro", True, kokoro_spoke)
+    prof = _profile(tmp_path, {"fallback": "none"})
+    r, code, out = _run(tmp_path, "--profile", prof)
+    assert code == 1 and kokoro_spoke == [] and edge_spoke == []
+    _standin(monkeypatch, "edge", True, edge_spoke)
+    r, code, out = _run(tmp_path, "--profile", _profile(tmp_path, {"fallback": "edge"}))
+    assert code == 0 and edge_spoke == [firsts[0]] and kokoro_spoke == []
+
+
+@needs_ffmpeg
+def test_hebrew_episode_falls_back_to_bluetts_never_kokoro(tmp_path, monkeypatch, capsys):
+    he = load("episode-he.json")
+    for s in he["segments"]:
+        for t in s["turns"]:
+            t["audit"] = {"status": "pass", "by": "test"}
+    path = tmp_path / "he.json"
+    path.write_text(json.dumps(he), encoding="utf-8")
+    first = he["segments"][0]["turns"][0]["id"]
+    _patch_flaky(monkeypatch, {first})
+    kokoro_spoke, blue_spoke = [], []
+    _standin(monkeypatch, "kokoro", True, kokoro_spoke)
+    _standin(monkeypatch, "bluetts", True, blue_spoke)
+    import render as r
+    code = r.main([str(path), "--backend", "fake", "--out", str(tmp_path / "o")])
+    assert code == 0 and kokoro_spoke == [] and blue_spoke == [first]
+
+
+def test_a_local_engine_that_fails_just_fails(tmp_path, monkeypatch, capsys):
+    fake = pytest.importorskip("backends.fake")
+    monkeypatch.setattr(fake.Backend, "render_chunk",
+                        lambda self, *a: (_ for _ in ()).throw(backends.BackendError("disk full")))
+    r, code, out = _run(tmp_path)
+    assert code == 1 and "disk full" in capsys.readouterr().err

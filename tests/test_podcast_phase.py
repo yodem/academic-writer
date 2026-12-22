@@ -85,6 +85,18 @@ def test_cloud_notice_names_both_companies(text):
     assert "Google" in notice and "Microsoft" in notice and "training" in notice
 
 
+def test_engine_choice_names_gemini_default_and_the_fallbacks(text):
+    section = text[text.index("## Engine choice"):text.index("## Install and tools")]
+    low = section.lower()
+    assert "gemini speaks every episode by default" in low
+    assert "kokoro for english" in low and "blue" in low and "hebrew" in low
+    assert "--fallback" in section and "--fallback none" in section and "`fallback`" in section
+    assert "edge" in low and "only when the author asks" in low and "microsoft" in low
+    install = text[text.index("## Install and tools"):text.index("## Step 1")]
+    assert "fallback engine" in install and "AskUserQuestion" in install
+    assert "--fallback" in text[text.index("## Step 7"):] and "fallbackChunks" in text
+
+
 def test_nlm_branches_before_engine_choice_install_and_notice(text):
     first = text.index("## First: which route")
     assert first < text.index("## Engine choice") < text.index("## Install and tools")

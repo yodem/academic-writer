@@ -75,7 +75,7 @@ def test_cloud_flags_and_gemini_model_from_thresholds():
     assert make("gemini").cloud and make("edge").cloud
     assert not make("bluetts").cloud and not make("kokoro").cloud
     assert THRESHOLDS["engines"]["gemini"]["model"] == "gemini-3.8-flash-tts"
-    assert make("gemini").fallback == "bluetts"
+    assert not make("gemini").fallback   # render.py resolves the fallback; the engine names none
 
 
 @pytest.mark.parametrize("engine,text", [
@@ -174,9 +174,15 @@ def test_gemini_failure_falls_back_to_bluetts_when_installed(monkeypatch, capsys
     monkeypatch.setattr(g, "_invoke", lambda job: {"error": "quota"})
     monkeypatch.setattr(backends.bluetts.Backend, "installed", lambda self: True)
     monkeypatch.setattr(backends.bluetts.Backend, "_invoke", lambda self, job: {"durationsMs": [11, 12]})
-    got = render.speak_chunk(g, TURNS, g.voices(EPISODE), "o.wav", 24000, EPISODE, THRESHOLDS, "en", {})
-    assert got == [11, 12]
+    got = render.speak_chunk(g, TURNS, g.voices(EPISODE), "o.wav", 24000, EPISODE, THRESHOLDS, "en", {},
+                             fallback="bluetts")
+    assert got == [11, 12] and got.fallback == "BlueTTS"
     assert "Gemini failed (quota); using BlueTTS for this part." in capsys.readouterr().err
+
+
+def test_edge_retries_are_long_enough_for_microsofts_closed_runs():
+    assert THRESHOLDS["engines"]["edge"]["attempts"] == 8
+    assert THRESHOLDS["engines"]["edge"]["retrySeconds"] == 30
 
 
 def test_gemini_failure_without_bluetts_is_a_plain_render_error(monkeypatch):
@@ -184,7 +190,8 @@ def test_gemini_failure_without_bluetts_is_a_plain_render_error(monkeypatch):
     monkeypatch.setattr(g, "_invoke", lambda job: {"error": "quota"})
     monkeypatch.setattr(backends.bluetts.Backend, "installed", lambda self: False)
     with pytest.raises(render.RenderError, match="quota"):
-        render.speak_chunk(g, TURNS, g.voices(EPISODE), "o.wav", 24000, EPISODE, THRESHOLDS, "en", {})
+        render.speak_chunk(g, TURNS, g.voices(EPISODE), "o.wav", 24000, EPISODE, THRESHOLDS, "en", {},
+                           fallback="bluetts")
 
 
 # ---------------------------------------------------------------- Kokoro and Edge
@@ -215,7 +222,7 @@ def test_edge_job_carries_attempts_from_thresholds(monkeypatch):
     seen = []
     monkeypatch.setattr(b, "_invoke", lambda job: seen.append(job) or {"durationsMs": [1, 2]})
     b.render_chunk(TURNS, b.voices(EPISODE), "o.wav", 24000)
-    assert seen[0]["attempts"] == 3
+    assert seen[0]["attempts"] == 8 and seen[0]["retry_seconds"] == 30
     assert seen[0]["voices"] == {"A": "he-IL-HilaNeural", "B": "he-IL-AvriNeural"}
 
 
@@ -363,7 +370,7 @@ def test_pinned_json_shape():
 def test_thresholds_engines_block_has_what_the_backends_read():
     eng = THRESHOLDS["engines"]
     assert eng["gemini"]["voices"] == {"female": "Kore", "male": "Charon"}
-    assert eng["edge"]["attempts"] == 3
+    assert eng["edge"]["attempts"] == 8
     assert eng["bluetts"]["voices"] == {"female": "noa", "male": "david"}
     assert eng["kokoro"]["voices"] == {"female": "af_heart", "male": "am_michael"}
 
