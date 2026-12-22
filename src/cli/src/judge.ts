@@ -1,7 +1,7 @@
 import { callGemini } from './gemini.ts';
 import { callPi, piModelFor, piReady, type PiResult } from './pi.ts';
 import type { StepId } from './routing.ts';
-import { appendLedger, type Budget } from './ledger.ts';
+import { appendLedger, AwError, type Budget } from './ledger.ts';
 export { __setPiRunner, __setPiReady } from './pi.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
@@ -29,6 +29,7 @@ export async function judge(req: JudgeRequest): Promise<JudgeResult> {
     let lastError = 'invalid JSON';
     const judgeConfig = thresholds.judge as { validationAttempts: number };
     for (let attempt = 0; attempt < judgeConfig.validationAttempts; attempt++) {
+      req.budget?.checkTokens(req.step);
       const started = Date.now();
       let usage = { in: 0, out: 0 };
       let exit: 'OK' | 'ERROR' = 'ERROR';
@@ -40,7 +41,8 @@ export async function judge(req: JudgeRequest): Promise<JudgeResult> {
           throw new Error(`ERROR ${req.step}: Pi model failure: ${error instanceof Error ? error.message : 'unknown error'}`);
         }
         usage = result.usage;
-        req.budget?.charge(usage, 0, req.step);
+        // the answer has arrived: over the limit it is still used, and only a further attempt is refused
+        try { req.budget?.charge(usage, 0, req.step); } catch (error) { if (!(error instanceof AwError && error.code === 'CAP_REACHED')) throw error; }
         const json: unknown = JSON.parse(result.finalText);
         if (!matchesSchema(json, req.schema)) throw new Error('JSON does not match schema');
         exit = 'OK';

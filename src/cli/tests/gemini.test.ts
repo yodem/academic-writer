@@ -60,13 +60,26 @@ test('gemini sends the least thinking for the ocr route', async () => {
   assert.deepEqual(thinkingConfigFor('gemini-2.5-flash', 0), { thinkingConfig: { thinkingBudget: 0 } });
 });
 
-test('gemini omits thinkingConfig for a Pro override', async () => {
+test('a Pro override is sent the lowest thinking level of its family', async () => {
   process.env.GOOGLE_API_KEY = 'test-key';
   const { thinkingConfigFor } = await import('../src/gemini.ts');
   let seen: { model: string; thinking_budget?: number } | undefined;
   __setTransport(async (r) => { seen = r; return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
-  await callGemini({ step: 'ocr', system: '', parts: ['x'], runId: 'think-pro', model: 'gemini-2.5-pro' });
-  assert.equal(seen?.model, 'gemini-2.5-pro');
-  assert.deepEqual(thinkingConfigFor(seen!.model, seen!.thinking_budget), {});
+  await callGemini({ step: 'ocr', system: '', parts: ['x'], runId: 'think-pro', model: 'gemini-3.1-pro-preview' });
+  assert.equal(seen?.model, 'gemini-3.1-pro-preview');
+  assert.deepEqual(thinkingConfigFor(seen!.model, seen!.thinking_budget), { thinkingConfig: { thinkingLevel: 'LOW' } });
+  assert.deepEqual(thinkingConfigFor('gemini-2.5-pro', 0), {});
   assert.deepEqual(thinkingConfigFor('gemini-3.8-flash', undefined), {});
+});
+
+test('gemini omits thinkingConfig for a Pro override', async () => {
+  process.env.GOOGLE_API_KEY = 'test-key';
+  const { thinkingConfigFor } = await import('../src/gemini.ts');
+  assert.deepEqual(thinkingConfigFor('gemini-2.5-pro', 0), {});
+  let seen: { model: string; thinking_budget?: number } | undefined;
+  __setTransport(async (r) => { seen = r; return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
+  // a route that sets no level; 2.5 Pro has no price, so the call takes the priced Pro model
+  await callGemini({ step: 'revise.classify', system: '', parts: ['x'], runId: 'think-pro-no-level', model: 'gemini-3.1-pro-preview' });
+  assert.equal(seen?.model, 'gemini-3.1-pro-preview');
+  assert.deepEqual(thinkingConfigFor(seen!.model, seen!.thinking_budget), {});
 });

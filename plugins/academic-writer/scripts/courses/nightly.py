@@ -3,8 +3,15 @@
     nightly status [--json]
     nightly set --time HH:MM [--script P] [--label L]
     nightly off
-    nightly run-now [--dry] [--script P]
+    nightly run-now [--dry] [--deadlines] [--script P]
     nightly watch on|off|status [--script P] [--term-dir D]
+    nightly retry on|off|status [--script P]
+
+`retry on` adds a LaunchAgent that runs `courses-daily.sh --retry` at 08:00; the script does nothing unless last
+night's deadlines failed for a passing reason.
+
+The nightly script also calls this file directly: `nightly.py result` (the two results `deadlines` and `extras` from
+the stages it recorded, kept in <term>/nightly-status.json) and `nightly.py retry-due`. `nightly.py start` records a run as unfinished before its first step.
 
 `watch on` adds a second LaunchAgent that runs `courses-daily.sh --extract-only` whenever the dashboard writes an
 extraction job to queue/extract/, so a chosen source is extracted and sent to Trove within minutes instead of at the
@@ -36,6 +43,14 @@ TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 DISABLED = ".disabled"
 WATCH_LABEL = "com.academic-writer.courses-extract-watch"
 EXTRACT_FLAG = "--extract-only"
+RETRY_LABEL = "com.academic-writer.courses-retry"
+RETRY_FLAG = "--retry"
+RETRY_HOUR = 8
+STATUS_FILE = "nightly-status.json"
+# every one of these must be recorded ok in the same run for deadlines=ok
+DEADLINE_STAGES = ("authentication", "coverage", "notifications", "events", "handins", "local-writes", "calendar", "transfer")
+CAUSES = ("signed-out", "usage-limit", "refused", "gap", "other")  # most telling first
+PASSING = ("usage-limit", "gap", "other")  # worth one more try without the student doing anything
 WATCH_THROTTLE = 30  # seconds launchd waits between two runs of the watcher
 NOT_LOADED = 113  # launchctl print: "Could not find service"; any other failure leaves the state unknown
 
@@ -94,7 +109,7 @@ def find_plist(agents: Path, label: Optional[str]) -> Tuple[Optional[Path], Opti
         for p, data in parsed:
             argv = data.get("ProgramArguments") or [] if data else []
             if data and ((label and data.get("Label") == label) or
-                         (EXTRACT_FLAG not in argv and any(isinstance(a, str) and a.endswith(SCRIPT_NAME) for a in argv))):
+                         (EXTRACT_FLAG not in argv and RETRY_FLAG not in argv and any(isinstance(a, str) and a.endswith(SCRIPT_NAME) for a in argv))):
                 return p, data, disabled
     return None, None, False
 
@@ -280,7 +295,8 @@ def _run_now(args: argparse.Namespace) -> int:
     if args.dry:
         env["COURSES_DRY"] = "1"
     sys.stdout.flush()
-    return subprocess.run(["bash", str(script)], env=env).returncode
+    flags = ["--deadlines-only"] if args.deadlines else []
+    return subprocess.run(["bash", str(script), *flags], env=env).returncode
 
 
 def _watch_plist(agents: Path) -> Path:
@@ -357,6 +373,276 @@ def _watch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _retry(args: argparse.Namespace) -> int:
+    agents = _agents_dir(args)
+    target = agents / (RETRY_LABEL + ".plist")
+    if args.retry_action == "status":
+        print("Morning retry: %s" % ("on (%s)" % target if target.is_file() else "off"))
+        return 0
+    if args.platform != "darwin":
+        print("Not macOS: add `%d * * *` with `bash courses-daily.sh %s` to your crontab yourself." % (RETRY_HOUR, RETRY_FLAG))
+        return 0
+    service = "%s/%s" % (_domain(), RETRY_LABEL)
+    if args.retry_action == "off":
+        if target.is_file():
+            if not args.no_load and _launchctl(args, "bootout", service) != 0 and _launchctl(args, "print", service) != NOT_LOADED:
+                print("error: launchctl could not unload %s; nothing was changed." % RETRY_LABEL, file=sys.stderr)
+                return 1
+            target.unlink()
+        print("Morning retry off.")
+        return 0
+    _, nightly_data, _ = find_plist(agents, None)
+    script, problem = _resolve_script(args, nightly_data)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
+    plist = {"Label": RETRY_LABEL, "ProgramArguments": ["/bin/bash", str(script), RETRY_FLAG],
+             "StartCalendarInterval": {"Hour": RETRY_HOUR, "Minute": 0}, "RunAtLoad": False}
+    for key in ("EnvironmentVariables", "StandardOutPath", "StandardErrorPath"):
+        if (nightly_data or {}).get(key):
+            plist[key] = nightly_data[key]
+    agents.mkdir(parents=True, exist_ok=True)
+    if target.is_file():
+        _backup(target)
+    target.write_bytes(plistlib.dumps(plist))
+    if not args.no_load:
+        _launchctl(args, "bootout", service)
+        if _launchctl(args, "bootstrap", _domain(), str(target)) != 0:
+            print("warning: launchctl bootstrap failed; the plist is written at %s" % target, file=sys.stderr)
+    print("Morning retry on at %02d:00 (%s)." % (RETRY_HOUR, target))
+    return 0
+
+
+def _read_state(term: Path) -> Dict[str, Any]:
+    try:
+        data = json.loads((term / STATUS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _read_stages(path: Path) -> Dict[str, List[Tuple[str, str, str]]]:
+    """name -> [(ok|failed, cause, detail)]; a missing file means nothing was recorded."""
+    found: Dict[str, List[Tuple[str, str, str]]] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        name, outcome, cause, detail = (line.split("\t") + ["", "", ""])[:4]
+        found.setdefault(name, []).append((outcome, cause, detail))
+    return found
+
+
+def _coverage_gaps(log: Path) -> Tuple[Dict[str, int], bool]:
+    """Gap lines of `lemida-coverage-check` per stage; False when there is no report to split."""
+    counts = {"coverage": 0, "notifications": 0, "events": 0, "handins": 0}
+    try:
+        lines = [line.strip() for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+    except OSError:
+        return counts, False
+    if not lines or any(line.startswith(("coverage file", "Traceback", "error:")) or "stale report" in line for line in lines):
+        return counts, False
+    for line in lines:
+        if re.fullmatch(r"lemida coverage( \d{4}-\d{2}-\d{2})?: complete", line):  # what a check with no gap prints
+            continue
+        if line.startswith("notification"):
+            counts["notifications"] += 1
+        elif line.startswith("event"):
+            counts["events"] += 1
+        elif line.startswith("submissions") or ": hand-in " in line:
+            counts["handins"] += 1
+        else:
+            counts["coverage"] += 1
+    return counts, True
+
+
+def _first_cause(causes: List[str]) -> str:
+    return min(causes, key=lambda c: CAUSES.index(c) if c in CAUSES else len(CAUSES)) if causes else "none"
+
+
+def evaluate(stages: Dict[str, List[Tuple[str, str, str]]], gaps: Tuple[Dict[str, int], bool],
+             signed_out: bool = False, interim: bool = False) -> Dict[str, Any]:
+    """Per-stage outcomes and the two results. A required stage with no record is a failure (`absent`)."""
+    def failures(name: str) -> List[str]:
+        return [cause or "other" for outcome, cause, _ in stages.get(name, []) if outcome != "ok"]
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for name in ("authentication", "local-writes", "calendar", "transfer"):
+        if name in stages:
+            out[name] = {"ok": not failures(name), "causes": failures(name)}
+        else:
+            out[name] = {"ok": False, "causes": ["other"], "absent": True}
+    scan, check = failures("scan"), failures("coverage")
+    counts, readable = gaps
+    carried = "coverage" in stages and not check and not scan
+    # the words of a scan that ended well are not evidence (a clean page may mention signing out): then only the chore counts
+    said = [cause for _, cause, _ in stages.get("watch-said", []) if scan and cause and cause != "other"]
+    signed_out = signed_out or "signed-out" in said
+    watch_cause = _first_cause(said + [c for c in scan if c != "other"]) if said or scan else "gap"
+    if watch_cause == "none":
+        watch_cause = "other"
+    for name in ("coverage", "notifications", "events", "handins"):
+        if carried:
+            out[name] = {"ok": True, "causes": []}
+            continue
+        bad = bool(scan) or "coverage" not in stages or not readable or counts[name] > 0
+        out[name] = {"ok": not bad, "causes": [watch_cause] if bad else []}
+    if check and not scan and all(out[n]["ok"] for n in ("coverage", "notifications", "events", "handins")):
+        out["coverage"] = {"ok": False, "causes": [watch_cause]}
+    if signed_out and not out["coverage"]["ok"]:
+        out["authentication"] = {"ok": False, "causes": ["signed-out"]}
+    # interim = before the digest and the server copy: what they have yet to record is not a failure
+    pending = {"transfer"} | ({"local-writes"} - set(stages)) if interim else set()
+    required = [n for n in DEADLINE_STAGES if n not in pending]
+    deadline_causes = [c for n in required if not out[n]["ok"] for c in out[n]["causes"]]
+    extra_causes = failures("extras") + failures("toc-audit")
+    detail: Dict[str, str] = {}
+    if any(not out[n]["ok"] for n in ("coverage", "notifications", "events", "handins")):
+        why = _first_cause([c for n in ("authentication", "coverage") for c in out[n]["causes"]])
+        if why in ("gap", "other", "none"):
+            total = sum(counts.values())
+            why = "gaps:%d" % total if readable and total else "missing-report" if not readable else why
+        detail["coverage"] = why
+    toc = [d for outcome, _, d in stages.get("toc-audit", []) if outcome != "ok"]
+    if toc:
+        detail["toc"] = toc[0] or "unknown"
+    out["extras"] = {"ok": not extra_causes, "causes": extra_causes}
+    ok = not deadline_causes
+    return {"stages": out, "deadlines": "ok" if ok else "failed", "extras": "failed" if extra_causes else "ok",
+            "cause": _first_cause(deadline_causes if not ok else extra_causes), "detail": detail}
+
+
+def _extras_cause(last: Dict[str, Any]) -> str:
+    """Why the extras of an earlier record failed; `none` when they did not."""
+    if last.get("extras") != "failed":
+        return "none"
+    cause = last.get("extras_cause")
+    if (not cause or cause == "none") and last.get("deadlines") == "ok":
+        cause = last.get("cause")  # a record from before extras_cause: its cause was that of the extras
+    return cause if cause and cause != "none" else "other"
+
+
+def _write_state(term: Path, state: Dict[str, Any]) -> None:
+    term.mkdir(parents=True, exist_ok=True)
+    scratch = term / (STATUS_FILE + ".tmp")
+    scratch.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(scratch, term / STATUS_FILE)
+
+
+def _start(args: argparse.Namespace) -> int:
+    """Record the run as unfinished before its first step, so that a run cut off anywhere is noticed."""
+    term = Path(args.term_dir)
+    state = _read_state(term)
+    previous = state.get("last_run") or {}
+    state["last_run"] = {"run_id": args.run_id, "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                         "mode": args.mode, "finished": False, "deadlines": "failed", "cause": "other",
+                         "deadlines_cause": "other", "extras": previous.get("extras", "ok"),
+                         "extras_cause": _extras_cause(previous)}
+    _write_state(term, state)
+    return 0
+
+
+def _result(args: argparse.Namespace) -> int:
+    term = Path(args.term_dir)
+    stages = _read_stages(Path(args.stages))
+    signed_out = False
+    registry = chores = None
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import chores
+        import courses
+        registry = courses.Registry(term)
+        since = datetime.fromisoformat(re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", args.since))
+        signed_out = any(c.get("status") == "open" and c.get("ref") == chores.SIGNIN_REF
+                         and datetime.fromisoformat(c["updated"]) >= since for c in chores.load(registry))
+    except Exception as exc:  # noqa: BLE001 - the result must still be written
+        print("note: chores not read (%s)" % type(exc).__name__)
+    res = evaluate(stages, _coverage_gaps(Path(args.coverage_log)), signed_out, args.interim)
+    if args.interim and registry is not None:
+        try:
+            ok = {n for n, s in res["stages"].items() if s["ok"]}
+            if "authentication" in ok:
+                chores.resolve(registry, "open-chrome")
+                if "coverage" in ok:
+                    chores.resolve(registry, chores.SIGNIN_REF)
+            if "calendar" in ok:
+                chores.resolve(registry, "calendar-sync")
+                chores.resolve(registry, "calendar-helper")
+            if "toc-audit" in stages and all(o == "ok" for o, _, _ in stages["toc-audit"]):
+                chores.resolve(registry, "toc-audit")
+            if "signed-out" in res["stages"]["authentication"]["causes"]:
+                chores.add_chore(registry, course=chores.GENERAL, kind="manual", ref=chores.SIGNIN_REF,
+                                 title="Sign in to Lemida in Chrome")
+        except Exception as exc:  # noqa: BLE001
+            with Path(args.stages).open("a", encoding="utf-8") as handle:
+                handle.write("local-writes\tfailed\tother\t%s\n" % type(exc).__name__)
+
+    state = _read_state(term)
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    previous = state.get("last_run") or {}
+    res["deadlines_cause"] = res["cause"] if res["deadlines"] == "failed" else "none"
+    res["extras_cause"] = _first_cause(res["stages"]["extras"]["causes"])
+    if args.mode != "full":  # the extras were not run: keep what is known about them, their cause included
+        res["extras"] = previous.get("extras", "ok")
+        res["extras_cause"] = _extras_cause(previous)
+        res["stages"].pop("extras")
+        if res["deadlines"] == "ok":
+            res["cause"] = res["extras_cause"]
+    # the interim result is what the digest shows; the run is finished only once the server copy has had its turn
+    state["last_run"] = {"run_id": args.run_id, "at": now, "mode": args.mode, "finished": not args.interim, **res}
+    carried = any(detail == "carried" for _, _, detail in stages.get("coverage", []))
+    if not carried and all(res["stages"][n]["ok"] for n in ("coverage", "notifications", "events", "handins")):
+        state["read_at"] = now
+    if res["deadlines"] == "ok" and not args.interim:
+        state["last_success"] = {"run_id": args.run_id, "at": now}
+    _write_state(term, state)
+
+    for name, stage in res["stages"].items():
+        word = "ok" if stage["ok"] else "absent" if stage.get("absent") else "failed"
+        causes = ",".join(dict.fromkeys(stage["causes"]))
+        print("result %s=%s%s" % (name, word, " cause=" + causes if causes else ""))
+    print(" ".join(["deadlines=%s" % res["deadlines"], "extras=%s" % res["extras"], "cause=%s" % res["cause"]]
+                   + ["%s=%s" % item for item in res["detail"].items()]))
+    return 0 if res["deadlines"] == "ok" else 1
+
+
+def _retry_due(args: argparse.Namespace) -> int:
+    """Exit 0 and say what is left (`scan`, or `publish <run id>`) when last night's deadlines failed for a passing reason,
+    or the run was stopped before it finished."""
+    last = _read_state(Path(args.term_dir)).get("last_run") or {}
+    try:
+        age = datetime.now().astimezone() - datetime.fromisoformat(last["at"])
+    except (KeyError, ValueError, TypeError):
+        return 1
+    stopped = last.get("finished") is False  # killed before the final result
+    if last.get("mode") == "retry" or not (stopped or (last.get("deadlines") == "failed" and last.get("cause") in PASSING)):
+        return 1
+    if age.total_seconds() > 20 * 3600:
+        return 1
+    stages = last.get("stages") or {}
+    read = all((stages.get(n) or {}).get("ok") for n in ("authentication", "coverage", "notifications", "events", "handins"))
+    print("publish %s" % last.get("run_id", "") if read else "scan")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="nightly.py")
+    sub = parser.add_subparsers(dest="command", required=True)
+    result = sub.add_parser("result")
+    for name in ("--term-dir", "--stages", "--coverage-log", "--run-id", "--since"):
+        result.add_argument(name, required=True)
+    result.add_argument("--mode", choices=["full", "deadlines", "retry"], default="full")
+    result.add_argument("--interim", action="store_true")
+    start = sub.add_parser("start")
+    for name in ("--term-dir", "--run-id"):
+        start.add_argument(name, required=True)
+    start.add_argument("--mode", choices=["full", "deadlines", "retry"], default="full")
+    sub.add_parser("retry-due").add_argument("--term-dir", required=True)
+    args = parser.parse_args(argv)
+    return {"start": _start, "result": _result, "retry-due": _retry_due}[args.command](args)
+
+
 def add_parser(sub) -> None:
     nightly = sub.add_parser("nightly", help="choose the nightly run time, turn the schedule off, or run it now")
     shared = argparse.ArgumentParser(add_help=False)
@@ -375,6 +661,10 @@ def add_parser(sub) -> None:
     rn = actions.add_parser("run-now", parents=[shared], help="run the nightly script now, in the foreground")
     rn.add_argument("--script", help="the nightly script (default: the plist's, else ~/.academic-writer/bin/%s)" % SCRIPT_NAME)
     rn.add_argument("--dry", action="store_true", help="print the planned steps without running them (COURSES_DRY=1)")
+    rn.add_argument("--deadlines", action="store_true", help="only the deadline part (use after signing in to Lemida)")
+    re_ = actions.add_parser("retry", parents=[shared], help="the 08:00 retry after a night whose deadlines failed for a passing reason")
+    re_.add_argument("retry_action", choices=["on", "off", "status"])
+    re_.add_argument("--script", help="the nightly script (default: the nightly plist's)")
     wa = actions.add_parser("watch", parents=[shared], help="run extraction and the Trove ingest as soon as the dashboard asks for it")
     wa.add_argument("watch_action", choices=["on", "off", "status"])
     wa.add_argument("--script", help="the nightly script (default: the nightly plist's, else ~/.academic-writer/bin/%s)" % SCRIPT_NAME)
@@ -383,5 +673,10 @@ def add_parser(sub) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    handlers = {"status": _status, "set": _set, "off": _off, "run-now": _run_now, "watch": _watch}
+    handlers = {"status": _status, "set": _set, "off": _off, "run-now": _run_now, "watch": _watch,
+                "retry": _retry}
     return handlers[args.nightly_command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

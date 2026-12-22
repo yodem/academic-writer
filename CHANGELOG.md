@@ -4,6 +4,9 @@ All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
 ### Changed
+- **The nightly course run says whether your deadlines were read.** Its last line gives two results, `deadlines` and `extras`, with a cause. Only a `deadlines` failure fails the run, and the chores list then says that it may be old and when the course site was last read. `courses.py nightly run-now --deadlines` runs only that part, and `courses.py nightly retry on` tries it once more at 08:00 after a passing failure.
+- **One open note per kind of upkeep problem.** The job's notes about itself are updated each night instead of added again, and they sit in their own section at the end of the chores list.
+- **The example nightly script now matches the one in use,** with the machine's own paths read from `~/.academic-writer/nightly.env`.
 - **The podcast show notes have a new layout.** They list, segment by segment, each quoted passage with its source title, then the sources. Each quote gets "Trove: title, page N" under it, and no internal ids are shown. Notes made earlier can still have their pages filled in.
 - **The podcast fact check judges every part of every line.** The plugin checks the checker's answers before it records them: a line passes only when its factual parts rest on the page the line cites. An answer that is incomplete is asked for again. If the optional polish pass changes a line, that line is checked again.
 - **Every segment and every line in a podcast episode needs its own id.** An episode file that repeats one is now refused before any audio is made, and the message names it. The whole file is checked at this point, so other mistakes in it are also reported before anything is spoken.
