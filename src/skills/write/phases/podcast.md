@@ -138,6 +138,8 @@ Exit codes (130 or 143 means it was stopped):
 - `2`: the audit gate refused (some turn, of any kind, is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.
 - Anything else: report the message in plain words and offer to try another engine. If the message says a part failed and the fallback is off or not installed, offer to install the fallback voice or to run with `--fallback`.
 
+If an Edge render stops partway, run the same command again: it continues, and only the lines not yet spoken are sent to Microsoft.
+
 When a render does not end with `0`, tell the author that the last finished episode in the folder is untouched: the audio, chapters and show notes are only replaced together, after all three are ready. If the message says an episode file is open in another program, ask them to close it; the message also says where the finished new files are.
 
 After a `0`, if the result line lists `fallbackChunks` (the part titles; `fallbackSegments` holds their segment ids), tell the author which parts a fallback voice spoke, so they know which parts sound different. Pass on any line starting with `Warning:` in plain words.
@@ -159,7 +161,7 @@ The episode is in `podcasts/<slug>/`:
 - `show-notes.md`: the sources, each quote and where to find it.
 - `chapters.json`: one chapter per segment.
 
-Tell the author where these are and how long the episode is. Mention that `work/` holds the podcast's own evidence and can be deleted.
+Tell the author where these are and how long the episode is. Mention that `work/` holds the podcast's own evidence (and, in `work/edge-lines`, lines an unfinished Edge render already spoke) and can be deleted.
 
 With `--nlm`, skip Steps 4 to 7 and follow the NotebookLM route, which is described in the section "## NotebookLM route" of this file.
 

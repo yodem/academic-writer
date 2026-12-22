@@ -11,8 +11,11 @@ path and exits 0 or 1.
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
+import random
 import re
 import struct
 import sys
@@ -215,19 +218,70 @@ def split_ms(total_ms: int, texts: Sequence[str]) -> List[int]:
     return out
 
 
+def retry_waits(attempts: int, first_s: float, max_s: Optional[float]) -> List[float]:
+    """The longest wait after each failed try: ``first_s``, doubled each time up to ``max_s``. With no ``max_s``
+    every wait is ``first_s``."""
+    count = max(1, int(attempts)) - 1
+    if max_s is None:
+        return [first_s] * count
+    return [min(max_s, first_s * 2 ** i) for i in range(count)]
+
+
 def with_retries(fn: Callable[[], Any], attempts: int, wait_s: float,
-                 sleep: Callable[[float], None]) -> Any:
-    """Call fn up to ``attempts`` times, sleeping wait_s between tries; raise the last error."""
+                 sleep: Callable[[float], None], max_s: Optional[float] = None, jitter: float = 0.0,
+                 rand: Callable[[], float] = random.random) -> Any:
+    """Call fn up to ``attempts`` times, sleeping between tries (see ``retry_waits``); raise the last error.
+    Each wait is shortened by a random part of up to ``jitter`` of it."""
+    waits = retry_waits(attempts, wait_s, max_s)
     last: Optional[BaseException] = None
-    for i in range(max(1, int(attempts))):
+    for i in range(len(waits) + 1):
         try:
             return fn()
         except Exception as exc:
             last = exc
-            if i + 1 < attempts:
-                sleep(wait_s)
+            if i < len(waits):
+                sleep(waits[i] * (1 - jitter * rand()))
     assert last is not None
     raise last
+
+
+# ------------------------------------------------------------------ finished lines (Edge)
+
+LINE_FORMAT = 1  # raise it when a saved line would no longer sound the same as a newly spoken one
+
+
+def line_key(text: str, voice: str, rate: int) -> str:
+    """Names a finished line by everything that changes its sound. Edge is asked for no rate, pitch or volume."""
+    what = json.dumps([LINE_FORMAT, text, voice, int(rate)], ensure_ascii=False)
+    return hashlib.sha256(what.encode("utf-8")).hexdigest()
+
+
+def load_line(folder: str, key: str, rate: int) -> Optional[bytes]:
+    """The saved audio of a line, or None when there is none that is whole, mono, 16-bit and at ``rate``."""
+    try:
+        with wave.open(os.path.join(folder, key + ".wav"), "rb") as w:
+            frames = w.getnframes()
+            if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, int(rate)) or not frames:
+                return None
+            data = w.readframes(frames)
+    except (OSError, EOFError, wave.Error):
+        return None
+    return data if len(data) == frames * 2 else None
+
+
+def save_line(folder: str, key: str, pcm: bytes, rate: int) -> None:
+    """Keep a finished line: written under another name, then renamed, so a half-written file is never read.
+    A line that cannot be saved is only spoken again next time."""
+    if not pcm:
+        return
+    part = os.path.join(folder, "%s.%d.part" % (key, os.getpid()))
+    try:
+        os.makedirs(folder, exist_ok=True)
+        write_wav(part, pcm, rate)
+        os.replace(part, os.path.join(folder, key + ".wav"))
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(part)
 
 
 # ------------------------------------------------------------------ the Backend base class
@@ -254,6 +308,7 @@ class EngineBackend:
     worker = ""             # file name under workers/
     error: type = RuntimeError   # the backends package's BackendError, set by each engine module
     needs_key = False            # True only for Gemini: its worker keeps the API key
+    cache_dir: Optional[Path] = None  # set by render.py: where finished lines are kept (only Edge uses it)
     on_progress: Optional[Callable[[Optional[Dict[str, Any]], float], None]] = None  # set by render.py
 
     def __init__(self, thresholds: Dict[str, Any], language: str) -> None:

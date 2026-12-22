@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import random
 import shutil
 import sys
 import time
@@ -35,13 +36,15 @@ def mp3_to_wav(mp3_path: str, wav_path: str, rate: int) -> None:
         raise wcommon.EngineError("ffmpeg failed: %s" % ((proc.stderr or "").strip().splitlines() or ["?"])[-1])
 
 
-def synthesize(job: Dict[str, Any], speak=speak_once, sleep=time.sleep) -> List[int]:
+def synthesize(job: Dict[str, Any], speak=speak_once, sleep=time.sleep, rand=random.random) -> List[int]:
     rate = int(job["sample_rate"])
     pcm = bytearray()
     durations: List[int] = []
     out_dir = os.path.dirname(os.path.abspath(job["out"]))
     total = len(job["turns"])
     done = 0
+    cache = job.get("cache_dir")
+    longest = job.get("retry_max_seconds")
 
     def wait(seconds: float) -> None:
         """A retry wait, in slices with a sign of life after each, so it does not look like a stall."""
@@ -53,21 +56,28 @@ def synthesize(job: Dict[str, Any], speak=speak_once, sleep=time.sleep) -> List[
 
     wcommon.report(job, done, total)
     for i, t in enumerate(job["turns"]):
-        mp3 = os.path.join(out_dir, "%s.turn%03d.mp3" % (os.path.basename(job["out"]), i))
-        wav = mp3[:-4] + ".wav"
         voice = job["voices"][t["speaker"]]
-        try:
-            wcommon.with_retries(lambda: speak(t["text"], voice, mp3), int(job["attempts"]),
-                                 float(job["retry_seconds"]), wait)
-            mp3_to_wav(mp3, wav, rate)
-            with open(wav, "rb") as fh:
-                _r, _ch, data = wcommon.parse_wav(fh.read())
-        finally:
-            for p in (mp3, wav):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+        key = wcommon.line_key(t["text"], voice, rate)
+        data = wcommon.load_line(cache, key, rate) if cache else None
+        if data is None:
+            mp3 = os.path.join(out_dir, "%s.turn%03d.mp3" % (os.path.basename(job["out"]), i))
+            wav = mp3[:-4] + ".wav"
+            try:
+                wcommon.with_retries(lambda: speak(t["text"], voice, mp3), int(job["attempts"]),
+                                     float(job["retry_seconds"]), wait,
+                                     max_s=None if longest is None else float(longest),
+                                     jitter=float(job.get("retry_jitter") or 0), rand=rand)
+                mp3_to_wav(mp3, wav, rate)
+                with open(wav, "rb") as fh:
+                    _r, _ch, data = wcommon.parse_wav(fh.read())
+            finally:
+                for p in (mp3, wav):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+            if cache:
+                wcommon.save_line(cache, key, data, rate)
         pcm += data
         durations.append(wcommon.pcm_ms(data, rate))
         done = i + 1

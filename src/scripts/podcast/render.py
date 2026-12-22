@@ -8,7 +8,8 @@ Usage: render.py <episode.json> --out <dir> [--backend gemini] [--fallback bluet
 Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments).
 The gate has no bypass: every turn, claim or not, must have audit.status "pass".
 The episode and the evidence are checked before any audio. The three output files are replaced as one set
-(publish.py). --keep-audio copies the spoken parts to DIR; --from-audio assembles from such a folder without
+(publish.py). Edge keeps each finished line in <out>/work/edge-lines, so a render that stopped continues; the
+folder is removed after a successful render in which Edge spoke. --keep-audio copies the spoken parts to DIR; --from-audio assembles from such a folder without
 speaking again, and only for the same spoken text, speakers and language.
 """
 from __future__ import annotations
@@ -38,6 +39,7 @@ import publish  # noqa: E402
 DEFAULT_THRESHOLDS = HERE.parent.parent / "thresholds.json"
 SCHEMA_NAME = "podcast-episode.schema.json"
 AUDIO_RECORD = "audio.json"
+SAVED_LINES = Path("work") / "edge-lines"
 
 
 class RenderError(Exception):
@@ -196,6 +198,12 @@ def progress_printer(label: str) -> Any:
     return show
 
 
+def saved_count(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str], rate: int) -> int:
+    """How many of these lines this engine has kept from an earlier run (only Edge keeps any)."""
+    count = getattr(backend, "saved_lines", None)
+    return count(turns, voices, rate, backend.cache_dir) if count else 0
+
+
 def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str], wav: str, rate: int,
                 episode: Dict[str, Any], th: Dict[str, Any], language: str,
                 fallbacks: Dict[str, Any], fallback: Optional[str] = None, label: str = "") -> "Spoken":
@@ -236,11 +244,16 @@ def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str
                               "at the first failure instead."
                               % (backend.label, where, reason, fallback, fallback))
         fb, fb_voices = entry
+        fb.cache_dir = getattr(backend, "cache_dir", None)
         fb.on_progress = progress_printer(fb.label)
         if not bad_key:
             print("%s failed (%s); using %s for this part." % (backend.label, reason, fb.label), file=sys.stderr)
         elif not told:
             print("%s; using %s for the rest." % (reason, fb.label), file=sys.stderr)
+        saved = saved_count(fb, turns, fb_voices, rate)
+        if saved:
+            print("Continuing: %d of %d lines in this part were already spoken." % (saved, len(turns)),
+                  file=sys.stderr)
         try:
             out = _spoken(fb.render_chunk(turns, fb_voices, wav, rate), fb)
         except backends.BackendError as exc2:
@@ -410,6 +423,11 @@ def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
             (keep / AUDIO_RECORD).unlink()
     rendered: List[Dict[str, Any]] = []
     fallbacks: Dict[str, Any] = {}
+    backend.cache_dir = Path(args.out) / SAVED_LINES
+    every = [t for ch in chunks for _, t in ch]
+    saved = saved_count(backend, every, voices, int(th["sampleRate"]))
+    if saved:
+        print("Continuing: %d of %d lines were already spoken." % (saved, len(every)), file=sys.stderr)
     for i, ch in enumerate(chunks):
         wav = folder / ("chunk-%03d.wav" % i)
         turns = [t for _, t in ch]
@@ -425,6 +443,17 @@ def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
     if keep is not None:
         save_record(keep, episode, record["backend"], record["label"], rendered)
     return record
+
+
+def drop_saved_lines(out: Path, record: Dict[str, Any]) -> None:
+    """The episode is finished: the lines Edge kept are not needed any more. A render in which Edge spoke nothing
+    leaves them, for the Edge run they belong to."""
+    if record["backend"] != "edge" and not any(p["fallback"] == "Edge" for p in record["parts"]):
+        return
+    lines = out / SAVED_LINES
+    shutil.rmtree(str(lines), ignore_errors=True)
+    with contextlib.suppress(OSError):
+        lines.parent.rmdir()  # only when nothing else is in work/
 
 
 def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
@@ -466,6 +495,7 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
         write_text(stage / "chapters.json", json.dumps(chapters, ensure_ascii=False, indent=2) + "\n")
         write_text(stage / "show-notes.md", show_notes(episode, chapters, evidence))
         publish.publish(out, stage)
+        drop_saved_lines(out, record)
 
     spoken_by_other = [p for p in record["parts"] if p["fallback"]]
     ids = list(dict.fromkeys(sid for p in spoken_by_other for sid, _ in p["turns"]))
