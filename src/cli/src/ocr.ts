@@ -42,7 +42,7 @@ export function countGeminiOcr(runId: string): number {
 /** Record the pages of one Gemini request before it is sent. */
 function reserve(runId: string, pages: number[]): void { mkdirSync(dirname(reserveFile(runId)), { recursive: true }); appendLine(reserveFile(runId), { ts: new Date().toISOString(), pid: process.pid, pages: pages.length, page_numbers: pages }); }
 /** One cost gate for every Gemini OCR path: cumulative per run id (ledger rows plus calls made now), lifted by --confirm-cost. */
-export type Gate = { used: number; cap: number; confirm: boolean; held: number; runId: string; model: string };
+export type Gate = { used: number; cap: number; confirm: boolean; held: number; runId: string; model: string; /** Why the dollar limit stopped Gemini; no further page is sent. */ limit?: string };
 /** A run id names a folder under .academic-helper/runs: no path separators, no '..', not absolute. */
 function checkRunId(runId: string): void {
   if (!runId || isAbsolute(runId) || /[\\/]/.test(runId) || runId.includes('..')) throw new AwError('ERROR', 'ocr', `invalid --run id: ${runId}`);
@@ -54,6 +54,7 @@ export function makeGate(options: Pick<OcrOptions, 'runId' | 'confirmCost' | 'ge
   checkRunId(options.runId);
   return { used: countGeminiOcr(options.runId), cap, confirm: options.confirmCost === true, held: 0, runId: options.runId, model: options.geminiModel ?? routeFor('ocr').model };
 }
+function limitPage(page_number: number, limit: string): Page { return { page_number, text: '', is_born_digital: false, confidence: 'low', notes: `${HELD} not sent, ${limit}` }; }
 function heldPage(page_number: number, gate: Gate): Page { gate.held += 1; return { page_number, text: '', is_born_digital: false, confidence: 'low', notes: `${HELD}, __N__ pages, est. $__USD__; rerun with --confirm-cost` }; }
 /** Estimated dollars for one Gemini page: the mean usage this run has measured, else the assumed tokens per page. */
 function estimateUsdPerPage(runId: string, model: string): number {
@@ -162,13 +163,16 @@ async function readGemini(scans: Scan[], options: OcrOptions, gate: Gate): Promi
     const batch = scans.slice(offset, offset + cfg.geminiBatchSize);
     const numbers = batch.map((s) => s.page_number);
     if (!gate.confirm && gate.used + numbers.length > gate.cap) { pages.push(...numbers.map((n) => heldPage(n, gate))); continue; }
-    reserve(options.runId, numbers);  // persisted before the request: a run killed mid-call still counts these pages
-    gate.used += numbers.length;
+    if (gate.limit) { pages.push(...numbers.map((n) => limitPage(n, gate.limit!))); continue; }
+    // persisted right before the request: a run killed mid-call still counts these pages, a refused one does not
+    const onSend = (): void => { reserve(options.runId, numbers); gate.used += numbers.length; };
     const parts: ImagePart[] = batch.map((s) => ({ inlineData: { mimeType: mimeOf(s.png), data: readFileSync(s.png).toString('base64') } }));
     let result: Awaited<ReturnType<typeof callGemini>>;
     try {
-      result = await callGemini({ step: 'ocr', system: prompt(options.language, options.format, numbers), parts: [...parts, prompt(options.language, options.format, numbers)], responseSchema: schema, runId: options.runId, model: options.geminiModel, budget: new Budget(options.runId, budgetFor('write')) });
+      result = await callGemini({ step: 'ocr', system: prompt(options.language, options.format, numbers), parts: [...parts, prompt(options.language, options.format, numbers)], responseSchema: schema, runId: options.runId, model: options.geminiModel, budget: new Budget(options.runId, budgetFor('write')), onSend });
     } catch (error) {
+      // the dollar limit: keep the pages already paid for and hand the rest back as waiting for the author
+      if (error instanceof AwError && error.code === 'CAP_REACHED') { gate.limit = error.message; pages.push(...numbers.map((n) => limitPage(n, gate.limit!))); continue; }
       // callGemini throws on a non-STOP finish; a content refusal is a result for these pages, anything else stays an error
       const message = error instanceof Error ? error.message : '';
       const refusal = GEMINI_REFUSAL.exec(message)?.[0];

@@ -5,7 +5,7 @@ import thresholds from '../../thresholds.json' with { type: 'json' };
 
 type Response = { text: string; finishReason: string; usage: Usage };
 export type ImagePart = { inlineData: { mimeType: string; data: string } } | { fileData: { mimeType: string; fileUri: string } };
-type Request = { step: StepId; system: string; parts: Array<string | ImagePart>; responseSchema?: object; runId: string; budget?: Budget; model?: string; thinking_budget?: number };
+type Request = { step: StepId; system: string; parts: Array<string | ImagePart>; responseSchema?: object; runId: string; budget?: Budget; model?: string; thinking_budget?: number; /** Called once the money is set aside, right before the request leaves. */ onSend?: () => void };
 type Transport = (request: Request & { model: string; key: string; maxOutputTokens: number }) => Promise<Response>;
 /** The least thinking each model family accepts: 2.5 Flash takes a budget (0 = off); 3.x takes a level (budget <512 -> low, <4096 -> medium, else high; 3.8 Flash rejects "minimal"); 2.5 Pro gets nothing (it rejects 0). */
 export function thinkingConfigFor(model: string, budget: number | undefined): { thinkingConfig: { thinkingBudget: number } | { thinkingLevel: ThinkingLevel } } | Record<string, never> {
@@ -86,6 +86,7 @@ export async function callGemini(req: Request): Promise<{ json: unknown; text: s
     usdFor(model, { in: 0, out: 0 }); // an unpriced model is refused before anything is sent, a token count included
     const most = usdFor(model, { in: await maxInputTokens(req, model, key), out: route.maxOutputTokens });
     try { ({ reservation, done } = await reserveInTurn(budget, most, req.runId, req.step)); } catch (error) { if (error instanceof AwError && error.code === 'CAP_REACHED') exit = 'CAP_REACHED'; throw error; }
+    req.onSend?.();
     const response = await transport({ ...req, model, thinking_budget, key, maxOutputTokens: route.maxOutputTokens });
     usage = response.usage;
     // Usage that is missing or zero is an unknown outcome: the reservation stays as the charge.

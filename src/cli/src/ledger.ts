@@ -56,6 +56,21 @@ export function pipelineFor(step: string): Pipeline {
 /** proofread and write add up over every command of a run id; the one-call budgets reuse fixed run ids, so they count one command only. */
 const CUMULATIVE: Pipeline[] = ['proofread', 'write'];
 
+/** Dollars for a Gemini ledger row that carries no cost. It is history, so it is never refused: an old `gemini/` prefix is dropped, and a model with no price counts at the highest listed one. */
+function oldRowUsd(row: LedgerRow): number {
+  const model = row.model.replace(/^gemini\//, '');
+  const usage = { in: row.input_tokens, out: row.output_tokens };
+  try { return usdFor(model, usage); } catch (error) {
+    if (!(error instanceof AwError)) throw error;
+    if (!warned.has(`price:${model}`)) {
+      warned.add(`price:${model}`);
+      process.stderr.write(`warning: no price for ${model} on old ledger rows of run ${row.run_id}; they are counted at the highest listed price\n`);
+    }
+    const listed = Object.keys(prices).filter((k) => !k.startsWith('_'));
+    return Math.max(...listed.map((k) => usdFor(k, usage)));
+  }
+}
+
 type Charge = { id: string; pipeline: Pipeline; usd: number };
 /** What a run has spent or set aside: the last charge of each request, plus Gemini ledger rows that carry no cost (written before costs were recorded, or by a rolled-back version). */
 function spentUsd(runId: string, pipeline: Pipeline): number {
@@ -63,7 +78,7 @@ function spentUsd(runId: string, pipeline: Pipeline): number {
   for (const c of jsonLines<Charge>(join(runDir(runId), 'charges.jsonl'))) if (c.pipeline === pipeline) charges.set(c.id, c.usd);
   let total = [...charges.values()].reduce((a, b) => a + b, 0);
   for (const row of jsonLines<LedgerRow>(join(runDir(runId), 'usage.jsonl'))) {
-    if (row.provider === 'gemini' && row.cost_usd === null && pipelineFor(row.step) === pipeline) total += usdFor(row.model, { in: row.input_tokens, out: row.output_tokens });
+    if (row.provider === 'gemini' && row.cost_usd === null && pipelineFor(row.step) === pipeline) total += oldRowUsd(row);
   }
   return total;
 }
