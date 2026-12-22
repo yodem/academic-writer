@@ -69,6 +69,11 @@ async function reserveInTurn(budget: Budget, usd: number, runId: string, step: s
     }
   }
 }
+/** The API answered with a 4xx, so it refused the request and bills nothing. 408 and 499 are a timeout and a cancel: what they cost is not known. */
+function refusedUnbilled(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 499;
+}
 export async function callGemini(req: Request): Promise<{ json: unknown; text: string; usage: Usage }> {
   const start = Date.now();
   const route = routeFor(req.step);
@@ -87,7 +92,11 @@ export async function callGemini(req: Request): Promise<{ json: unknown; text: s
     const most = usdFor(model, { in: await maxInputTokens(req, model, key), out: route.maxOutputTokens });
     try { ({ reservation, done } = await reserveInTurn(budget, most, req.runId, req.step)); } catch (error) { if (error instanceof AwError && error.code === 'CAP_REACHED') exit = 'CAP_REACHED'; throw error; }
     req.onSend?.();
-    const response = await transport({ ...req, model, thinking_budget, key, maxOutputTokens: route.maxOutputTokens });
+    let response: Response;
+    try { response = await transport({ ...req, model, thinking_budget, key, maxOutputTokens: route.maxOutputTokens }); } catch (error) {
+      if (refusedUnbilled(error)) { cost = 0; reservation.settle(0); }
+      throw error;
+    }
     usage = response.usage;
     // Usage that is missing or zero is an unknown outcome: the reservation stays as the charge.
     if (usage.in > 0 && (usage.out > 0 || !response.text)) { cost = usdFor(model, usage); reservation.settle(cost); }

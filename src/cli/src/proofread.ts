@@ -7,7 +7,7 @@ import { pythonEnv, pythonInvocation } from './python.ts';
 import { callGemini } from './gemini.ts';
 import { judge } from './judge.ts';
 import { routeFor } from './routing.ts';
-import { Budget, budgetFor } from './ledger.ts';
+import { AwError, Budget, budgetFor } from './ledger.ts';
 import { pluginRoot } from './pi.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
 import findPrompt from './prompts/proofread-find.md';
@@ -177,7 +177,15 @@ async function proofreadRun(options: RunProofreadOptions): Promise<ProofreadResu
   const editorialChecks = article && existsSync(editorialChecksPath) ? readFileSync(editorialChecksPath, 'utf8') : '';
   stepStart('memo');
   // The editorial memo is its own pass: --only mechanical|language skips it (it was always billed).
-  const memo = options.only && options.only !== 'editorial' ? '' : stubs.memo ? await stubs.memo() : (await callGemini({ step: 'proofread.memo', system: prompt('proofread-memo.md'), parts: [`Global editorial checks (always apply):\n${editorialChecks}\n\nOptional additive venue profile${options.venue ? ` (${options.venue})` : ''}:\n${venueProfile || 'None available.'}\n\nArticle:\n${content}`], runId: options.runId, budget })).text;
+  let memo: string;
+  try {
+    memo = options.only && options.only !== 'editorial' ? '' : stubs.memo ? await stubs.memo() : (await callGemini({ step: 'proofread.memo', system: prompt('proofread-memo.md'), parts: [`Global editorial checks (always apply):\n${editorialChecks}\n\nOptional additive venue profile${options.venue ? ` (${options.venue})` : ''}:\n${venueProfile || 'None available.'}\n\nArticle:\n${content}`], runId: options.runId, budget })).text;
+  } catch (error) {
+    // The changes are already paid for: at the limit only the memo is missing, and the files say so.
+    if (!(error instanceof AwError && error.code === 'CAP_REACHED')) throw error;
+    memo = `The editorial memo was not written: ${error.message}`;
+    process.stderr.write(`warning: ${memo}\n`);
+  }
   stepEnd('memo');
   stepStart('apply');
   let proofed = content;
