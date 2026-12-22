@@ -1,11 +1,11 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { allowedEnv } from './library/backends.ts';
 import { pythonEnv, pythonInvocation } from './python.ts';
 import { callGemini, type ImagePart } from './gemini.ts';
-import { AwError, Budget, budgetFor, usdFor } from './ledger.ts';
+import { appendLine, AwError, Budget, budgetFor, jsonLines, usdFor, type LedgerRow } from './ledger.ts';
 import { routeFor } from './routing.ts';
 import { projectDir } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
@@ -40,7 +40,7 @@ export function countGeminiOcr(runId: string): number {
   return readFileSync(file, 'utf8').split('\n').filter(Boolean).reduce((n, l) => { try { return n + Number((JSON.parse(l) as { pages?: number }).pages ?? 1); } catch { return n + 1; } }, 0);
 }
 /** Record the pages of one Gemini request before it is sent. */
-function reserve(runId: string, pages: number[]): void { mkdirSync(dirname(reserveFile(runId)), { recursive: true }); appendFileSync(reserveFile(runId), `${JSON.stringify({ ts: new Date().toISOString(), pid: process.pid, pages: pages.length, page_numbers: pages })}\n`); }
+function reserve(runId: string, pages: number[]): void { mkdirSync(dirname(reserveFile(runId)), { recursive: true }); appendLine(reserveFile(runId), { ts: new Date().toISOString(), pid: process.pid, pages: pages.length, page_numbers: pages }); }
 /** One cost gate for every Gemini OCR path: cumulative per run id (ledger rows plus calls made now), lifted by --confirm-cost. */
 export type Gate = { used: number; cap: number; confirm: boolean; held: number; runId: string; model: string };
 /** A run id names a folder under .academic-helper/runs: no path separators, no '..', not absolute. */
@@ -57,8 +57,7 @@ export function makeGate(options: Pick<OcrOptions, 'runId' | 'confirmCost' | 'ge
 function heldPage(page_number: number, gate: Gate): Page { gate.held += 1; return { page_number, text: '', is_born_digital: false, confidence: 'low', notes: `${HELD}, __N__ pages, est. $__USD__; rerun with --confirm-cost` }; }
 /** Estimated dollars for one Gemini page: the mean usage this run has measured, else the assumed tokens per page. */
 function estimateUsdPerPage(runId: string, model: string): number {
-  const file = join(projectDir(), '.academic-helper', 'runs', runId, 'usage.jsonl');
-  const rows = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { step: string; provider: string; model: string; input_tokens: number; output_tokens: number }) : [];
+  const rows = jsonLines<LedgerRow>(join(projectDir(), '.academic-helper', 'runs', runId, 'usage.jsonl'));
   const measured = rows.filter((r) => r.step === 'ocr' && r.provider === 'gemini' && r.model === model && r.input_tokens > 0 && r.output_tokens > 0);
   const mean = (pick: (r: (typeof measured)[number]) => number): number => measured.reduce((sum, r) => sum + pick(r), 0) / measured.length;
   const usage = measured.length ? { in: mean((r) => r.input_tokens) / cfg.geminiBatchSize, out: mean((r) => r.output_tokens) / cfg.geminiBatchSize } : cfg.geminiTokensPerPage;

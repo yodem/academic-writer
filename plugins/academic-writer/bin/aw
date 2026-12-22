@@ -1219,10 +1219,10 @@ var require_browser = __commonJS({
     exports.useColors = useColors;
     exports.storage = localstorage();
     exports.destroy = /* @__PURE__ */ (() => {
-      let warned = false;
+      let warned2 = false;
       return () => {
-        if (!warned) {
-          warned = true;
+        if (!warned2) {
+          warned2 = true;
           console.warn("Instance method `debug.destroy()` is deprecated and no longer does anything. It will be removed in the next major version of `debug`.");
         }
       };
@@ -22584,7 +22584,8 @@ var thresholds_default = {
     maxImageTokens: 2240,
     requestOverheadTokens: 256,
     countMargin: 1.1,
-    _comment: "Before a Gemini request its largest possible charge is set aside: input as Google's countTokens (not billed) times countMargin, or one token per UTF-8 byte of text when there is no count, maxImageTokens per image, and the step's maxOutputTokens (which covers thinking) at the output price. The returned usage then replaces it; with no usage the reservation stays. The maxOutputTokens of each step sits above the output measured in the ledgers of 2026-12-21/22, thinking included (evidence.extract 25264, ocr 10411 and 19762 on 2.5 Flash, edit 5412, write.draft 4231, revise.classify 2366, write.synthesize 1502, voice.moves 587; 65536 is the model's own maximum); proofread had no real measurement and gets 32768. Lower one only with a measurement."
+    countTimeoutMs: 5e3,
+    _comment: "Before a Gemini request its largest possible charge is set aside: input as Google's countTokens (not billed) times countMargin, or one token per UTF-8 byte of text when there is no count (countTimeoutMs bounds the wait for it, with no retry), maxImageTokens per image, and the step's maxOutputTokens (which covers thinking) at the output price. The returned usage then replaces it; with no usage the reservation stays. The maxOutputTokens of each step sits above the output measured in the ledgers of 2026-12-21/22, thinking included (evidence.extract 25264, ocr 10411 and 19762 on 2.5 Flash, edit 5412, write.draft 4231, revise.classify 2366, write.synthesize 1502, voice.moves 587; 65536 is the model's own maximum); proofread had no real measurement and gets 32768. Lower one only with a measurement."
   },
   budget: {
     proofread: {
@@ -41583,12 +41584,35 @@ var AwError = class extends Error {
 function runDir(runId2) {
   return join2(projectDir(), ".academic-helper", "runs", runId2);
 }
+function appendLine(path2, row) {
+  const cut = existsSync2(path2) && !/(^|\n)$/.test(readFileSync2(path2, "utf8"));
+  appendFileSync(path2, `${cut ? "\n" : ""}${JSON.stringify(row)}
+`, "utf8");
+}
+var warned = /* @__PURE__ */ new Set();
+function jsonLines(path2) {
+  if (!existsSync2(path2)) return [];
+  let bad = 0;
+  const rows = readFileSync2(path2, "utf8").split("\n").flatMap((line) => {
+    try {
+      return line ? [JSON.parse(line)] : [];
+    } catch {
+      bad += 1;
+      return [];
+    }
+  });
+  if (bad && !warned.has(`${path2}:${bad}`)) {
+    warned.add(`${path2}:${bad}`);
+    process.stderr.write(`warning: ${path2} has ${bad} unreadable line(s), left out; the spent or set aside amount of this run may be higher than counted
+`);
+  }
+  return rows;
+}
 function appendLedger(row) {
   dataDir();
   const dir = runDir(row.run_id);
   mkdirSync(dir, { recursive: true });
-  appendFileSync(join2(dir, "usage.jsonl"), `${JSON.stringify(row)}
-`, "utf8");
+  appendLine(join2(dir, "usage.jsonl"), row);
 }
 var prices = thresholds_default.prices;
 function usdFor(model, usage, date = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)) {
@@ -41604,16 +41628,6 @@ function pipelineFor(step) {
   return "write";
 }
 var CUMULATIVE = ["proofread", "write"];
-function jsonLines(path2) {
-  if (!existsSync2(path2)) return [];
-  return readFileSync2(path2, "utf8").split("\n").flatMap((line) => {
-    try {
-      return line ? [JSON.parse(line)] : [];
-    } catch {
-      return [];
-    }
-  });
-}
 function spentUsd(runId2, pipeline2) {
   const charges = /* @__PURE__ */ new Map();
   for (const c of jsonLines(join2(runDir(runId2), "charges.jsonl"))) if (c.pipeline === pipeline2) charges.set(c.id, c.usd);
@@ -41669,8 +41683,7 @@ var Budget = class {
     const id = randomUUID();
     const record = (amount) => {
       this.held.set(id, amount);
-      if (persisted) appendFileSync(join2(runDir(this.runId), "charges.jsonl"), `${JSON.stringify({ id, pipeline: pipeline2, usd: amount })}
-`, "utf8");
+      if (persisted) appendLine(join2(runDir(this.runId), "charges.jsonl"), { id, pipeline: pipeline2, usd: amount });
     };
     const take = () => {
       const cap = this.capUsd();
@@ -41706,7 +41719,20 @@ function thinkingConfigFor(model, budget) {
   if (/gemini-3\./.test(model)) return { thinkingConfig: { thinkingLevel: budget < 512 ? ThinkingLevel.LOW : budget < 4096 ? ThinkingLevel.MEDIUM : ThinkingLevel.HIGH } };
   return {};
 }
-var apiCounter = async (request) => (await new GoogleGenAI({ apiKey: request.key }).models.countTokens({ model: request.model, contents: request.texts })).totalTokens;
+var apiCounter = async (request) => (await new GoogleGenAI({ apiKey: request.key }).models.countTokens({ model: request.model, contents: request.texts, config: { httpOptions: { timeout: thresholds_default.reservation.countTimeoutMs, retryOptions: { attempts: 1 } } } })).totalTokens;
+async function countInTime(request) {
+  let timer;
+  const late2 = new Promise((resolve13) => {
+    timer = setTimeout(resolve13, thresholds_default.reservation.countTimeoutMs, void 0);
+  });
+  try {
+    return await Promise.race([counter(request), late2]);
+  } catch {
+    return void 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 var counter = apiCounter;
 var transport = async (request) => {
   const ai = new GoogleGenAI({ apiKey: request.key });
@@ -41732,7 +41758,7 @@ async function maxInputTokens(req, model, key) {
   }
   const sent = texts.filter(Boolean);
   const bytes = sent.reduce((sum3, text4) => sum3 + Buffer.byteLength(text4, "utf8"), 0);
-  const counted = sent.length ? await counter({ model, key, texts: sent }).catch(() => void 0) : void 0;
+  const counted = sent.length ? await countInTime({ model, key, texts: sent }) : void 0;
   return requestOverheadTokens + images + (counted && counted > 0 ? Math.min(bytes, Math.ceil(counted * countMargin)) : bytes);
 }
 var pending = /* @__PURE__ */ new Map();
@@ -49156,7 +49182,7 @@ Return one JSON object with revised_text.`;
 }
 
 // src/ocr.ts
-import { appendFileSync as appendFileSync6, existsSync as existsSync12, mkdirSync as mkdirSync8, mkdtempSync, readFileSync as readFileSync14, readdirSync as readdirSync5, rmSync, statSync as statSync4, writeFileSync as writeFileSync8 } from "node:fs";
+import { existsSync as existsSync12, mkdirSync as mkdirSync8, mkdtempSync, readFileSync as readFileSync14, readdirSync as readdirSync5, rmSync, statSync as statSync4, writeFileSync as writeFileSync8 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname as dirname6, extname, isAbsolute as isAbsolute3, join as join16, resolve as resolve9 } from "node:path";
 import { spawnSync as spawnSync2 } from "node:child_process";
@@ -49190,8 +49216,7 @@ function countGeminiOcr(runId2) {
 }
 function reserve(runId2, pages) {
   mkdirSync8(dirname6(reserveFile(runId2)), { recursive: true });
-  appendFileSync6(reserveFile(runId2), `${JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), pid: process.pid, pages: pages.length, page_numbers: pages })}
-`);
+  appendLine(reserveFile(runId2), { ts: (/* @__PURE__ */ new Date()).toISOString(), pid: process.pid, pages: pages.length, page_numbers: pages });
 }
 function checkRunId(runId2) {
   if (!runId2 || isAbsolute3(runId2) || /[\\/]/.test(runId2) || runId2.includes("..")) throw new AwError("ERROR", "ocr", `invalid --run id: ${runId2}`);
@@ -49207,8 +49232,7 @@ function heldPage(page_number, gate) {
   return { page_number, text: "", is_born_digital: false, confidence: "low", notes: `${HELD}, __N__ pages, est. $__USD__; rerun with --confirm-cost` };
 }
 function estimateUsdPerPage(runId2, model) {
-  const file = join16(projectDir(), ".academic-helper", "runs", runId2, "usage.jsonl");
-  const rows = existsSync12(file) ? readFileSync14(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+  const rows = jsonLines(join16(projectDir(), ".academic-helper", "runs", runId2, "usage.jsonl"));
   const measured = rows.filter((r2) => r2.step === "ocr" && r2.provider === "gemini" && r2.model === model && r2.input_tokens > 0 && r2.output_tokens > 0);
   const mean = (pick2) => measured.reduce((sum3, r2) => sum3 + pick2(r2), 0) / measured.length;
   const usage = measured.length ? { in: mean((r2) => r2.input_tokens) / cfg.geminiBatchSize, out: mean((r2) => r2.output_tokens) / cfg.geminiBatchSize } : cfg.geminiTokensPerPage;

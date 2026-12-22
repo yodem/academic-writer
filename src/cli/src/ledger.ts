@@ -12,11 +12,28 @@ export class AwError extends Error {
 }
 export type LedgerRow = { run_id: string; step: string; provider: string; model: string; input_tokens: number; output_tokens: number; cost_usd: number | null; latency_ms: number; exit: 'OK' | 'ERROR' | 'CAP_REACHED'; same_family: boolean };
 function runDir(runId: string): string { return join(projectDir(), '.academic-helper', 'runs', runId); }
+/** Append one row on a line of its own: a row written after a cut line would otherwise be lost with it. */
+export function appendLine(path: string, row: unknown): void {
+  const cut = existsSync(path) && !/(^|\n)$/.test(readFileSync(path, 'utf8'));
+  appendFileSync(path, `${cut ? '\n' : ''}${JSON.stringify(row)}\n`, 'utf8');
+}
+const warned = new Set<string>();
+/** The rows of a ledger file. A line that cannot be read is left out and named on stderr, since a total over these rows may then be too low. */
+export function jsonLines<T>(path: string): T[] {
+  if (!existsSync(path)) return [];
+  let bad = 0;
+  const rows = readFileSync(path, 'utf8').split('\n').flatMap((line) => { try { return line ? [JSON.parse(line) as T] : []; } catch { bad += 1; return []; } });
+  if (bad && !warned.has(`${path}:${bad}`)) {
+    warned.add(`${path}:${bad}`);
+    process.stderr.write(`warning: ${path} has ${bad} unreadable line(s), left out; the spent or set aside amount of this run may be higher than counted\n`);
+  }
+  return rows;
+}
 export function appendLedger(row: LedgerRow): void {
   dataDir();
   const dir = runDir(row.run_id);
   mkdirSync(dir, { recursive: true });
-  appendFileSync(join(dir, 'usage.jsonl'), `${JSON.stringify(row)}\n`, 'utf8');
+  appendLine(join(dir, 'usage.jsonl'), row);
 }
 
 type Price = { from: string; inputUsdPerMTok: number; outputUsdPerMTok: number };
@@ -40,10 +57,6 @@ export function pipelineFor(step: string): Pipeline {
 const CUMULATIVE: Pipeline[] = ['proofread', 'write'];
 
 type Charge = { id: string; pipeline: Pipeline; usd: number };
-function jsonLines<T>(path: string): T[] {
-  if (!existsSync(path)) return [];
-  return readFileSync(path, 'utf8').split('\n').flatMap((line) => { try { return line ? [JSON.parse(line) as T] : []; } catch { return []; } });
-}
 /** What a run has spent or set aside: the last charge of each request, plus Gemini ledger rows that carry no cost (written before costs were recorded, or by a rolled-back version). */
 function spentUsd(runId: string, pipeline: Pipeline): number {
   const charges = new Map<string, number>();
@@ -91,7 +104,7 @@ export class Budget {
     const id = randomUUID();
     const record = (amount: number): void => {
       this.held.set(id, amount);
-      if (persisted) appendFileSync(join(runDir(this.runId), 'charges.jsonl'), `${JSON.stringify({ id, pipeline, usd: amount })}\n`, 'utf8');
+      if (persisted) appendLine(join(runDir(this.runId), 'charges.jsonl'), { id, pipeline, usd: amount });
     };
     const take = (): void => {
       const cap = this.capUsd();

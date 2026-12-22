@@ -15,8 +15,14 @@ export function thinkingConfigFor(model: string, budget: number | undefined): { 
   return {};
 }
 type Counter = (request: { model: string; key: string; texts: string[] }) => Promise<number | undefined>;
-/** Google does not bill countTokens. The system text and schema are counted as plain content. */
-const apiCounter: Counter = async (request) => (await new GoogleGenAI({ apiKey: request.key }).models.countTokens({ model: request.model, contents: request.texts })).totalTokens;
+/** Google does not bill countTokens. The system text and schema are counted as plain content. One short attempt: the byte bound is there when it fails. */
+const apiCounter: Counter = async (request) => (await new GoogleGenAI({ apiKey: request.key }).models.countTokens({ model: request.model, contents: request.texts, config: { httpOptions: { timeout: thresholds.reservation.countTimeoutMs, retryOptions: { attempts: 1 } } } })).totalTokens;
+/** The count, or undefined when it fails or does not answer in time. */
+async function countInTime(request: Parameters<Counter>[0]): Promise<number | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, thresholds.reservation.countTimeoutMs, undefined); });
+  try { return await Promise.race([counter(request), late]); } catch { return undefined; } finally { clearTimeout(timer); }
+}
 let counter: Counter = apiCounter;
 let transport: Transport = async (request) => {
   const ai = new GoogleGenAI({ apiKey: request.key });
@@ -39,7 +45,7 @@ async function maxInputTokens(req: Request, model: string, key: string): Promise
   }
   const sent = texts.filter(Boolean);
   const bytes = sent.reduce((sum, text) => sum + Buffer.byteLength(text, 'utf8'), 0);
-  const counted = sent.length ? await counter({ model, key, texts: sent }).catch(() => undefined) : undefined;
+  const counted = sent.length ? await countInTime({ model, key, texts: sent }) : undefined;
   return requestOverheadTokens + images + (counted && counted > 0 ? Math.min(bytes, Math.ceil(counted * countMargin)) : bytes);
 }
 /** Requests of this process that still hold a reservation, by run and budget. */

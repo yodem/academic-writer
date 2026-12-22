@@ -104,3 +104,14 @@ test('ocr rejects a Gemini reply with missing or extra pages', async () => {
   __setTransport(async () => ({ text: JSON.stringify([]), finishReason: 'STOP', usage: { in: 1, out: 1 } }));
   await assert.rejects(ocrDocument({ input: scans('missing', 1), language: 'he', runId: 'gate-missing', engine: 'gemini' }), /missing, extra or duplicate pages/);
 });
+
+test('a cut last line in usage.jsonl does not stop the run', async () => {
+  process.env.AW_OCR_GEMINI_CAP = '1';
+  try {
+    const dir = join(root, '.academic-helper', 'runs', 'gate-cut'); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'usage.jsonl'), '{"run_id":"gate-cut","step":"ocr","prov');
+    stub();
+    const out = await ocrDocument({ input: scans('cut', 3), language: 'en', runId: 'gate-cut', engine: 'gemini' });
+    assert.match(out.pages[1].notes ?? '', /^needs approval: Gemini, 2 pages, est\. \$0\.01; rerun/);
+  } finally { delete process.env.AW_OCR_GEMINI_CAP; }
+});
