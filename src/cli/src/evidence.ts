@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callGemini } from './gemini.ts';
-import { appendLedger } from './ledger.ts';
+import { appendLedger, AwError } from './ledger.ts';
 import { dataDir, projectDir } from './paths.ts';
 import { routeFor } from './routing.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
@@ -18,7 +18,9 @@ type Source = { id: string; title: string; author: string; role: 'primary' | 'se
 type ExtractResult = { passages: Passage[] };
 type Stubs = { fetchCk: (id: string, route: RouteName) => Promise<string>; fetchSefaria: typeof fetchSefaria; extract: (sourceId: string, text: string, intent: string, runId: string) => Promise<ExtractResult> };
 type BuildOptions = { sources: string[]; sefaria?: string[]; intent?: string; runId: string };
-type BuildResult = { sources: Source[]; passages: Passage[] };
+/** `done` holds one hash per source already paid for, so that a rerun does not send it again. */
+type Incomplete = { note: string; missing: string[]; done: string[] };
+type BuildResult = { sources: Source[]; passages: Passage[]; incomplete?: Incomplete };
 const sourceCache = new Map<string, string>();
 const prompt = (min: number, max: number, isCore: boolean): string => [
   'Extract evidence passages from the supplied source for the author thesis. Use only the supplied author intent and source text.',
@@ -144,6 +146,17 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
     }),
   ];
   const fetched = await Promise.all(tasks);
+  const previousPath = join(projectDir(), '.academic-helper', 'evidence.json');
+  let previous: BuildResult | undefined;
+  if (existsSync(previousPath)) {
+    try { previous = JSON.parse(readFileSync(previousPath, 'utf8')) as BuildResult; } catch { /* unreadable previous file: overwrite */ }
+  }
+  // Only a build that the limit cut short leaves this list; a complete build extracts every source again.
+  const paid = new Set(previous?.incomplete?.done ?? []);
+  const hashOf = (source: (typeof fetched)[number]): string => createHash('sha256').update(JSON.stringify([source.id, source.text, intent, source.isCoreText])).digest('hex');
+  const done: string[] = [...paid];
+  const missing: string[] = [];
+  let limit = '';
   const extracted: Array<{ source: (typeof fetched)[number]; result: ExtractResult }> = [];
   let next = 0;
   const concurrency = routeFor('evidence.extract').concurrency;
@@ -153,12 +166,23 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
       const index = next;
       next += 1;
       const source = fetched[index];
-      if (source) extracted[index] = { source, result: await extract(source.id, source.text, intent, options.runId, source.isCoreText) };
+      if (!source) continue;
+      const hash = hashOf(source);
+      if (paid.has(hash)) continue; // its passages are merged from the previous file below
+      try {
+        extracted[index] = { source, result: await extract(source.id, source.text, intent, options.runId, source.isCoreText) };
+        done.push(hash);
+      } catch (error) {
+        // the dollar limit: the other sources are paid for, so go on and write them
+        if (!(error instanceof AwError && error.code === 'CAP_REACHED')) throw error;
+        limit = error.message;
+        missing.push(source.id);
+      }
     }
   }));
   const sources: Source[] = fetched.map(({ text: _text, key: _key, ...source }) => source);
   const passages: Passage[] = [];
-  for (const { source, result } of extracted) {
+  for (const { source, result } of extracted.filter(Boolean)) {
     const cachedText = sourceCache.get(source.key) ?? source.text;
     for (const passage of result.passages) {
       // An empty quote "occurs" in every text; reject it before the verbatim check.
@@ -171,10 +195,8 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
   // Rebuilds MERGE into the existing evidence.json: extraction varies run to run, and an outline cites
   // passage ids, so dropping a previously extracted (still verbatim) passage would orphan outline refs
   // (live rehearsal 2026-09-23: 7 of the outline's passages were not re-extracted).
-  const previousPath = join(projectDir(), '.academic-helper', 'evidence.json');
-  if (existsSync(previousPath)) {
+  if (previous) {
     try {
-      const previous = JSON.parse(readFileSync(previousPath, 'utf8')) as BuildResult;
       const texts = new Map(fetched.map((f) => [f.id, normalize(sourceCache.get(f.key) ?? f.text)]));
       for (const p of previous.passages ?? []) {
         if (passages.some((q) => q.id === p.id)) continue;
@@ -184,10 +206,17 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
       for (const src of previous.sources ?? []) if (!sources.some((x) => x.id === src.id)) sources.push(src);
     } catch { /* unreadable previous file: overwrite */ }
   }
+  // a source that an earlier cut build missed and this one did not ask for is still missing
+  for (const id of previous?.incomplete?.missing ?? []) if (!fetched.some((f) => f.id === id)) missing.push(id);
   const output: BuildResult = { sources, passages };
+  if (missing.length) {
+    const note = `The evidence is incomplete: no passages were extracted from ${missing.join(', ')}${limit ? ` (${limit})` : ''}. Run the command again to extract them; the sources already done are not sent again.`;
+    output.incomplete = { note, missing, done };
+    process.stderr.write(`${note}\n`);
+  }
   const target = join(projectDir(), '.academic-helper', 'evidence.json');
   mkdirSync(join(projectDir(), '.academic-helper'), { recursive: true });
   writeFileSync(target, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
-  appendLedger({ run_id: options.runId, step: 'evidence.build', provider: 'code', model: 'code', input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, exit: 'OK', same_family: false });
+  appendLedger({ run_id: options.runId, step: 'evidence.build', provider: 'code', model: 'code', input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, exit: output.incomplete ? 'CAP_REACHED' : 'OK', same_family: false });
   return output;
 }

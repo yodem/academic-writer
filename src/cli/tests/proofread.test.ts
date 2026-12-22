@@ -151,3 +151,38 @@ test('a memo refused at the dollar limit still writes the paid results, with a n
     if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
   }
 });
+
+test('a find or verify refused at the dollar limit keeps the paid results, names what is missing, and a rerun pays only for the rest', async () => {
+  const out = paths();
+  const oldKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'test-key';
+  __stubs({ mustCatch: async () => [], memo: async () => 'Memo' });
+  let sent: string[] = [];
+  __setTransport(async (r) => {
+    sent.push(r.step);
+    const line = Number(/absolute lines (\d+)/.exec(String(r.parts[0]))?.[1] ?? 0);
+    const reply = r.step === 'proofread.find' ? { changes: [{ id: `f${line}`, line, before: 'x', after: 'y', class: 'typo', meaningRisk: 'low' }] }
+      : { verdicts: [...String(r.parts[0]).matchAll(/"id":"(f\d+)"/g)].map((m) => ({ id: m[1], verdict: 'uphold' })) };
+    return { text: JSON.stringify(reply), finishReason: 'STOP', usage: { in: 1, out: 30_000 } };
+  });
+  const chunks = Array.from({ length: 9 }, (_, index) => ({ id: `c${index}`, index, startLine: index + 1, endLine: index + 1, text: 'x' }));
+  try {
+    process.env.AW_MAX_USD = '0.5';
+    const first = await runProofread({ chunks, runId: 'find-cap', out });
+    const paid = sent.length;
+    const found = sent.filter((step) => step === 'proofread.find').length;
+    assert.ok(found > 0 && found < 9, String(found));
+    assert.equal(first.changes.length, found);
+    assert.match(first.incomplete ?? '', /CAP_REACHED.*not proofread: lines/s);
+    assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /not proofread.*lines/s);
+    sent = [];
+    process.env.AW_MAX_USD = '20';
+    const second = await runProofread({ chunks, runId: 'find-cap', out });
+    assert.equal(paid + sent.length, 18);
+    assert.equal(second.changes.filter((change) => change.status === 'verified').length, 9);
+    assert.equal(second.incomplete, undefined);
+  } finally {
+    delete process.env.AW_MAX_USD;
+    if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
+  }
+});

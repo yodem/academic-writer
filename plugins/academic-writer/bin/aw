@@ -22587,6 +22587,11 @@ var thresholds_default = {
     countTimeoutMs: 5e3,
     _comment: "Before a Gemini request its largest possible charge is set aside: input as Google's countTokens (not billed) times countMargin, or one token per UTF-8 byte of text when there is no count (countTimeoutMs bounds the wait for it, with no retry), maxImageTokens per image, and the step's maxOutputTokens (which covers thinking) at the output price. The returned usage then replaces it; with no usage the reservation stays. The maxOutputTokens of each step sits above the output measured in the ledgers of 2026-12-21/22, thinking included (evidence.extract 25264, ocr 10411 and 19762 on 2.5 Flash, edit 5412, write.draft 4231, revise.classify 2366, write.synthesize 1502, voice.moves 587; 65536 is the model's own maximum); proofread had no real measurement and gets 32768. Lower one only with a measurement."
   },
+  historyPrices: {
+    _comment: "Only for old ledger rows that carry no cost; a new request for these models is still refused. Gemini standard tier, USD per million tokens, read from https://cloud.google.com/vertex-ai/generative-ai/pricing on 2026-12-22 (the Gemini API price page no longer lists the 2.5 models). gemini-2.5-pro uses its higher (over 200k prompt tokens) tier.",
+    "gemini-2.5-flash": { inputUsdPerMTok: 0.3, outputUsdPerMTok: 2.5 },
+    "gemini-2.5-pro": { inputUsdPerMTok: 2.5, outputUsdPerMTok: 15 }
+  },
   budget: {
     proofread: {
       maxTokens: 1e6,
@@ -23482,7 +23487,7 @@ function routeFor(step) {
 }
 
 // src/proofread.ts
-import { readFileSync as readFileSync4, writeFileSync, mkdirSync as mkdirSync3, existsSync as existsSync4 } from "node:fs";
+import { readFileSync as readFileSync4, writeFileSync, mkdirSync as mkdirSync3, existsSync as existsSync4, rmSync } from "node:fs";
 import { spawn as spawn3 } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join as join4, resolve as resolve4 } from "node:path";
@@ -41628,11 +41633,15 @@ function pipelineFor(step) {
   return "write";
 }
 var CUMULATIVE = ["proofread", "write"];
+var historyPrices = thresholds_default.historyPrices;
+var OLD_ROW_DATE = "2026-12-31";
 function oldRowUsd(row) {
   const model = row.model.replace(/^gemini\//, "");
   const usage = { in: row.input_tokens, out: row.output_tokens };
+  const retired = Object.hasOwn(historyPrices, model) ? historyPrices[model] : void 0;
+  if (typeof retired === "object") return (usage.in * retired.inputUsdPerMTok + usage.out * retired.outputUsdPerMTok) / 1e6;
   try {
-    return usdFor(model, usage);
+    return usdFor(model, usage, OLD_ROW_DATE);
   } catch (error) {
     if (!(error instanceof AwError)) throw error;
     if (!warned.has(`price:${model}`)) {
@@ -41641,7 +41650,7 @@ function oldRowUsd(row) {
 `);
     }
     const listed = Object.keys(prices).filter((k) => !k.startsWith("_"));
-    return Math.max(...listed.map((k) => usdFor(k, usage)));
+    return Math.max(...listed.map((k) => usdFor(k, usage, OLD_ROW_DATE)));
   }
 }
 var isAmount = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -42144,6 +42153,17 @@ function contractChange(change) {
   const idSeed = `${stage}\0${change.line}\0${change.before}${typeof change.occurrence === "number" ? `\0${change.occurrence}` : ""}`;
   return { change_id: createHash("sha256").update(idSeed).digest("hex").slice(0, 12), stage, line: change.line, type, level: ["typo", "punctuation", "typography"].includes(type) ? "letter" : type === "word" ? "word" : "sentence", before: change.before, after: change.after, rationale: typeof change.rationale === "string" ? change.rationale : "Proofread suggestion; compare with the surrounding context.", meaningRisk: change.meaningRisk, ...change.mustCatch ? { mustCatch: true } : {}, ...applied !== void 0 ? { applied } : {}, ...skipReason ? { skipReason } : {}, ...typeof change.occurrence === "number" ? { occurrence: change.occurrence } : {} };
 }
+function paidReplies(path2) {
+  const replies = new Map(jsonLines(path2).map((row) => [row.key, row.value]));
+  return async (request, call) => {
+    const key = createHash("sha256").update(JSON.stringify(request)).digest("hex");
+    if (replies.has(key)) return replies.get(key);
+    const value = await call();
+    appendLine(path2, { key, value });
+    return value;
+  };
+}
+var atLimit = (error) => error instanceof AwError && error.code === "CAP_REACHED";
 async function pythonCommand(scriptAndArgs, cwd) {
   const [script, ...args2] = scriptAndArgs;
   const run = pythonInvocation(script, args2, allowedEnv(process.env, "script"));
@@ -42179,14 +42199,15 @@ async function mapLimit(items, limit, operation) {
   await Promise.all(workers);
   return results;
 }
-async function find(chunk, options, budget, hspell) {
-  const raw = stubs.find ? await stubs.find(chunk) : (await callGemini({ step: "proofread.find", system: prompt("proofread-find.md"), parts: [`Chunk ${chunk.index}; absolute lines ${chunk.startLine}-${chunk.endLine}
+async function find(chunk, options, budget, hspell, paid) {
+  const ask = async (system, parts) => await paid([system, parts], async () => (await callGemini({ step: "proofread.find", system, parts, responseSchema: findSchema, runId: options.runId, budget })).json);
+  const raw = stubs.find ? await stubs.find(chunk) : await ask(prompt("proofread-find.md"), [`Chunk ${chunk.index}; absolute lines ${chunk.startLine}-${chunk.endLine}
 ${options.voiceRules ?? ""}
 ${options.venueProfile ? `Venue profile ${options.venue} (opt-in; citation-form suggestions only):
 ${options.venueProfile}
 ` : ""}Dictionary candidates (propose the correct spelling, or return none if a legitimate name/term):
 ${JSON.stringify(hspell)}
-${chunk.text}`], responseSchema: findSchema, runId: options.runId, budget })).json;
+${chunk.text}`]);
   let candidates2 = Array.isArray(raw) ? raw : raw.changes;
   const kept = [];
   for (const candidate of candidates2) {
@@ -42238,8 +42259,22 @@ async function proofreadRun(options) {
   const venueProfile = resolveVenueProfile(options.venue, project, root);
   const stageOptions = { ...options, voiceRules, venueProfile };
   const hspell = deterministic.filter((change) => change.class === "typo" && change.after === null);
+  const paidPath = join4(outDir, ".proofread-paid.jsonl");
+  const paid = paidReplies(paidPath);
+  const missing = [];
+  let limit = "";
+  const orMissing = async (what, fallback, call) => {
+    try {
+      return await call();
+    } catch (error) {
+      if (!atLimit(error)) throw error;
+      limit = error.message;
+      missing.push(what);
+      return fallback;
+    }
+  };
   stepStart("find");
-  const found = options.only === "editorial" ? [] : await mapLimit(chunks, routeFor("proofread.find").concurrency, (chunk) => find(chunk, stageOptions, budget, hspell.filter((item) => item.line >= chunk.startLine && item.line <= chunk.endLine)));
+  const found = options.only === "editorial" ? [] : await mapLimit(chunks, routeFor("proofread.find").concurrency, (chunk) => orMissing(`not proofread: lines ${chunk.startLine}-${chunk.endLine}`, [], () => find(chunk, stageOptions, budget, hspell.filter((item) => item.line >= chunk.startLine && item.line <= chunk.endLine), paid)));
   stepEnd("find");
   let candidates2 = found.flat().filter((change) => {
     if (options.only === "mechanical") return ["typo", "punctuation", "typography", "names_terms", "style_words"].includes(change.class);
@@ -42260,26 +42295,29 @@ async function proofreadRun(options) {
   stepStart("verify");
   const byChunk = chunks.map((chunk) => ({ chunk, changes: verifiable.filter((change) => change.line >= chunk.startLine && change.line <= chunk.endLine) }));
   const verified = await mapLimit(byChunk.filter((group) => group.changes.length > 0), routeFor("proofread.verify").concurrency, async ({ chunk, changes }) => {
-    let verdictPromise;
-    const getVerdicts = () => {
-      verdictPromise ??= (async () => {
-        const result = stubs.verify ? await stubs.verify(changes) : (await judge({ step: "proofread.verify", prompt: `${prompt("proofread-verify.md")}
+    return await orMissing(`suggestions left unverified and not applied: lines ${chunk.startLine}-${chunk.endLine}`, [], async () => {
+      let verdictPromise;
+      const getVerdicts = () => {
+        verdictPromise ??= (async () => {
+          const request = `${prompt("proofread-verify.md")}
 Chunk:
 ${chunk.text}
 Changes:
-${JSON.stringify(changes)}`, schema: verifySchema, runId: options.runId, finderProvider: "gemini", budget })).json;
-        const verdicts = Array.isArray(result) ? result : result.verdicts;
-        const map = new Map(verdicts.map((value) => [value.id, value.verdict]));
-        if (changes.some((change) => !map.has(change.id))) throw new Error(`ERROR proofread.verify: missing verdict in ${chunk.id}`);
-        return map;
-      })();
-      return verdictPromise;
-    };
-    return await Promise.all(changes.map(async (change) => {
-      const answer = (await getVerdicts()).get(change.id) ?? "ERROR";
-      if (!["uphold", "refute"].includes(answer)) throw new Error(`ERROR proofread.verify: invalid verdict for ${change.id}`);
-      return { ...change, status: answer === "refute" ? "refuted" : "verified" };
-    }));
+${JSON.stringify(changes)}`;
+          const result = stubs.verify ? await stubs.verify(changes) : await paid(request, async () => (await judge({ step: "proofread.verify", prompt: request, schema: verifySchema, runId: options.runId, finderProvider: "gemini", budget })).json);
+          const verdicts = Array.isArray(result) ? result : result.verdicts;
+          const map = new Map(verdicts.map((value) => [value.id, value.verdict]));
+          if (changes.some((change) => !map.has(change.id))) throw new Error(`ERROR proofread.verify: missing verdict in ${chunk.id}`);
+          return map;
+        })();
+        return verdictPromise;
+      };
+      return await Promise.all(changes.map(async (change) => {
+        const answer = (await getVerdicts()).get(change.id) ?? "ERROR";
+        if (!["uphold", "refute"].includes(answer)) throw new Error(`ERROR proofread.verify: invalid verdict for ${change.id}`);
+        return { ...change, status: answer === "refute" ? "refuted" : "verified" };
+      }));
+    });
   });
   stepEnd("verify");
   const statusMap = new Map(verified.flat().map((change) => [change.id, change]));
@@ -42289,21 +42327,30 @@ ${JSON.stringify(changes)}`, schema: verifySchema, runId: options.runId, finderP
   stepStart("memo");
   let memo;
   try {
-    memo = options.only && options.only !== "editorial" ? "" : stubs.memo ? await stubs.memo() : (await callGemini({ step: "proofread.memo", system: prompt("proofread-memo.md"), parts: [`Global editorial checks (always apply):
+    memo = options.only && options.only !== "editorial" ? "" : stubs.memo ? await stubs.memo() : await (async () => {
+      const system = prompt("proofread-memo.md");
+      const parts = [`Global editorial checks (always apply):
 ${editorialChecks}
 
 Optional additive venue profile${options.venue ? ` (${options.venue})` : ""}:
 ${venueProfile || "None available."}
 
 Article:
-${content}`], runId: options.runId, budget })).text;
+${content}`];
+      return await paid([system, parts], async () => (await callGemini({ step: "proofread.memo", system, parts, runId: options.runId, budget })).text);
+    })();
   } catch (error) {
-    if (!(error instanceof AwError && error.code === "CAP_REACHED")) throw error;
+    if (!atLimit(error)) throw error;
+    limit = error.message;
+    missing.push("the editorial memo");
     memo = `The editorial memo was not written: ${error.message}`;
     process.stderr.write(`warning: ${memo}
 `);
   }
   stepEnd("memo");
+  const incomplete = missing.length ? `Incomplete, the dollar limit was reached (${limit}). Missing: ${missing.join("; ")}. Run the same command with the same --out again to finish; what is done is not paid for again.` : void 0;
+  if (incomplete) process.stderr.write(`warning: ${incomplete}
+`);
   stepStart("apply");
   let proofed = content;
   const changesPath = join4(outDir, "changes.json");
@@ -42354,13 +42401,16 @@ ${content}`], runId: options.runId, budget })).text;
   writeFileSync(memoPath, memo);
   writeFileSync(reportPath, `# Proofread report
 
-${memo}
+${incomplete ? `${incomplete}
+
+` : ""}${memo}
 
 ${all.length} changes found; ${all.filter((change) => change.status === "refuted").length} refuted and retained.
 `);
   stepEnd("apply");
-  emit(options.runId, "proofread", "run_end", { exit: "OK" }, act);
-  return { changes: all, memo, proofed, report: reportPath };
+  if (!incomplete) rmSync(paidPath, { force: true });
+  emit(options.runId, "proofread", "run_end", { exit: incomplete ? "CAP_REACHED" : "OK" }, act);
+  return { changes: all, memo, proofed, report: reportPath, ...incomplete ? { incomplete } : {} };
 }
 
 // src/evidence.ts
@@ -48224,6 +48274,17 @@ var evidence_schema_default = {
   type: "object",
   required: ["sources", "passages"],
   properties: {
+    incomplete: {
+      type: "object",
+      description: "Present only when the dollar limit stopped the build: these sources have no new passages yet.",
+      required: ["note", "missing", "done"],
+      properties: {
+        note: { type: "string" },
+        missing: { type: "array", items: { type: "string" } },
+        done: { type: "array", items: { type: "string" } }
+      },
+      additionalProperties: false
+    },
     sources: {
       type: "array",
       items: {
@@ -48384,6 +48445,19 @@ async function buildEvidence(options) {
     })
   ];
   const fetched = await Promise.all(tasks);
+  const previousPath = join11(projectDir(), ".academic-helper", "evidence.json");
+  let previous;
+  if (existsSync8(previousPath)) {
+    try {
+      previous = JSON.parse(readFileSync8(previousPath, "utf8"));
+    } catch {
+    }
+  }
+  const paid = new Set(previous?.incomplete?.done ?? []);
+  const hashOf = (source) => createHash4("sha256").update(JSON.stringify([source.id, source.text, intent, source.isCoreText])).digest("hex");
+  const done = [...paid];
+  const missing = [];
+  let limit = "";
   const extracted = [];
   let next = 0;
   const concurrency = routeFor("evidence.extract").concurrency;
@@ -48393,12 +48467,22 @@ async function buildEvidence(options) {
       const index = next;
       next += 1;
       const source = fetched[index];
-      if (source) extracted[index] = { source, result: await extract(source.id, source.text, intent, options.runId, source.isCoreText) };
+      if (!source) continue;
+      const hash = hashOf(source);
+      if (paid.has(hash)) continue;
+      try {
+        extracted[index] = { source, result: await extract(source.id, source.text, intent, options.runId, source.isCoreText) };
+        done.push(hash);
+      } catch (error) {
+        if (!(error instanceof AwError && error.code === "CAP_REACHED")) throw error;
+        limit = error.message;
+        missing.push(source.id);
+      }
     }
   }));
   const sources = fetched.map(({ text: _text, key: _key, ...source }) => source);
   const passages = [];
-  for (const { source, result } of extracted) {
+  for (const { source, result } of extracted.filter(Boolean)) {
     const cachedText2 = sourceCache.get(source.key) ?? source.text;
     for (const passage of result.passages) {
       if (!normalize(passage.quote) || !normalize(cachedText2).includes(normalize(passage.quote))) {
@@ -48410,10 +48494,8 @@ async function buildEvidence(options) {
       passages.push({ ...passage, id, relevance: passage.relevance });
     }
   }
-  const previousPath = join11(projectDir(), ".academic-helper", "evidence.json");
-  if (existsSync8(previousPath)) {
+  if (previous) {
     try {
-      const previous = JSON.parse(readFileSync8(previousPath, "utf8"));
       const texts = new Map(fetched.map((f3) => [f3.id, normalize(sourceCache.get(f3.key) ?? f3.text)]));
       for (const p of previous.passages ?? []) {
         if (passages.some((q) => q.id === p.id)) continue;
@@ -48424,12 +48506,19 @@ async function buildEvidence(options) {
     } catch {
     }
   }
+  for (const id of previous?.incomplete?.missing ?? []) if (!fetched.some((f3) => f3.id === id)) missing.push(id);
   const output = { sources, passages };
+  if (missing.length) {
+    const note = `The evidence is incomplete: no passages were extracted from ${missing.join(", ")}${limit ? ` (${limit})` : ""}. Run the command again to extract them; the sources already done are not sent again.`;
+    output.incomplete = { note, missing, done };
+    process.stderr.write(`${note}
+`);
+  }
   const target = join11(projectDir(), ".academic-helper", "evidence.json");
   mkdirSync4(join11(projectDir(), ".academic-helper"), { recursive: true });
   writeFileSync2(target, `${JSON.stringify(output, null, 2)}
 `, "utf8");
-  appendLedger({ run_id: options.runId, step: "evidence.build", provider: "code", model: "code", input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, exit: "OK", same_family: false });
+  appendLedger({ run_id: options.runId, step: "evidence.build", provider: "code", model: "code", input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, exit: output.incomplete ? "CAP_REACHED" : "OK", same_family: false });
   return output;
 }
 
@@ -49238,13 +49327,14 @@ Return one JSON object with revised_text.`;
 }
 
 // src/ocr.ts
-import { existsSync as existsSync12, mkdirSync as mkdirSync8, mkdtempSync, readFileSync as readFileSync14, readdirSync as readdirSync5, rmSync, statSync as statSync4, writeFileSync as writeFileSync8 } from "node:fs";
+import { existsSync as existsSync12, mkdirSync as mkdirSync8, mkdtempSync, readFileSync as readFileSync14, readdirSync as readdirSync5, rmSync as rmSync2, statSync as statSync4, writeFileSync as writeFileSync8 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname as dirname6, extname, isAbsolute as isAbsolute3, join as join16, resolve as resolve9 } from "node:path";
 import { spawnSync as spawnSync2 } from "node:child_process";
 var schema2 = { type: "array", items: { type: "object", required: ["page_number", "text", "is_born_digital"], properties: { page_number: { type: "integer" }, text: { type: "string" }, is_born_digital: { type: "boolean" }, confidence: { type: "string", enum: ["high", "medium", "low"] }, notes: { type: "string" } } } };
 var cfg = thresholds_default.ocr;
 var HELD = "needs approval: Gemini";
+var STOPPED = "stopped at the dollar limit";
 function pageSet(spec) {
   const out = /* @__PURE__ */ new Set();
   for (const part of spec.split(",").map((x2) => x2.trim()).filter(Boolean)) {
@@ -49284,7 +49374,7 @@ function makeGate(options) {
   return { used: countGeminiOcr(options.runId), cap, confirm: options.confirmCost === true, held: 0, runId: options.runId, model: options.geminiModel ?? routeFor("ocr").model };
 }
 function limitPage(page_number, limit) {
-  return { page_number, text: "", is_born_digital: false, confidence: "low", notes: `${HELD} not sent, ${limit}` };
+  return { page_number, text: "", is_born_digital: false, confidence: "low", notes: `${STOPPED}: Gemini not sent, ${limit}` };
 }
 function heldPage(page_number, gate) {
   gate.held += 1;
@@ -49300,11 +49390,13 @@ function estimateUsdPerPage(runId2, model) {
 function finishHeld(pages, gate) {
   for (const p of pages) if (p.notes?.startsWith(HELD)) p.notes = p.notes.replace("__N__", String(gate.held)).replace("__USD__", (Math.ceil(gate.held * estimateUsdPerPage(gate.runId, gate.model) * 100) / 100).toFixed(2));
 }
+var unsent = (p) => [HELD, STOPPED].some((prefix) => p.notes?.startsWith(prefix));
 function summarize(pages) {
-  return { needs_approval: pages.filter((p) => p.notes?.startsWith(HELD)).map((p) => p.page_number), escalation_candidates: pages.filter((p) => p.confidence === "low" && p.text.trim() && !p.notes?.startsWith(HELD)).map((p) => p.page_number) };
+  const marked = (prefix) => pages.filter((p) => p.notes?.startsWith(prefix)).map((p) => p.page_number);
+  return { needs_approval: marked(HELD), limit_reached: marked(STOPPED), escalation_candidates: pages.filter((p) => p.confidence === "low" && p.text.trim() && !unsent(p)).map((p) => p.page_number) };
 }
 function exitCodeFor(output) {
-  return output.summary.needs_approval.length ? 4 : 0;
+  return output.summary.needs_approval.length || output.summary.limit_reached.length ? 4 : 0;
 }
 function checkOverrides(options) {
   if ((options.geminiModel || options.claudeModel) && !options.confirmCost) throw new AwError("ERROR", "ocr", "--gemini-model and --claude-model run a stronger model that needs the author's approval; add --confirm-cost to confirm");
@@ -49476,7 +49568,7 @@ function readSurya(scan) {
     const blocks = (Object.values(results)[0]?.[0]?.blocks ?? []).filter((b) => !b.skipped).sort((a, b) => (a.reading_order ?? 0) - (b.reading_order ?? 0));
     return { page_number: scan.page_number, text: blocks.map((b) => (b.html ?? "").replace(/<[^>]+>/g, "")).join("\n"), is_born_digital: false, confidence: "medium", notes: "" };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync2(dir, { recursive: true, force: true });
   }
 }
 function available(source = "required") {
@@ -49530,7 +49622,7 @@ async function readAuto(scan, options, have, gate) {
       const answer = await readGemini([scan], options, gate);
       if (answer.length !== 1) throw new AwError("ERROR", "ocr", `Gemini returned ${answer.length} pages for page ${scan.page_number}`);
       const page2 = { ...answer[0], page_number: scan.page_number };
-      if (page2.notes?.startsWith(HELD)) return kept ? { ...kept, confidence: "low", notes: `${page2.notes} (Claude's reading kept: ${SHORT})` } : page2;
+      if (unsent(page2)) return kept ? { ...kept, confidence: "low", notes: `${page2.notes} (Claude's reading kept: ${SHORT})` } : page2;
       return why ? withNote({ ...page2, engine: "gemini" }, `read by Gemini: ${why}`) : { ...page2, engine: "gemini" };
     }
     if (!free) throw new AwError("ERROR", "ocr", `page ${scan.page_number}: no reader worked and no Claude or Gemini is available (${failures.join("; ") || "no free reader installed"})`);
@@ -49609,7 +49701,7 @@ async function ocrRun(options, gate) {
       pages.push(page);
     }
   } finally {
-    if (rasterDir) rmSync(rasterDir, { recursive: true, force: true });
+    if (rasterDir) rmSync2(rasterDir, { recursive: true, force: true });
   }
   pages.sort((a, b) => a.page_number - b.page_number);
   finishHeld(pages, gate);
@@ -53999,10 +54091,11 @@ if (command2 === "ledger" && subcommand === "show" && runId) {
     if (only && !["mechanical", "language", "editorial"].includes(only)) throw new Error("ERROR proofread: invalid --only value");
     const result = await runProofread({ article: positional[0], runId: requiredRun, venue: values.get("--venue"), only, out: values.get("--out"), dataDir: data, projectDir: project });
     const summaryCaps = thresholds_default.budget.proofread;
-    let summary = JSON.stringify({ changes: result.changes.length, memo: result.memo.slice(0, summaryCaps.summaryMemoChars), proofed: values.get("--out") ? `${values.get("--out")}/proofed.md` : "proofed.md", report: result.report });
-    if (Buffer.byteLength(summary, "utf8") > summaryCaps.summaryMaxBytes) summary = JSON.stringify({ changes: result.changes.length, report: "report.md" });
+    let summary = JSON.stringify({ changes: result.changes.length, memo: result.memo.slice(0, summaryCaps.summaryMemoChars), proofed: values.get("--out") ? `${values.get("--out")}/proofed.md` : "proofed.md", report: result.report, ...result.incomplete ? { incomplete: "see report.md" } : {} });
+    if (Buffer.byteLength(summary, "utf8") > summaryCaps.summaryMaxBytes) summary = JSON.stringify({ changes: result.changes.length, report: "report.md", ...result.incomplete ? { incomplete: "see report.md" } : {} });
     process.stdout.write(`${summary}
 `);
+    if (result.incomplete) process.exitCode = 4;
   } catch (error) {
     const message = error instanceof Error ? error.message : "ERROR proofread: unknown failure";
     process.stderr.write(`${message}
@@ -54042,12 +54135,13 @@ Live model verification requires GOOGLE_API_KEY.
   try {
     if (!runIdValue) throw new Error("ERROR evidence.build: --run is required");
     const result = await buildEvidence({ sources: list("--sources"), sefaria: list("--sefaria"), intent: value("--intent"), runId: runIdValue });
-    process.stdout.write(`${JSON.stringify({ sourceCount: result.sources.length, passageCount: result.passages.length })}
+    process.stdout.write(`${JSON.stringify({ sourceCount: result.sources.length, passageCount: result.passages.length, ...result.incomplete ? { missing: result.incomplete.missing } : {} })}
 `);
+    if (result.incomplete) process.exitCode = 4;
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : "ERROR evidence.build: unknown failure"}
 `);
-    process.exitCode = 1;
+    process.exitCode = error instanceof Error && error.message.includes("CAP_REACHED") ? 4 : 1;
   }
 } else if (command2 === "voice") {
   try {

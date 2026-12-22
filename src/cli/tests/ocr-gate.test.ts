@@ -125,8 +125,10 @@ test('the dollar limit in the middle of a run keeps the pages paid for and does 
   assert.equal(calls, 3);
   assert.deepEqual(out.pages.map((p) => p.text), ['text', 'text', 'text', '', '', '']);
   assert.equal(countGeminiOcr('gate-dollars'), 3);
-  assert.match(out.pages[3].notes ?? '', /^needs approval: Gemini.*dollar limit.*AW_MAX_USD/);
-  assert.deepEqual(out.summary.needs_approval, [4, 5, 6]);
+  assert.match(out.pages[3].notes ?? '', /^stopped at the dollar limit: .*AW_MAX_USD/);
+  assert.doesNotMatch(out.pages[3].notes ?? '', /approval|confirm-cost/);
+  assert.deepEqual(out.summary.limit_reached, [4, 5, 6]);
+  assert.deepEqual(out.summary.needs_approval, []);
   assert.equal(exitCodeFor(out), 4);
   mock.timers.reset();
 });
