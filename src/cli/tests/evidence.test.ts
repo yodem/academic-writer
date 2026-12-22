@@ -7,6 +7,7 @@ import { buildEvidence, __stubs } from '../src/evidence.ts';
 import { Library } from '../src/library/adapter.ts';
 import { runLibraryCli } from '../src/library/cli.ts';
 import { setPathArguments } from '../src/paths.ts';
+import { __setTransport } from '../src/gemini.ts';
 
 test('non-verbatim quotes are dropped; cache hit skips refetch', async () => {
   const root = mkdtempSync(join(tmpdir(), 'aw-evidence-'));
@@ -287,5 +288,68 @@ test('evidence build refuses a source id that is not plain, before any command r
       assert.deepEqual(loggedCalls(b), [], 'no command ran');
       assert.equal(existsSync(join(b.project, '.academic-helper', 'evidence.json')), false);
     } finally { __stubs({}); b.restore(); }
+  }
+});
+
+test('at the dollar limit the paid extractions are kept and a rerun does not pay for them again', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'aw-evidence-cap-'));
+  setPathArguments(['--data-dir', root, '--project-dir', root]);
+  const oldKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'test-key';
+  process.env.AW_MAX_USD = '1';
+  const ids = Array.from({ length: 9 }, (_, i) => `cap${i}`);
+  let paid: string[] = [];
+  __stubs({ fetchCk: async (id) => `The text of ${id} is here.` });
+  __setTransport(async (r) => {
+    const id = /Source (cap\d):/.exec(String(r.parts[1]))![1]!;
+    paid.push(id);
+    return { text: JSON.stringify({ passages: [{ id: 'p', sourceId: id, locator: '1', quote: `text of ${id}`, gloss: '', relevance: 1 }] }), finishReason: 'STOP', usage: { in: 1, out: 60_000 } };
+  });
+  try {
+    const first = await buildEvidence({ sources: ids, runId: 'cap' });
+    const done = [...paid].sort();
+    assert.ok(done.length > 0 && done.length < 9, String(done.length));
+    const missing = ids.filter((id) => !done.includes(id));
+    assert.deepEqual(first.passages.map((p) => p.sourceId).sort(), done);
+    assert.deepEqual([...first.incomplete!.missing].sort(), missing);
+    assert.match(first.incomplete!.note, /CAP_REACHED.*AW_MAX_USD/);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, '.academic-helper', 'evidence.json'), 'utf8')), first);
+    paid = [];
+    process.env.AW_MAX_USD = '20';
+    const second = await buildEvidence({ sources: ids, runId: 'cap' });
+    assert.deepEqual([...paid].sort(), missing);
+    assert.equal(second.passages.length, 9);
+    assert.equal(second.incomplete, undefined);
+  } finally {
+    delete process.env.AW_MAX_USD;
+    if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a paid extraction over the token limit is kept, and a source no longer asked for leaves missing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'aw-evidence-over-'));
+  setPathArguments(['--data-dir', root, '--project-dir', root]);
+  const oldKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'test-key';
+  __stubs({ fetchCk: async (id) => `The text of ${id} is here.` });
+  __setTransport(async (r) => {
+    const id = /Source (cap\d):/.exec(String(r.parts[1]))![1]!;
+    return { text: JSON.stringify({ passages: [{ id: 'p', sourceId: id, locator: '1', quote: `text of ${id}`, gloss: '', relevance: 1 }] }), finishReason: 'STOP', usage: { in: 1, out: 5_100_000 } };
+  });
+  try {
+    process.env.AW_MAX_USD = '1000';
+    const over = await buildEvidence({ sources: ['cap1'], runId: 'over' });
+    assert.equal(over.passages.length, 1);
+    assert.equal(over.incomplete, undefined);
+    process.env.AW_MAX_USD = '0';
+    const cut = await buildEvidence({ sources: ['cap2', 'cap3'], runId: 'over' });
+    assert.deepEqual([...cut.incomplete!.missing].sort(), ['cap2', 'cap3']);
+    const fewer = await buildEvidence({ sources: ['cap2'], runId: 'over' });
+    assert.deepEqual(fewer.incomplete!.missing, ['cap2']);
+  } finally {
+    delete process.env.AW_MAX_USD;
+    if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
+    rmSync(root, { recursive: true, force: true });
   }
 });

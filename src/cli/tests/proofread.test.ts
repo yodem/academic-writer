@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runProofread, __stubs } from '../src/proofread.js';
+import { __setTransport } from '../src/gemini.js';
 import { setPathArguments } from '../src/paths.js';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -125,4 +126,128 @@ test('a convention suggestion is never applied, even when its risk comes back lo
   assert.equal(change?.meaningRisk, 'medium');
   assert.notEqual(change?.applied, true);
   assert.equal(verified, 0);
+});
+
+test('a memo refused at the dollar limit still writes the paid results, with a note', async () => {
+  const oldKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'test-key';
+  process.env.AW_MAX_USD = '0';
+  let sent = 0;
+  __setTransport(async () => { sent += 1; return { text: 'memo', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
+  __stubs({
+    find: async (chunk) => [{ id: 'f', line: chunk.startLine, before: 'x', after: 'y', class: 'typo', meaningRisk: 'low' }],
+    verify: async (changes) => changes.map((change) => ({ id: change.id, verdict: 'uphold' })),
+    mustCatch: async () => [],
+  });
+  const out = paths();
+  try {
+    const result = await runProofread({ chunks: [{ id: 'c0', index: 0, startLine: 1, endLine: 1, text: 'x' }], runId: 'memo-cap', out });
+    assert.equal(sent, 0);
+    assert.equal(result.changes[0]?.status, 'verified');
+    assert.match(readFileSync(join(out, 'changes.json'), 'utf8'), /"changes"/);
+    for (const file of ['memo.md', 'report.md']) assert.match(readFileSync(join(out, file), 'utf8'), /memo was not written.*dollar limit.*AW_MAX_USD/i, file);
+  } finally {
+    delete process.env.AW_MAX_USD;
+    if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
+  }
+});
+
+test('a find or verify refused at the dollar limit keeps the paid results, names what is missing, and a rerun pays only for the rest', async () => {
+  const out = paths();
+  const oldKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'test-key';
+  __stubs({ mustCatch: async () => [], memo: async () => 'Memo' });
+  let sent: string[] = [];
+  __setTransport(async (r) => {
+    sent.push(r.step);
+    const line = Number(/absolute lines (\d+)/.exec(String(r.parts[0]))?.[1] ?? 0);
+    const reply = r.step === 'proofread.find' ? { changes: [{ id: `f${line}`, line, before: 'x', after: 'y', class: 'typo', meaningRisk: 'low' }] }
+      : { verdicts: [...String(r.parts[0]).matchAll(/"id":"(f\d+)"/g)].map((m) => ({ id: m[1], verdict: 'uphold' })) };
+    return { text: JSON.stringify(reply), finishReason: 'STOP', usage: { in: 1, out: 30_000 } };
+  });
+  const chunks = Array.from({ length: 9 }, (_, index) => ({ id: `c${index}`, index, startLine: index + 1, endLine: index + 1, text: 'x' }));
+  try {
+    process.env.AW_MAX_USD = '0.5';
+    const first = await runProofread({ chunks, runId: 'find-cap', out });
+    const paid = sent.length;
+    const found = sent.filter((step) => step === 'proofread.find').length;
+    assert.ok(found > 0 && found < 9, String(found));
+    assert.equal(first.changes.length, found);
+    assert.match(first.incomplete ?? '', /CAP_REACHED.*not proofread: lines/s);
+    assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /not proofread.*lines/s);
+    sent = [];
+    process.env.AW_MAX_USD = '20';
+    const second = await runProofread({ chunks, runId: 'find-cap', out });
+    assert.equal(paid + sent.length, 18);
+    assert.equal(second.changes.filter((change) => change.status === 'verified').length, 9);
+    assert.equal(second.incomplete, undefined);
+  } finally {
+    delete process.env.AW_MAX_USD;
+    if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
+  }
+});
+
+/** One run with a key and a stubbed network, for the tests below. */
+async function withKey(work: () => Promise<void>, maxUsd?: string): Promise<void> {
+  const oldKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'test-key';
+  if (maxUsd) process.env.AW_MAX_USD = maxUsd;
+  try { await work(); } finally {
+    delete process.env.AW_MAX_USD;
+    if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
+  }
+}
+const oneChunk = [{ id: 'c0', index: 0, startLine: 1, endLine: 1, text: 'x' }];
+const found = JSON.stringify({ changes: [{ id: 'f1', line: 1, before: 'x', after: 'y', class: 'typo', meaningRisk: 'low' }] });
+
+test('a paid answer that goes over the token limit is kept and used; only unsent requests are missing', async () => {
+  const out = paths();
+  __stubs({ mustCatch: async () => [], memo: async () => 'Memo' });
+  const sent: string[] = [];
+  __setTransport(async (r) => {
+    sent.push(r.step);
+    return r.step === 'proofread.find' ? { text: found, finishReason: 'STOP', usage: { in: 1, out: 1_100_000 } }
+      : { text: JSON.stringify({ verdicts: [{ id: 'f1', verdict: 'uphold' }] }), finishReason: 'STOP', usage: { in: 1, out: 1 } };
+  });
+  await withKey(async () => {
+    const first = await runProofread({ chunks: oneChunk, runId: 'token-over', out });
+    assert.equal(first.changes.length, 1);
+    assert.match(first.incomplete ?? '', /token limit.*unverified/s);
+    assert.doesNotMatch(first.incomplete ?? '', /not proofread/);
+    assert.deepEqual(sent, ['proofread.find']);
+    const second = await runProofread({ chunks: oneChunk, runId: 'token-over', out });
+    assert.deepEqual(sent, ['proofread.find', 'proofread.verify']);
+    assert.equal(second.changes[0]?.status, 'verified');
+  }, '100');
+});
+
+test('a paid reply that is not valid is not saved, so a rerun asks again', async () => {
+  const out = paths();
+  __stubs({ mustCatch: async () => [], verify: async (changes) => changes.map((change) => ({ id: change.id, verdict: 'uphold' })), memo: async () => 'Memo' });
+  for (const bad of ['{}', '{"changes":[{"id":"f1"}]}']) {
+    __setTransport(async () => ({ text: bad, finishReason: 'STOP', usage: { in: 1, out: 1 } }));
+    await withKey(async () => { await assert.rejects(runProofread({ chunks: oneChunk, runId: 'bad-reply', out }), /ERROR proofread\.find: invalid reply/); });
+  }
+  __setTransport(async () => ({ text: found, finishReason: 'STOP', usage: { in: 1, out: 1 } }));
+  await withKey(async () => {
+    const result = await runProofread({ chunks: oneChunk, runId: 'bad-reply', out });
+    assert.equal(result.changes[0]?.status, 'verified');
+  });
+});
+
+test('a saved row that is no record with a text key is skipped with a warning, not fatal', async () => {
+  const out = paths();
+  writeFileSync(join(out, '.proofread-paid.jsonl'), 'null\n7\n"text"\n[]\n{"value":1}\n{"key":3,"value":1}\n');
+  __stubs({ mustCatch: async () => [], verify: async (changes) => changes.map((change) => ({ id: change.id, verdict: 'uphold' })), memo: async () => 'Memo' });
+  __setTransport(async () => ({ text: found, finishReason: 'STOP', usage: { in: 1, out: 1 } }));
+  const warnings: string[] = [];
+  const write = process.stderr.write;
+  process.stderr.write = ((text: string) => { warnings.push(String(text)); return true; }) as typeof process.stderr.write;
+  try {
+    await withKey(async () => {
+      const result = await runProofread({ chunks: oneChunk, runId: 'bad-rows', out });
+      assert.equal(result.changes[0]?.status, 'verified');
+    });
+  } finally { process.stderr.write = write; }
+  assert.match(warnings.join(''), /\.proofread-paid\.jsonl has 6 row\(s\)/);
 });
