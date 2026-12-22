@@ -73,12 +73,16 @@ def build(tmp_path, th):
 
 @needs_ffmpeg
 def test_one_encode_overshoots_and_the_published_file_does_not(tmp_path):
+    def at_48k(**loud):  # with the lift and 1.5 dB of headroom this signal still overshoots at 48k, not at 40k
+        th = thresholds(**loud)
+        th["mp3Bitrate"] = "48k"
+        return th
     (tmp_path / "one").mkdir()
-    result, once = build(tmp_path / "one", thresholds(maxEncodes=1))
+    result, once = build(tmp_path / "one", at_48k(maxEncodes=1))
     assert measure(once)[1] > LOUD["TP"] + 0.5, "the signal no longer overshoots, so this test proves nothing"
     assert result["encodes"] == 1 and any("dBTP" in w for w in result["warnings"])
     (tmp_path / "full").mkdir()
-    result, out = build(tmp_path / "full", thresholds())
+    result, out = build(tmp_path / "full", at_48k())
     lufs, peak = measure(out)
     assert peak <= LOUD["TP"]
     assert 2 <= result["encodes"] <= LOUD["maxEncodes"]
@@ -124,7 +128,7 @@ def test_a_quiet_passing_encode_is_retried_with_gain_and_else_warned(tmp_path, m
     monkeypatch.setattr(assemble, "_run_capture", spy)
     seen = fake_measure(monkeypatch, [(-18.0, -2.0), (-17.5, -2.0), (-17.8, -2.0)])
     result, out = build(tmp_path, thresholds())
-    assert "volume=" not in filters[0] and "volume=2.00dB" in filters[1]
+    assert "volume=1.00dB" in filters[0] and "volume=3.00dB" in filters[1]  # the fixed lift, then 2.0 more
     assert filters[0].split("limit=")[1][:8] == filters[1].split("limit=")[1][:8]  # the peak passed: gain only
     assert out.read_bytes() == seen[1] and result["lufs"] == -17.5
     assert len(result["warnings"]) == 1 and "LUFS" in result["warnings"][0]
@@ -162,7 +166,98 @@ def test_a_failed_retry_keeps_the_attempt_already_made(tmp_path, monkeypatch, br
     assert out.read_bytes() == seen[0] and result["peakDbtp"] == -0.2 and result["warnings"]
 
 
+# ---- what each attempt is set to (scripted: no ffmpeg, no audio) ----------
+
+def scripted(monkeypatch, tmp_path, values, first=None, **loud):
+    """encode() with every program faked. Returns (result, [(headroom, gain)] per encode, filters)."""
+    settings, filters = [], []
+    real = assemble._filter
+
+    def spy(m, limits, sr, headroom, gain=0.0):
+        settings.append((round(headroom, 2), round(gain, 2)))
+        return real(m, limits, sr, headroom, gain)
+
+    def run_capture(cmd, seconds=None):
+        filters.append(cmd[cmd.index("-af") + 1])
+        Path(cmd[-1]).write_bytes(b"attempt %d" % len(filters))
+        return ""
+    monkeypatch.setattr(assemble, "_filter", spy)
+    monkeypatch.setattr(assemble, "_run_capture", run_capture)
+    monkeypatch.setattr(assemble, "_first_pass", lambda *args, **kwargs: first)
+    seen = fake_measure(monkeypatch, values)
+    result = assemble.encode(tmp_path / "joined.wav", tmp_path / "meta.txt", thresholds(**loud), tmp_path, 1.0)
+    assert len(seen) == len(settings) == result["encodes"]
+    return result, settings, filters
+
+
+START = (LOUD["encoderHeadroomDb"], LOUD["liftDb"])
+NUDGED = round(START[0] + LOUD["encoderNudgeDb"], 2)
+MISS = (-16.0, -1.0)
+PASS = (-16.0, -2.0)
+
+
+def test_scripted_pass_on_the_first_try(monkeypatch, tmp_path):
+    result, settings, filters = scripted(monkeypatch, tmp_path, [PASS])
+    assert settings == [START] and result["warnings"] == []
+    assert "volume=%.2fdB,alimiter=" % LOUD["liftDb"] in filters[0]
+
+
+def test_scripted_one_peak_miss_then_pass(monkeypatch, tmp_path):
+    result, settings, _ = scripted(monkeypatch, tmp_path, [MISS, PASS])
+    assert settings == [START, (NUDGED, START[1])] and result["peakDbtp"] == -2.0 and result["warnings"] == []
+
+
+def test_scripted_two_peak_misses_then_the_safe_step(monkeypatch, tmp_path):
+    result, settings, _ = scripted(monkeypatch, tmp_path, [MISS, MISS, (-17.4, -2.6)])
+    assert settings == [START, (NUDGED, START[1]), (LOUD["safeHeadroomDb"], START[1])]
+    assert result["peakDbtp"] == -2.6 and len(result["warnings"]) == 1 and "quieter" in result["warnings"][0]
+
+
+def test_scripted_the_safe_step_leaves_the_gain_alone(monkeypatch, tmp_path):
+    _, settings, _ = scripted(monkeypatch, tmp_path, [(-18.0, -1.0), (-17.5, -1.0), (-18.6, -2.6)])
+    assert settings == [START, (NUDGED, START[1] + 2.0), (LOUD["safeHeadroomDb"], START[1] + 2.0)]
+
+
+@pytest.mark.parametrize("lufs,gain", [(-17.5, 2.5), (-14.2, -0.8)], ids=["quiet", "loud"])
+def test_scripted_loudness_out_of_tolerance_with_a_good_peak(monkeypatch, tmp_path, lufs, gain):
+    result, settings, filters = scripted(monkeypatch, tmp_path, [(lufs, -2.0), PASS])
+    assert settings == [START, (START[0], gain)] and result["warnings"] == []
+    assert "volume=%.2fdB" % gain in filters[1]
+
+
+def test_scripted_no_safe_step_once_a_peak_was_met(monkeypatch, tmp_path):
+    result, settings, _ = scripted(monkeypatch, tmp_path, [(-17.5, -2.0), MISS, PASS])
+    assert settings == [START, (START[0], 2.5), (NUDGED, 2.5)] and result["encodes"] == 3
+
+
+def test_scripted_never_more_than_max_encodes(monkeypatch, tmp_path):
+    for most in (1, 2, LOUD["maxEncodes"], 5):
+        (tmp_path / str(most)).mkdir()
+        result, settings, _ = scripted(monkeypatch, tmp_path / str(most), [MISS] * 9, maxEncodes=most)
+        assert result["encodes"] == most and settings[0] == START
+        if most > 1:
+            assert settings[-1][0] == LOUD["safeHeadroomDb"]
+            assert all(h < LOUD["safeHeadroomDb"] for h, _ in settings[:-1])
+        monkeypatch.undo()
+
+
+def test_scripted_an_unreadable_first_pass_still_lifts_and_limits(monkeypatch, tmp_path):
+    _, _, filters = scripted(monkeypatch, tmp_path, [PASS], first=None)
+    assert "measured_I" not in filters[0]
+    assert ":LRA=%s,volume=%.2fdB,alimiter=" % (LOUD["LRA"], LOUD["liftDb"]) in filters[0]
+    monkeypatch.setattr(assemble, "_run_capture", lambda cmd: "no json here")
+    assert ",volume=%.2fdB,alimiter=" % LOUD["liftDb"] in assemble.loudnorm_filter(tmp_path / "x.wav", LOUD)
+
+
 # ---- keep the raw audio, remaster without speaking -----------------------
+
+@pytest.fixture(autouse=True)
+def short_speech(monkeypatch):
+    """The fake engine talks ten times faster: these renders are about files, so a few seconds of audio is enough."""
+    from backends import fake
+    real = fake.Backend.turn_ms
+    monkeypatch.setattr(fake.Backend, "turn_ms", lambda self, turn: real(self, turn) // 10)
+
 
 def run(capsys, episode, out, *extra):
     code = render.main([str(episode), "--backend", "fake", "--out", str(out), *extra])
@@ -257,7 +352,8 @@ def test_a_retry_for_the_peak_also_corrects_a_loudness_within_tolerance(tmp_path
     monkeypatch.setattr(assemble, "_run_capture", spy)
     fake_measure(monkeypatch, [(-16.9, -0.5), (-16.0, -2.0)])
     result, _ = build(tmp_path, thresholds())
-    assert "volume=0.90dB" in filters[1] and result["encodes"] == 2 and result["lufs"] == -16.0
+    # despite the test's name: loudness within tolerance is left alone now, so the retry only nudges the limiter
+    assert "volume=1.00dB" in filters[1] and result["encodes"] == 2 and result["lufs"] == -16.0
 
 
 # ---- kept audio is never lost, mixed or trusted blindly -----------------

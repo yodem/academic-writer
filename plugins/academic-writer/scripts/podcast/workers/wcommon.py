@@ -248,6 +248,7 @@ def with_retries(fn: Callable[[], Any], attempts: int, wait_s: float,
 # ------------------------------------------------------------------ finished lines (Edge)
 
 LINE_FORMAT = 1  # raise it when a saved line would no longer sound the same as a newly spoken one
+LINE_FILE = re.compile(r"[0-9a-f]{64}(\.wav|\.\d+\.part)\Z")  # a saved or half-saved line, by line_key
 
 
 def line_key(text: str, voice: str, rate: int) -> str:

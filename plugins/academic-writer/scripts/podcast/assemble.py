@@ -98,11 +98,13 @@ def loudnorm_filter(joined: Path, loud: Dict[str, Any], sample_rate: int = 0,
                     seconds: Optional[float] = None) -> str:
     """The -af filter for the first encode. Two-pass loudnorm: a first pass measures the joined audio, the second
     uses those numbers (linear when the peak ceiling allows it; ffmpeg falls back to dynamic mode when it does
-    not, so the integrated target is still reached). An alimiter then holds the peak at the true-peak target minus
-    the encoder headroom (loudness.encoderHeadroomDb), because the MP3 encoder adds a little peak of its own.
+    not, so the integrated target is still reached). A fixed lift (loudness.liftDb) makes up what the limiter takes
+    off the loudness, and an alimiter then holds the peak at the true-peak target minus the encoder headroom
+    (loudness.encoderHeadroomDb), because the MP3 encoder adds a little peak of its own.
     The limiter is short (5 ms attack, 50 ms release) and does not re-normalise (level=false).
     When the first pass cannot be read, a single loudnorm pass is used, followed by the same limiter."""
-    return _filter(_first_pass(joined, loud, seconds), loud, sample_rate, float(loud["encoderHeadroomDb"]))
+    return _filter(_first_pass(joined, loud, seconds), loud, sample_rate, float(loud["encoderHeadroomDb"]),
+                   float(loud["liftDb"]))
 
 
 def measure(mp3: Path, seconds: Optional[float] = None) -> Optional[Tuple[float, float]]:
@@ -116,20 +118,25 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
            seconds: float) -> Dict[str, Any]:
     """Encode the joined WAV to MP3 and check the finished file, at most loudness.maxEncodes times.
 
-    While the peak is over loudness.TP the limiter ceiling drops by the overshoot plus loudness.peakMarginDb. Every
-    retry also feeds how far its loudness was from the target back as gain before the limiter, even when that was
-    within loudness.toleranceLU.
-    The peak does not fall steadily as the ceiling drops, so every attempt is kept and the best one wins: the
-    first that meets both, else the one meeting the peak that is closest in loudness, else the lowest peak.
+    The first attempt holds the peak loudness.encoderHeadroomDb under loudness.TP and lifts by loudness.liftDb.
+    The encoder's own peak is nearly random: it can move by over 1 dB for a 0.1 dB change of setting, and chasing
+    the overshoot with a lower ceiling and more gain made real episodes worse. So a retry after a peak miss is just
+    a new draw (the headroom goes up by the small loudness.encoderNudgeDb), and only a large step is reliable: the
+    last allowed attempt, when none has met the peak yet, uses loudness.safeHeadroomDb, even if the episode then
+    ends a little quiet. On any other retry, a loudness outside loudness.toleranceLU is corrected as gain before
+    the limiter.
+    Every attempt is kept and the best one wins: the first that meets both, else the one meeting the peak that is
+    closest in loudness, else the lowest peak.
     Returns {"mp3", "lufs", "peakDbtp", "encodes", "warnings"}."""
     loud = thresholds["loudness"]
     sr = int(thresholds["sampleRate"])
     target, ceiling = float(loud["I"]), float(loud["TP"])
     first = _first_pass(joined, loud, seconds)
-    headroom, gain = float(loud["encoderHeadroomDb"]), 0.0
+    headroom, gain = float(loud["encoderHeadroomDb"]), float(loud["liftDb"])
     tries: List[Tuple[Tuple[int, float], Path, float, float]] = []
     count = 0
-    while count < max(1, int(loud["maxEncodes"])):
+    most = max(1, int(loud["maxEncodes"]))
+    while count < most:
         mp3 = workdir / ("try-%d.mp3" % count)
         try:
             _run_capture(["ffmpeg", "-y", "-loglevel", "error", "-i", str(joined), "-i", str(meta),
@@ -158,9 +165,13 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
         tries.append((rank, mp3, lufs, peak))
         if peak_ok and loud_ok:
             break
+        if count == most - 1 and all(t[0][0] == 2 for t in tries):  # last chance and no peak met yet
+            headroom = float(loud["safeHeadroomDb"])
+            continue
         if not peak_ok:
-            headroom += peak - ceiling + float(loud["peakMarginDb"])
-        gain += target - lufs
+            headroom += float(loud["encoderNudgeDb"])
+        if not loud_ok:
+            gain += target - lufs
     rank, mp3, lufs, peak = min(tries, key=lambda t: t[0])
     warnings: List[str] = []
     if rank[0] == 2:

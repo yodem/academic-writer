@@ -5,6 +5,10 @@ folder, moves the new set in, and then commits by renaming the backup folder to 
 A journal in the backup folder, written before the first move, records which of the old files existed. So at any
 moment the disk alone says how to get back: ``recover`` is used both when a move fails and at the start of the next
 render after a killed one, and it can itself be stopped and run again. Only the names below are ever touched.
+
+A matching name proves nothing: a folder is deleted only when it is ours. Each working folder we make holds a MARKER
+folder (made in one step, removed last), so a deletion that is cut short stays provable; an empty folder with one of
+our names is only ever removed with rmdir. A backup with a readable journal of ours is ours too.
 """
 from __future__ import annotations
 
@@ -28,6 +32,7 @@ TRASH = ".episode-trash-"
 LOCK = ".episode-render.lock"
 KEPT = "new-episode-"  # finished files kept for the author; never cleaned up
 JOURNAL = "journal.json"
+MARKER = ".made-by-academic-writer"
 WINDOWS = os.name == "nt"
 _LOCK_BYTE = 1 << 30  # Windows locks a byte far past the process number, which stays readable
 # what a lock that is really held answers (the last two are Windows); any other error: the drive has no locks
@@ -70,7 +75,11 @@ def locked(out: Path) -> Iterator[None]:
     """One render per output folder. The system drops the lock when its process ends, however it ends, so a file
     left behind by a dead render never blocks the next one. The file holds the process number for the message."""
     path = out / LOCK
+    foreign = PublishError("There is a file named %s in %s that this program did not write, so nothing was touched: "
+                           "rename or move it, then run again." % (LOCK, out))
     while True:
+        if os.path.islink(str(path)):
+            raise foreign
         fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o644)
         if not try_lock(fd):
             os.lseek(fd, 0, os.SEEK_SET)
@@ -86,6 +95,11 @@ def locked(out: Path) -> Iterator[None]:
         except OSError:
             pass
         os.close(fd)  # the render that held it removed the file while we opened it
+    os.lseek(fd, 0, os.SEEK_SET)
+    held = os.read(fd, 32)
+    if held and not (held.isdigit() and len(held) < 32):  # ours holds a process number, or nothing yet
+        os.close(fd)
+        raise foreign
     try:
         os.ftruncate(fd, 0)
         os.lseek(fd, 0, os.SEEK_SET)
@@ -100,11 +114,37 @@ def locked(out: Path) -> Iterator[None]:
             os.close(fd)
 
 
+def mark(folder: Path) -> None:
+    """Say that this working folder is ours. Call it right after making the folder."""
+    (folder / MARKER).mkdir(exist_ok=True)
+
+
+def remove_ours(folder: Path) -> None:
+    """Delete a working folder that bears our mark, the mark last. Without the mark only an empty folder goes, and a
+    link or a file is left alone."""
+    if os.path.islink(str(folder)) or not folder.is_dir():
+        return
+    with contextlib.suppress(OSError):
+        if (folder / MARKER).is_dir():
+            for entry in list(os.scandir(str(folder))):
+                if entry.name == MARKER:
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path, ignore_errors=True)
+                else:
+                    with contextlib.suppress(OSError):
+                        os.unlink(entry.path)
+            if os.listdir(str(folder)) == [MARKER]:  # something that could not be deleted keeps the mark
+                (folder / MARKER).rmdir()
+        folder.rmdir()
+
+
 def _discard(backup: Path) -> None:
     """Drop the backup in one step (the rename), then delete it at leisure."""
+    mark(backup)  # one saved by an earlier version has none
     trash = backup.parent / (TRASH + uuid.uuid4().hex)
     _move(backup, trash)
-    shutil.rmtree(str(trash), ignore_errors=True)
+    remove_ours(trash)
 
 
 def refuse_folders(folder: Path) -> None:
@@ -118,16 +158,26 @@ def refuse_folders(folder: Path) -> None:
 def recover(out: Path, keep_complete: bool = True) -> None:
     """Finish an interrupted publish: put the old set back, unless (``keep_complete``) every new file had arrived."""
     backup = out / BACKUP
-    if not backup.is_dir():
+    if not os.path.lexists(str(backup)):
         return
+    foreign = PublishError("There is a folder or file named %s in %s that this program cannot tell is its own, so "
+                           "nothing was touched: rename or move it, then run again." % (BACKUP, out))
+    if os.path.islink(str(backup)) or not backup.is_dir():
+        raise foreign
     try:
         journal = json.loads((backup / JOURNAL).read_text(encoding="utf-8"))
         old, made_in = journal["old"], journal["staging"]
         if not (isinstance(old, list) and set(old) <= set(NAMES) and isinstance(made_in, str)
                 and made_in.startswith(STAGING) and Path(made_in).name == made_in):
             raise ValueError("not our journal")
-    except FileNotFoundError:
-        _discard(backup)  # the journal is there before the first move, so nothing was moved
+    except FileNotFoundError:  # the journal is there before the first move, so nothing was moved
+        if (backup / MARKER).is_dir():
+            _discard(backup)
+            return
+        try:
+            backup.rmdir()  # empty: killed before it was marked
+        except OSError:
+            raise foreign
         return
     except (OSError, ValueError, KeyError, TypeError):
         raise PublishError("The record of an interrupted save could not be read, so nothing was touched: your last "
@@ -156,8 +206,8 @@ def recover(out: Path, keep_complete: bool = True) -> None:
 def clean(out: Path) -> None:
     """Remove what dead renders left. Call it only while holding the lock, after ``recover``."""
     for path in out.iterdir():
-        if path.name.startswith((STAGING, TRASH)) and path.is_dir():
-            shutil.rmtree(str(path), ignore_errors=True)
+        if path.name.startswith((STAGING, TRASH)):
+            remove_ours(path)
 
 
 def _restore(out: Path) -> None:
@@ -174,10 +224,16 @@ def _keep(out: Path, staging: Path) -> str:
         return ""
     kept = out / (KEPT + uuid.uuid4().hex[:8])
     try:
+        with contextlib.suppress(FileNotFoundError):
+            (staging / MARKER).rmdir()  # the author's folder is not a working folder
         os.replace(str(staging), str(kept))
     except OSError:  # staging is removed after us, so copy; never name a folder that will not be there
+        with contextlib.suppress(OSError):
+            mark(staging)
         try:
-            shutil.copytree(str(staging), str(kept))
+            shutil.copytree(str(staging), str(kept), ignore=shutil.ignore_patterns(MARKER))
+        except FileExistsError:  # that name is someone's already
+            return ""
         except OSError:
             shutil.rmtree(str(kept), ignore_errors=True)
             return ""
@@ -188,13 +244,17 @@ def publish(out: Path, staging: Path) -> None:
     """Replace NAMES in ``out`` with the files of the same names in ``staging`` (a folder inside ``out``)."""
     for name in NAMES:
         _sync(staging / name)
-    try:
-        refuse_folders(out)
-    except PublishError as exc:  # one appeared while the episode was being made
-        raise PublishError(str(exc) + _keep(out, staging))
     backup = out / BACKUP
     try:
+        refuse_folders(out)
+        if os.path.lexists(str(backup)):
+            raise PublishError("Something named %s appeared in %s while the episode was being made: rename or move "
+                               "it, then run again." % (BACKUP, out))
+    except PublishError as exc:  # appeared while the episode was being made
+        raise PublishError(str(exc) + _keep(out, staging))
+    try:
         backup.mkdir()
+        mark(backup)
         old = [n for n in NAMES if os.path.lexists(str(out / n))]
         draft = backup / (JOURNAL + ".part")
         draft.write_text(json.dumps({"old": old, "staging": staging.name}), encoding="utf-8")

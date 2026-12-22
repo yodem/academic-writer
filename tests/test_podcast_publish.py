@@ -41,6 +41,7 @@ def setup(tmp_path, old=NAMES):
 def staged(out):
     staging = out / (publish.STAGING + "x")
     staging.mkdir()
+    publish.mark(staging)  # as the renderer does
     for name in NAMES:
         (staging / name).write_bytes(NEW[name])
     return staging
@@ -526,3 +527,200 @@ def test_a_drive_without_file_locks_renders_and_says_so(tmp_path, monkeypatch, c
     with publish.locked(tmp_path):
         pass
     assert capsys.readouterr().err.count("\n") == 1
+
+
+# ---- a matching name proves nothing -------------------------------------
+
+def theirs(folder):
+    folder.mkdir(parents=True)
+    (folder / "thesis.docx").write_bytes(b"years of work")
+    (folder / "sub").mkdir()
+    (folder / "sub" / "notes").write_bytes(b"notes")
+    return everything(folder)
+
+
+@pytest.mark.parametrize("name", [publish.STAGING + "notes", publish.TRASH + "old"])
+def test_a_folder_that_only_has_our_prefix_is_left_alone(tmp_path, name):
+    out = setup(tmp_path)
+    before = theirs(out / name)
+    publish.recover(out)
+    publish.clean(out)
+    assert everything(out / name) == before
+
+
+@pytest.mark.parametrize("kind", ["folder", "file", "link"])
+def test_a_backup_that_is_not_ours_stops_and_is_not_touched(tmp_path, kind):
+    out = setup(tmp_path)
+    backup = out / publish.BACKUP
+    if kind == "file":
+        backup.write_bytes(b"mine")
+    else:
+        theirs(backup if kind == "folder" else out / "work" / "real")
+        if kind == "link":
+            if os.name == "nt":
+                pytest.skip("symlinks need rights on Windows")
+            backup.symlink_to(out / "work" / "real")
+    before = everything(out)
+    with pytest.raises(publish.PublishError) as caught:
+        publish.recover(out)
+    publish.clean(out)
+    assert publish.BACKUP in str(caught.value) and everything(out) == before
+
+
+@needs_ffmpeg
+def test_a_backup_that_is_not_ours_stops_before_any_audio(tmp_path, capsys, monkeypatch):
+    out = setup(tmp_path)
+    before = theirs(out / publish.BACKUP)
+    from backends import fake
+    monkeypatch.setattr(fake.Backend, "render_chunk", boom)
+    code, err = run(capsys, out)
+    assert code == 1 and publish.BACKUP in err and files(out) == OLD
+    assert everything(out / publish.BACKUP) == before
+
+
+@pytest.mark.parametrize("name", [publish.BACKUP, publish.STAGING + "a", publish.TRASH + "a"])
+def test_an_empty_folder_of_ours_is_removed(tmp_path, name):
+    out = setup(tmp_path)
+    (out / name).mkdir()  # killed between making it and marking it
+    publish.recover(out)
+    publish.clean(out)
+    assert extras(out) == [] and files(out) == OLD
+
+
+@pytest.mark.parametrize("what", ["publish", "staging"])
+def test_killed_between_making_a_folder_and_marking_it(tmp_path, what):
+    out = setup(tmp_path)
+    staged(out)
+    code = "import os, sys; sys.path.insert(0, sys.argv[1]); import publish; from pathlib import Path\n" \
+           "publish.mark = lambda folder: os._exit(9)\n" \
+           "out = Path(sys.argv[2]); publish.publish(out, out / (publish.STAGING + 'x'))"
+    if what == "staging":
+        (out / (publish.STAGING + "y")).mkdir()
+    else:
+        assert subprocess.run([sys.executable, "-c", code, str(PODCAST), str(out)]).returncode == 9
+        assert (out / publish.BACKUP).is_dir()
+    assert recovered(out) == OLD and extras(out) == []
+
+
+def test_a_deletion_cut_short_stays_ours_and_is_finished(tmp_path, monkeypatch):
+    out = setup(tmp_path)
+    staging = staged(out)
+    (staging / "parts-1").mkdir()
+    (staging / "parts-1" / "chunk").write_bytes(b"x")
+    real, count = publish.os.unlink, [0]
+
+    def unlink(path, *args, **kwargs):
+        count[0] += 1
+        if count[0] == 2:
+            raise KeyboardInterrupt
+        real(path, *args, **kwargs)
+    monkeypatch.setattr(publish.os, "unlink", unlink)
+    with pytest.raises(KeyboardInterrupt):
+        publish.remove_ours(staging)
+    monkeypatch.undo()
+    assert (staging / publish.MARKER).is_dir()
+    publish.clean(out)
+    assert extras(out) == []
+
+
+def test_a_backup_saved_without_a_mark_is_still_recovered(tmp_path):
+    out = interrupted(tmp_path, json.dumps({"old": list(NAMES), "staging": publish.STAGING + "x"}))
+    assert not (out / publish.BACKUP / publish.MARKER).exists()
+    publish.recover(out)
+    assert files(out) == OLD and not (out / publish.BACKUP).exists()
+
+
+@pytest.mark.parametrize("rename", [True, False])
+def test_the_folder_of_kept_new_files_has_no_mark(tmp_path, monkeypatch, rename):
+    out = setup(tmp_path)
+    staging = staged(out)
+    fail_at(monkeypatch, 1, PermissionError(13, "in use"))
+    real = publish.os.replace
+
+    def replace(src, dst):
+        if not rename and publish.KEPT in str(dst):
+            raise PermissionError(13, "in use")
+        real(src, dst)
+    monkeypatch.setattr(publish.os, "replace", replace)
+    with pytest.raises(publish.PublishError):
+        publish.publish(out, staging)
+    [kept] = [p for p in out.iterdir() if p.name.startswith(publish.KEPT)]
+    assert sorted(p.name for p in kept.iterdir()) == sorted(NAMES)
+    publish.remove_ours(staging)  # what the renderer does next
+    assert not staging.exists()
+
+
+@needs_ffmpeg
+def test_saved_lines_go_but_the_authors_files_beside_them_stay(tmp_path):
+    out = setup(tmp_path, old=())
+    lines = out / "work" / "edge-lines"
+    lines.mkdir()
+    (lines / ("a" * 64 + ".wav")).write_bytes(b"saved")
+    (lines / ("b" * 64 + ".12.part")).write_bytes(b"half")
+    (lines / "interview.wav").write_bytes(b"mine")
+    render.drop_saved_lines(out, {"backend": "edge", "parts": []})
+    assert [p.name for p in lines.iterdir()] == ["interview.wav"]
+
+
+# Dies just before its n-th file operation of any kind, not only a move.
+DIE_ANYWHERE = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import publish
+from pathlib import Path
+out, what, n, count = sys.argv[2], sys.argv[3], int(sys.argv[4]), [0]
+def hook(event, args):
+    if event in ("os.rename", "os.remove", "os.mkdir", "os.rmdir") or event == "open" and out in str(args[0]):
+        count[0] += 1
+        if count[0] == n:
+            os._exit(9)
+sys.addaudithook(hook)
+if what == "publish":
+    publish.publish(Path(out), Path(out) / (publish.STAGING + "x"))
+else:
+    publish.recover(Path(out))
+    publish.clean(Path(out))
+os._exit(0)
+"""
+
+
+def die_anywhere(out, what, n):
+    return subprocess.run([sys.executable, "-c", DIE_ANYWHERE, str(PODCAST), str(out), what, str(n)]).returncode
+
+
+def test_killed_between_any_two_file_operations_twice(tmp_path):
+    first, code = 0, 9
+    while code == 9:
+        first += 1
+        base = tmp_path / str(first)
+        base.mkdir()
+        out = setup(base)
+        staged(out)
+        code = die_anywhere(out, "publish", first)
+        snapshot = base / "snapshot"
+        shutil.copytree(str(out), str(snapshot))
+        assert recovered(out) in (OLD, NEW) and extras(out) == [], first
+        second, again = 0, code
+        while again == 9:
+            second += 3  # every third operation of the recovery, shifted by the first kill, to stay quick
+            copy = base / ("again-%d" % second)
+            shutil.copytree(str(snapshot), str(copy))
+            again = die_anywhere(copy, "recover", second - first % 3)
+            assert recovered(copy) in (OLD, NEW) and extras(copy) == [], (first, second)
+    assert first > MOVES
+
+
+@pytest.mark.parametrize("kind", ["text", "link"])
+def test_a_lock_file_that_is_not_ours_is_refused_and_unchanged(tmp_path, kind):
+    path = tmp_path / publish.LOCK
+    if kind == "text":
+        path.write_text("my own notes", encoding="utf-8")
+    else:
+        if os.name == "nt":
+            pytest.skip("symlinks need rights on Windows")
+        (tmp_path / "mine").write_text("my own notes", encoding="utf-8")
+        path.symlink_to(tmp_path / "mine")
+    with pytest.raises(publish.PublishError, match="did not write"):
+        with publish.locked(tmp_path):
+            pass
+    assert path.read_text(encoding="utf-8") == "my own notes"

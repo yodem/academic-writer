@@ -8,9 +8,9 @@ Usage: render.py <episode.json> --out <dir> [--backend gemini] [--fallback bluet
 Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments).
 The gate has no bypass: every turn, claim or not, must have audit.status "pass".
 The episode and the evidence are checked before any audio. The three output files are replaced as one set
-(publish.py). Edge keeps each finished line in <out>/work/edge-lines, so a render that stopped continues; the
-folder is removed after a successful render in which Edge spoke. --keep-audio copies the spoken parts to DIR; --from-audio assembles from such a folder without
-speaking again, and only for the same spoken text, speakers and language.
+(publish.py). Edge keeps each finished line in <out>/work/edge-lines, so a render that stopped continues; after a
+successful render in which Edge spoke those lines are removed, and the folder too if nothing else is in it. --keep-audio copies the spoken parts to DIR; --from-audio assembles from such
+a folder without speaking again, and only for the same spoken text, speakers and language.
 """
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ import chunking  # noqa: E402
 import locate  # noqa: E402
 import procs  # noqa: E402  (backends puts workers/ on the path)
 import publish  # noqa: E402
+from workers import wcommon  # noqa: E402
 
 DEFAULT_THRESHOLDS = HERE.parent.parent / "thresholds.json"
 SCHEMA_NAME = "podcast-episode.schema.json"
@@ -424,14 +425,14 @@ def check_keep(keep: Path, out: Path) -> None:
 
 
 def save_record(folder: Path, episode: Dict[str, Any], backend: str, label: str,
-                rendered: List[Dict[str, Any]], names: List[str]) -> None:
+                rendered: List[Dict[str, Any]], names: List[str], aside: Path) -> None:
     """Written after the last part and renamed into place, so a folder's record is complete. Each part's length
     and hash are of the audio as it was spoken."""
     parts = [{"wav": name, "turns": [[sid, t["id"]] for sid, t in r["turns"]],
               "durationsMs": list(r["durationsMs"]), "timing": r["timing"], "fallback": r["fallback"],
               "bytes": os.path.getsize(r["wav"]), "sha256": digest(Path(r["wav"]))}
              for name, r in zip(names, rendered)]
-    draft = folder / (AUDIO_RECORD + ".part")
+    draft = aside / AUDIO_RECORD  # in our own folder, so no file of the author's is written over
     write_text(draft, json.dumps({"script": fingerprint(episode), "backend": backend, "label": label,
                                   "parts": parts}))
     os.replace(str(draft), str(folder / AUDIO_RECORD))
@@ -445,7 +446,11 @@ class Keeper:
     def __init__(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         self.folder = folder
-        self.old = kept_parts(folder)
+        # the set kept before, with the hash of each part: none in a record of the first version
+        self.old: Dict[str, Optional[str]] = {}
+        if kept_parts(folder):
+            record = json.loads((folder / AUDIO_RECORD).read_text(encoding="utf-8"))
+            self.old = {Path(part["wav"]).name: part.get("sha256") for part in record["parts"]}
         self.aside = Path(tempfile.mkdtemp(prefix=UNFINISHED, dir=str(folder)))
         self.failed = False
 
@@ -475,16 +480,20 @@ class Keeper:
             names = ["chunk-%03d%s.wav" % (i, tag) for i in range(len(rendered))]
             for r, name in zip(rendered, names):
                 os.replace(str(self.aside / Path(r["wav"]).name), str(self.folder / name))
-            save_record(self.folder, episode, backend, label, rendered, names)
+            save_record(self.folder, episode, backend, label, rendered, names, self.aside)
         except OSError:
-            self._give_up([self.folder / n for n in names] + [self.folder / (AUDIO_RECORD + ".part")])
+            self._give_up([self.folder / n for n in names])
             return
         except BaseException:
             self._put_back(names, rendered)
             raise
-        for path in [self.folder / n for n in self.old if n not in names] + [self.aside]:
-            with contextlib.suppress(OSError):
-                path.rmdir() if path == self.aside else path.unlink()
+        for name, was in self.old.items():
+            if name not in names:
+                with contextlib.suppress(OSError):
+                    if was and digest(self.folder / name) == was:  # a file changed since is the author's now
+                        (self.folder / name).unlink()
+        with contextlib.suppress(OSError):
+            self.aside.rmdir()
 
     def _put_back(self, names: List[str], rendered: List[Dict[str, Any]]) -> None:
         """A stop while switching sets: unless the new record is already in place, the parts go back together."""
@@ -495,7 +504,7 @@ class Keeper:
             with contextlib.suppress(OSError):
                 os.replace(str(self.folder / name), str(self.aside / Path(r["wav"]).name))
         with contextlib.suppress(OSError):
-            (self.folder / (AUDIO_RECORD + ".part")).unlink()
+            (self.aside / AUDIO_RECORD).unlink()
         self.stopped()
 
     def stopped(self) -> None:
@@ -621,9 +630,12 @@ def drop_saved_lines(out: Path, record: Dict[str, Any]) -> None:
     if record["backend"] != "edge" and not any(p["fallback"] == "Edge" for p in record["parts"]):
         return
     lines = out / SAVED_LINES
-    shutil.rmtree(str(lines), ignore_errors=True)
     with contextlib.suppress(OSError):
-        lines.parent.rmdir()  # only when nothing else is in work/
+        for path in list(lines.iterdir()):
+            if wcommon.LINE_FILE.match(path.name):  # only the files we name: anything else there is the author's
+                path.unlink()
+        lines.rmdir()  # only when nothing else is in it
+        lines.parent.rmdir()  # and only when nothing else is in work/
 
 
 def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
@@ -649,7 +661,8 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
                                            "and run again.")
             publish.clean(out)
             opened.append(Path(tempfile.mkdtemp(prefix=publish.STAGING, dir=str(out))))
-            cleanup.callback(shutil.rmtree, str(opened[0]), ignore_errors=True)
+            cleanup.callback(publish.remove_ours, opened[0])
+            publish.mark(opened[0])
             return opened[0]
 
         def parts_folder() -> Path:

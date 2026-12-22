@@ -305,7 +305,7 @@ def test_loudness_and_peak_both_hold_on_dynamic_signals(tmp_path, make_wav, seco
 def test_loudnorm_filter_falls_back_to_a_limiter_when_pass_one_is_unreadable(monkeypatch, tmp_path):
     monkeypatch.setattr(assemble, "_run_capture", lambda cmd: "no json here")
     af = assemble.loudnorm_filter(tmp_path / "x.wav", LOUD)
-    assert af.startswith("loudnorm=I=-16:TP=-1.5:LRA=11,alimiter=limit=")
+    assert af.startswith("loudnorm=I=-16:TP=-1.5:LRA=11,volume=1.00dB,alimiter=limit=")
     limit = float(af.split("limit=")[1].split(":")[0])
     assert abs(limit - 10 ** ((-1.5 - LOUD["encoderHeadroomDb"]) / 20.0)) < 0.001
     assert "attack=5" in af and "release=50" in af and "level=false" in af
@@ -734,3 +734,25 @@ def test_evidence_with_a_passage_id_twice_is_refused_before_speech(tmp_path):
     assert r.returncode == 1, r.stderr
     assert "two passages" in r.stderr and twin["id"] in r.stderr
     assert not out.exists() and "Traceback" not in r.stderr
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("hashes", [True, False])
+def test_a_new_keep_deletes_no_file_that_changed_since_it_was_kept(tmp_path, hashes):
+    kept = tmp_path / "raw"
+    episode = str(FIX / "episode-en.json")
+    assert render(episode, tmp_path / "a", "--keep-audio", str(kept)).returncode == 0
+    if hashes:
+        (kept / "chunk-000.wav").write_bytes(b"the author's own audio")
+    else:
+        record = json.loads((kept / "audio.json").read_text(encoding="utf-8"))
+        for part in record["parts"]:
+            del part["sha256"], part["bytes"]
+        (kept / "audio.json").write_text(json.dumps(record), encoding="utf-8")
+    mine = (kept / "chunk-000.wav").read_bytes()
+    done = render(episode, tmp_path / "b", "--keep-audio", str(kept))
+    assert done.returncode == 0, done.stderr
+    assert (kept / "chunk-000.wav").read_bytes() == mine
+    assert (kept / "chunk-001.wav").exists() is not hashes  # an unchanged old part goes when it can be proven
+    done = render(episode, tmp_path / "c", "--from-audio", str(kept))
+    assert done.returncode == 0, done.stderr
