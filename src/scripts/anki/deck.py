@@ -269,9 +269,9 @@ def is_card_id(card_id: str, slug: str) -> bool:
 
 def _keep_code_keys(old: Dict[str, Any], new: Dict[str, Any]) -> None:
     """Carry the quote code copied, for sources that still point at the same sentences."""
-    before = {(s["para"], tuple(s["sentences"])): s for s in old.get("sources", [])}
+    before = {(s.get("lesson"), s["para"], tuple(s["sentences"])): s for s in old.get("sources", [])}
     for source in new.get("sources", []):
-        match = before.get((source.get("para"), tuple(source.get("sentences", []))), {})
+        match = before.get((source.get("lesson"), source.get("para"), tuple(source.get("sentences", []))), {})
         for key in CODE_SOURCE_KEYS:
             if key in match:
                 source.setdefault(key, match[key])

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "course": "river-ethics",
+  "lesson": 2,
+  "works": [
+    {
+      "id": "floods",
+      "title": "על השיטפון",
+      "thinker": "תלמור",
+      "language": "he",
+      "cite": {
+        "style": "printed",
+        "text": "תלמור, על השיטפון"
+      },
+      "paragraphs": [
+        {
+          "id": "p16",
+          "text": "בשיטפון אין הנאה מן המים. אף על פי כן נשארת חובת השמירה.",
+          "sentences": [
+            "בשיטפון אין הנאה מן המים.",
+            "אף על פי כן נשארת חובת השמירה."
+          ],
+          "page": "31",
+          "role": "body"
+        }
+      ]
+    }
+  ]
+}
