@@ -127,7 +127,11 @@ Exit 0 means no claim turn changed. Exit 1 means one did: restore the claim turn
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/render.py" "podcasts/<slug>/episode.json" --backend <engine> [--fallback <bluetts|kokoro|edge|none>] --profile ".academic-helper/profile.md" --out "podcasts/<slug>" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" [--final]
 ```
 
-Say the cloud notice from Engine choice first, if it applies. Exit codes:
+Say the cloud notice from Engine choice first, if it applies.
+
+A render can take 15 to 30 minutes, and a command run in the foreground is cut off after 10, so always start it in the background (`run_in_background: true`). Look at its output now and then and tell the author how far it is, from the progress lines ("Part 2 of 5", "line 3 of 12 done", or how long Gemini has been working). A part that stops making progress is stopped on its own, so do not end a render only because it is slow. If the author wants to stop it, stop the background task. If that is not possible, the first output line gives the process number: run `kill <number>` (Windows: `taskkill /PID <number> /T /F`), never `kill -9`. Either way the voice engine stops with it.
+
+Exit codes (130 or 143 means it was stopped):
 
 - `0`: done.
 - `2`: the audit gate refused (some turn, of any kind, is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.

@@ -7,14 +7,21 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
+import sys
 import tempfile
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "workers"))
+import procs  # noqa: E402
 
 
 class AssembleError(Exception):
+    pass
+
+
+class AssembleTimeout(AssembleError):
     pass
 
 
@@ -23,22 +30,22 @@ def require_ffmpeg() -> None:
         raise AssembleError("ffmpeg is not installed: see setup health")
 
 
-def _run(cmd: List[str]) -> None:
-    try:
-        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except subprocess.CalledProcessError as exc:
-        tail = exc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
-        raise AssembleError("ffmpeg failed: " + " | ".join(tail))
+def _ffmpeg_seconds(audio_seconds: float = 0.0, thresholds: Optional[Mapping[str, Any]] = None) -> float:
+    t = procs.limits(thresholds)
+    return t["ffmpegSeconds"] + audio_seconds * t["ffmpegSecondsPerAudioSecond"]
 
 
-def _run_capture(cmd: List[str]) -> str:
+def _run_capture(cmd: List[str], seconds: Optional[float] = None) -> str:
     """Run a command and return its stderr text (ffmpeg prints the loudnorm report there)."""
+    seconds = _ffmpeg_seconds() if seconds is None else seconds
     try:
-        done = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except subprocess.CalledProcessError as exc:
-        tail = exc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
+        done = procs.run(cmd, total_s=seconds, check=True)
+    except procs.ProcTimeout:
+        raise AssembleTimeout("ffmpeg took longer than %s, so it was stopped." % procs.duration(seconds))
+    except procs.ProcFailed as exc:
+        tail = exc.stderr.strip().splitlines()[-3:]
         raise AssembleError("ffmpeg failed: " + " | ".join(tail))
-    return done.stderr.decode("utf-8", "replace")
+    return done.stderr
 
 
 def _measure(report: str) -> Any:
@@ -56,7 +63,8 @@ def _measure(report: str) -> Any:
     return got
 
 
-def loudnorm_filter(joined: Path, loud: Dict[str, Any], sample_rate: int = 0) -> str:
+def loudnorm_filter(joined: Path, loud: Dict[str, Any], sample_rate: int = 0,
+                    seconds: Optional[float] = None) -> str:
     """The -af filter for the final pass. Two-pass loudnorm: a first pass measures the joined audio, the second
     uses those numbers (linear when the peak ceiling allows it; ffmpeg falls back to dynamic mode when it does
     not, so the integrated target is still reached). An alimiter then holds the peak at the true-peak target minus
@@ -72,7 +80,10 @@ def loudnorm_filter(joined: Path, loud: Dict[str, Any], sample_rate: int = 0) ->
     limiter = "," + one + ((",aresample=%d," % sample_rate + one) if sample_rate else "")
     try:
         report = _run_capture(["ffmpeg", "-hide_banner", "-nostats", "-i", str(joined), "-af",
-                               base + ":print_format=json", "-f", "null", "-"])
+                               base + ":print_format=json", "-f", "null", "-"],
+                              **({} if seconds is None else {"seconds": seconds}))
+    except AssembleTimeout:
+        raise  # the encode would only get stuck the same way
     except AssembleError:
         report = ""
     m = _measure(report)
@@ -90,7 +101,7 @@ def _read_pcm(path: Path, sample_rate: int, workdir: Path) -> bytes:
             return w.readframes(w.getnframes())
     require_ffmpeg()
     converted = workdir / (path.stem + ".conv.wav")
-    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", str(sample_rate),
+    _run_capture(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", str(sample_rate),
           "-c:a", "pcm_s16le", str(converted)])
     with wave.open(str(converted), "rb") as w:
         return w.readframes(w.getnframes())
@@ -196,11 +207,12 @@ def assemble(chunks: Sequence[Dict[str, Any]], episode: Dict[str, Any], threshol
                      "startMs": t["startMs"], "endMs": t["endMs"]} for t in timings]
         meta = work / "meta.txt"
         write_ffmetadata(meta, episode["title"], chapters)
-        af = loudnorm_filter(joined, loud, sr)
-        _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(joined), "-i", str(meta),
-              "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1", "-af", af,
-              "-ac", "1", "-ar", str(sr), "-c:a", "libmp3lame", "-b:a", str(thresholds["mp3Bitrate"]),
-              "-id3v2_version", "3", str(out_mp3)])
         with wave.open(str(joined), "rb") as w:
             seconds = w.getnframes() / float(w.getframerate())
+        limit = _ffmpeg_seconds(seconds, thresholds)
+        af = loudnorm_filter(joined, loud, sr, limit)
+        _run_capture(["ffmpeg", "-y", "-loglevel", "error", "-i", str(joined), "-i", str(meta),
+              "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1", "-af", af,
+              "-ac", "1", "-ar", str(sr), "-c:a", "libmp3lame", "-b:a", str(thresholds["mp3Bitrate"]),
+              "-id3v2_version", "3", str(out_mp3)], limit)
     return {"chapters": chapters, "seconds": seconds}

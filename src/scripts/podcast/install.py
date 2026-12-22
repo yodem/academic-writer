@@ -20,7 +20,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tarfile
 import time
@@ -30,6 +29,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "workers"))
+import procs  # noqa: E402
 import wcommon  # noqa: E402
 
 PINNED_PATH = HERE / "PINNED.json"
@@ -76,9 +76,9 @@ def meets(version: Tuple[int, int], spec: str) -> bool:
 
 def probe_python(cmd: Sequence[str]) -> Optional[Tuple[int, int]]:
     try:
-        proc = subprocess.run(list(cmd) + ["-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
+        proc = procs.run(list(cmd) + ["-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+                         total_s=procs.limits()["probeSeconds"])
+    except (OSError, procs.ProcTimeout):
         return None
     m = re.match(r"^(\d+)\.(\d+)$", proc.stdout.strip())
     return (int(m.group(1)), int(m.group(2))) if proc.returncode == 0 and m else None
@@ -131,10 +131,21 @@ def sha256_of(path: Path) -> str:
 def download(url: str, dest: Path, sha256: Optional[str]) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
+    t = procs.limits()
+    deadline = time.monotonic() + t["downloadSeconds"]
     try:
-        with urllib.request.urlopen(url, timeout=60) as resp, open(str(part), "wb") as out:
-            shutil.copyfileobj(resp, out, 1 << 20)
+        with urllib.request.urlopen(url, timeout=t["socketSeconds"]) as resp, open(str(part), "wb") as out:
+            read = getattr(resp, "read1", resp.read)  # returns what has arrived, so the deadline is checked often
+            while True:
+                if time.monotonic() > deadline:
+                    raise OSError("it took too long (over %s)" % procs.duration(t["downloadSeconds"]))
+                block = read(1 << 20)
+                if not block:
+                    break
+                out.write(block)
     except OSError as exc:
+        if part.exists():
+            part.unlink()
         raise InstallError("Could not download %s: %s" % (dest.name, exc))
     if sha256 is None:
         say("Note: %s was downloaded but its checksum is not pinned, so it was not verified." % dest.name)
@@ -168,10 +179,14 @@ def extract_tarball(tarball: Path, dest: Path) -> None:
                         shutil.copyfileobj(src, out)
 
 
-def run(cmd: Sequence[str], env: Mapping[str, str], what: str) -> None:
+def run(cmd: Sequence[str], env: Mapping[str, str], what: str, limit: str) -> None:
+    """``limit`` names the thresholds podcast.timeouts entry for this step."""
+    seconds = procs.limits()[limit]
     try:
-        proc = subprocess.run(list(cmd), env=dict(env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True)
+        proc = procs.run(list(cmd), env=env, total_s=seconds)
+    except procs.ProcTimeout:
+        raise InstallError("Could not %s: it was still not done after %s, so it was stopped. Check the internet "
+                           "connection and try again." % (what, procs.duration(seconds)))
     except OSError as exc:
         raise InstallError("Could not %s: %s" % (what, exc))
     if proc.returncode != 0:
@@ -227,10 +242,10 @@ def install(engine: str, home: Path, pins: Mapping[str, Any]) -> None:
         vpy = wcommon.venv_python(venv)
         if not vpy.exists():
             say("Creating the Python environment...")
-            run(py + ["-m", "venv", str(venv)], env, "create the Python environment")
+            run(py + ["-m", "venv", str(venv)], env, "create the Python environment", "venvSeconds")
         say("Installing %s (this can take a few minutes)..." % ", ".join(pin["packages"]))
         run([str(vpy), "-m", "pip", "install", "--disable-pip-version-check", "--no-input"] + list(pin["packages"]),
-            env, "install the engine's packages")
+            env, "install the engine's packages", "pipSeconds")
         if engine == "bluetts":
             say("Downloading the BlueTTS code...")
             tarball = eh / "downloads" / "bluetts.tar.gz"
@@ -243,7 +258,7 @@ def install(engine: str, home: Path, pins: Mapping[str, Any]) -> None:
             code = ("from huggingface_hub import snapshot_download; "
                     "snapshot_download(%r, revision=%r, allow_patterns=%r, local_dir=%r)"
                     % (model["repo"], model["revision"], list(model["allow_patterns"]), str(eh / "model")))
-            run([str(vpy), "-c", code], env, "download the BlueTTS voice model")
+            run([str(vpy), "-c", code], env, "download the BlueTTS voice model", "modelSeconds")
         if engine == "kokoro":
             for f in pin["files"]:
                 say("Downloading %s..." % f["name"])
@@ -257,6 +272,10 @@ def install(engine: str, home: Path, pins: Mapping[str, Any]) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    return procs.stoppable(lambda: _main(argv))
+
+
+def _main(argv: Optional[Sequence[str]]) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     except (AttributeError, ValueError, OSError):

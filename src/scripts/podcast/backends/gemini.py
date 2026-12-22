@@ -1,7 +1,7 @@
 """Gemini speech backend (cloud). One multi-speaker request per chunk, run by workers/gemini_worker.py.
 
 Gemini returns one audio for the whole chunk, so per-turn durations are an estimate: the chunk's length
-split by word count (see the worker). One retry on failure; then render.py may hand the chunk to the fallback
+split by word count (see the worker). One retry on failure (none after a timeout); then render.py may hand the chunk to the fallback
 engine it resolved (flag, profile, thresholds podcast.fallback), if that engine is installed.
 """
 from __future__ import annotations
@@ -20,6 +20,17 @@ class Backend(wcommon.EngineBackend):
     service = "Google (Gemini)"
     worker = "gemini_worker.py"
     error = BackendError
+    needs_key = True
+
+    def limits(self, turns: List[Dict[str, Any]]) -> Dict[str, float]:
+        """One request, silent while healthy: only a total limit."""
+        return {"total_s": self.timeouts()["geminiSeconds"]}
+
+    def _timed_out(self, exc: Any) -> Exception:
+        err = BackendError("Gemini did not answer within %s, so it was stopped"
+                           % wcommon.procs.duration(exc.seconds))
+        err.timed_out = True
+        return err
 
     def preflight(self) -> None:
         if not wcommon.google_api_key():
@@ -52,5 +63,7 @@ class Backend(wcommon.EngineBackend):
             try:
                 return self.run_job(dict(job), len(turns))
             except BackendError as exc:
+                if exc.timed_out:  # a second try would double a long wait: let the fallback take over
+                    raise
                 last = exc
         raise last

@@ -14,7 +14,6 @@ import json
 import os
 import re
 import struct
-import subprocess
 import sys
 import wave
 from pathlib import Path
@@ -22,6 +21,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 WORKERS_DIR = Path(__file__).resolve().parent
 PODCAST_DIR = WORKERS_DIR.parent
+sys.path.insert(0, str(WORKERS_DIR))
+import procs  # noqa: E402
 
 
 class EngineError(Exception):
@@ -71,7 +72,7 @@ def write_result(job: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
         json.dump(payload, fh, ensure_ascii=False)
 
 
-KEY_VARS = ("GOOGLE_API_KEY", "GEMINI_API_KEY")
+KEY_VARS = procs.KEY_VARS
 
 
 def google_api_key(env: Optional[Mapping[str, str]] = None) -> str:
@@ -109,6 +110,18 @@ def worker_main(fn: Callable[[Dict[str, Any]], List[int]], argv: Optional[Sequen
         return 1
     write_result(job, {"durationsMs": [int(d) for d in durations]})
     return 0
+
+
+def report(job: Mapping[str, Any], done: int, total: int) -> None:
+    """Tell the parent how far the worker is (``done`` of ``total`` lines): one appended line, which also shows
+    that the worker is alive. Nothing happens for a job with no progress file."""
+    if job.get("progress"):
+        with open(job["progress"], "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"done": done, "total": total}) + "\n")
+
+
+def words(turn: Mapping[str, Any]) -> int:
+    return len(str(turn.get("text", "")).split())
 
 
 # ------------------------------------------------------------------ pronunciation list
@@ -231,6 +244,8 @@ class EngineBackend:
     fallback: Optional[str] = None   # backend name render.py may switch to when a chunk fails
     worker = ""             # file name under workers/
     error: type = RuntimeError   # the backends package's BackendError, set by each engine module
+    needs_key = False            # True only for Gemini: its worker keeps the API key
+    on_progress: Optional[Callable[[Optional[Dict[str, Any]], float], None]] = None  # set by render.py
 
     def __init__(self, thresholds: Dict[str, Any], language: str) -> None:
         self.thresholds = thresholds
@@ -266,6 +281,32 @@ class EngineBackend:
         """Called by render.py before any chunk is rendered: raise ``self.error`` in plain words when this engine
         cannot run for a reason that is known up front (a missing key). The default has nothing to check."""
 
+    # -- time limits
+    def timeouts(self) -> Dict[str, Any]:
+        return procs.limits(self.thresholds)
+
+    def seconds_per_word(self) -> float:
+        return float(self.timeouts()["localSecondsPerWord"])
+
+    def limits(self, turns: Sequence[Mapping[str, Any]]) -> Dict[str, float]:
+        """The runner's limits for one call: these engines report each line, so they have a no-progress limit,
+        and the total grows with the words to speak."""
+        t = self.timeouts()
+        per_word = self.seconds_per_word()
+        counts = [words(turn) for turn in turns] or [0]
+        return {"total_s": t["startSeconds"] + t["voiceBaseSeconds"] + sum(counts) * per_word,
+                "stall_s": t["stallSeconds"] + max(counts) * per_word,
+                "start_s": t["startSeconds"]}
+
+    def _timed_out(self, exc: "procs.ProcTimeout") -> Exception:
+        if exc.kind == "stalled":
+            text = "%s stopped making progress for %s, so it was stopped" % (self.label, procs.duration(exc.seconds))
+        else:
+            text = "%s was still speaking after %s, so it was stopped" % (self.label, procs.duration(exc.seconds))
+        err = self.error(text)
+        err.timed_out = True
+        return err
+
     def child_env(self, env: Dict[str, str]) -> Dict[str, str]:
         """The worker's environment: a copy of ours with no API key in it. An engine that needs a key adds it."""
         for name in KEY_VARS:
@@ -285,14 +326,18 @@ class EngineBackend:
         out = str(job["out"])
         job_path = out + ".job.json"
         job["result"] = out + ".result.json"
+        limits = self.limits(job.get("turns") or [])
+        if limits.get("stall_s"):
+            job["progress"] = out + ".progress"
         Path(job_path).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
         env = dict(os.environ)
         env["HF_HOME"] = str(home / "hf")
         env["PYTHONIOENCODING"] = "utf-8"
         env = self.child_env(env)
         try:
-            proc = subprocess.run([str(py), str(WORKERS_DIR / self.worker), job_path], env=env,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            proc = procs.run([str(py), str(WORKERS_DIR / self.worker), job_path], env=env, keys=self.needs_key,
+                             progress_file=job.get("progress"), on_progress=self.on_progress,
+                             settings=self.timeouts(), **limits)
             try:
                 result = json.loads(Path(job["result"]).read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -300,12 +345,15 @@ class EngineBackend:
                 result = {"error": tail[0][:300]}
             if proc.returncode != 0 and "error" not in result:
                 result = {"error": "the engine stopped (exit %d)" % proc.returncode}
+        except procs.ProcTimeout as exc:
+            raise self._timed_out(exc)
         except OSError as exc:
             raise self.error("could not start %s: %s" % (self.label, exc))
         finally:
-            for p in (job_path, job["result"]):
+            for p in (job_path, job["result"], job.get("progress")):
                 try:
-                    os.remove(p)
+                    if p:
+                        os.remove(p)
                 except OSError:
                     pass
         return result

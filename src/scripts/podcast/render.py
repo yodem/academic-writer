@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import tempfile
@@ -23,6 +24,7 @@ sys.path.insert(0, str(HERE))
 import assemble  # noqa: E402
 import backends  # noqa: E402
 import chunking  # noqa: E402
+import procs  # noqa: E402  (backends puts workers/ on the path)
 
 DEFAULT_THRESHOLDS = HERE.parent.parent / "thresholds.json"
 SCHEMA_NAME = "podcast-episode.schema.json"
@@ -92,12 +94,25 @@ def _spoken(durations: List[int], engine: Any) -> "Spoken":
     return out
 
 
+def progress_printer(label: str) -> Any:
+    """What the runner calls now and then while a part is being spoken."""
+    def show(record: Optional[Dict[str, Any]], elapsed: float) -> None:
+        if record and record.get("total"):
+            print("  %s: line %s of %s done." % (label, record.get("done"), record["total"]), file=sys.stderr,
+                  flush=True)
+        else:
+            print("  %s has been working on this part for %s." % (label, procs.duration(elapsed)),
+                  file=sys.stderr, flush=True)
+    return show
+
+
 def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str], wav: str, rate: int,
                 episode: Dict[str, Any], th: Dict[str, Any], language: str,
                 fallbacks: Dict[str, Any], fallback: Optional[str] = None, label: str = "") -> "Spoken":
     """Render one chunk; when the backend fails and ``fallback`` names an installed engine, render this chunk with
     that engine instead and say so in one plain line. ``fallback`` None means no fallback was asked for;
     "none" means the author wants a stop instead. ``label`` names the chunk in messages."""
+    backend.on_progress = progress_printer(getattr(backend, "label", backend.name))
     try:
         return _spoken(backend.render_chunk(turns, voices, wav, rate), backend)
     except backends.BackendError as exc:
@@ -122,6 +137,7 @@ def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str
                               "at the first failure instead."
                               % (backend.label, where, reason, fallback, fallback))
         fb, fb_voices = entry
+        fb.on_progress = progress_printer(fb.label)
         print("%s failed (%s); using %s for this part." % (backend.label, reason, fb.label), file=sys.stderr)
         try:
             out = _spoken(fb.render_chunk(turns, fb_voices, wav, rate), fb)
@@ -263,6 +279,7 @@ def run(args: argparse.Namespace) -> int:
                 for sid, _ in ch:
                     if titles.get(str(sid), str(sid)) not in names:
                         names.append(titles.get(str(sid), str(sid)))
+                print("Part %d of %d: %s" % (i + 1, len(chunks), "; ".join(names)), file=sys.stderr, flush=True)
                 durations = speak_chunk(backend, turns, voices, str(wav), int(th["sampleRate"]),
                                         episode, th, language, fallbacks, fallback, "; ".join(names))
                 if durations.fallback:
@@ -306,7 +323,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--final", action="store_true", help="final render (the audit gate still applies)")
     ap.add_argument("--thresholds", help="thresholds.json to use instead of the bundled one")
     ap.add_argument("--evidence", help="evidence.json for quotes and locators in the show notes")
-    return run(ap.parse_args(argv))
+    args = ap.parse_args(argv)
+
+    def render() -> int:
+        # the process number lets whoever started a long render in the background stop it cleanly
+        print("Rendering (process %d)." % os.getpid(), file=sys.stderr, flush=True)
+        return run(args)
+
+    return procs.stoppable(render)
 
 
 if __name__ == "__main__":

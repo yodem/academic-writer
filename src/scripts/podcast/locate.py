@@ -22,11 +22,13 @@ import json
 import re
 import shlex
 import shutil
-import subprocess
 import sys
 import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "workers"))
+import procs  # noqa: E402
 
 PLACEHOLDER = "<!-- locate -->"
 NEIGHBOURS = 2   # pages searched on each side of the cited page before a quote is flagged
@@ -93,7 +95,7 @@ def _aw_read(source_id: str, args: argparse.Namespace, first: int, last: int) ->
         cmd += ["--project-dir", args.project_dir]
     if args.data_dir:
         cmd += ["--data-dir", args.data_dir]
-    done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    done = procs.run(cmd, total_s=procs.limits()["awSeconds"], check=True, text=False)
     return json.loads(done.stdout.decode("utf-8"))
 
 
@@ -135,7 +137,10 @@ class AwPages:
     def fetch(self, first: int, last: int) -> None:
         try:
             data = _aw_read(self.source_id, self.args, first, last)
-        except (OSError, ValueError, subprocess.CalledProcessError):
+        except procs.ProcTimeout as exc:  # never "no such page": stop and say so
+            raise LocateError("reading the pages of %s with aw took longer than %s"
+                              % (self.source_id, procs.duration(exc.seconds)))
+        except (OSError, ValueError, procs.ProcFailed):
             if first == last and self.worked:
                 self.absent.add(first)  # most likely past the end of the book
                 return
@@ -262,7 +267,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--run")
     ap.add_argument("--project-dir")
     ap.add_argument("--data-dir")
-    return run(ap.parse_args(argv))
+    return procs.stoppable(lambda: run(ap.parse_args(argv)))
 
 
 if __name__ == "__main__":

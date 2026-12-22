@@ -155,7 +155,7 @@ def test_aw_is_asked_for_pages_as_an_argument_list_never_for_all(monkeypatch):
         seen.append(cmd)
         return Done()
 
-    monkeypatch.setattr(locate.subprocess, "run", fake_run)
+    monkeypatch.setattr(locate.procs, "run", fake_run)
     args = locate.argparse.Namespace(pages_dir=None, aw=None, run=None, project_dir="a b", data_dir=None)
     src = locate.AwPages("src1", args)
     src.ensure([3])
