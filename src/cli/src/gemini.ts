@@ -14,24 +14,54 @@ export function thinkingConfigFor(model: string, budget: number | undefined): { 
   if (/gemini-3\./.test(model)) return { thinkingConfig: { thinkingLevel: budget < 512 ? ThinkingLevel.LOW : budget < 4096 ? ThinkingLevel.MEDIUM : ThinkingLevel.HIGH } };
   return {};
 }
+type Counter = (request: { model: string; key: string; texts: string[] }) => Promise<number | undefined>;
+/** Google does not bill countTokens. The system text and schema are counted as plain content. */
+const apiCounter: Counter = async (request) => (await new GoogleGenAI({ apiKey: request.key }).models.countTokens({ model: request.model, contents: request.texts })).totalTokens;
+let counter: Counter = apiCounter;
 let transport: Transport = async (request) => {
   const ai = new GoogleGenAI({ apiKey: request.key });
   const result = await ai.models.generateContent({ model: request.model, contents: request.parts as never, config: { systemInstruction: request.system, responseMimeType: request.responseSchema ? 'application/json' : undefined, responseSchema: request.responseSchema, maxOutputTokens: request.maxOutputTokens, ...thinkingConfigFor(request.model, request.thinking_budget) } });
   return { text: result.text ?? '', finishReason: String(result.candidates?.[0]?.finishReason ?? ''), usage: { in: result.usageMetadata?.promptTokenCount ?? 0, out: (result.usageMetadata?.candidatesTokenCount ?? 0) + (result.usageMetadata?.thoughtsTokenCount ?? 0) /* thinking is billed as output, so the ledger counts it */ } };
 };
-export function __setTransport(value: Transport): void { transport = value; }
+/** Replaces the whole network: without a counter of its own, a stubbed transport counts nothing and the byte bound applies. */
+export function __setTransport(value: Transport, count: Counter = async () => undefined): void { transport = value; counter = count; }
 export { AwError };
-/** An upper bound on the input tokens of a request: a token is never less than one byte of text. */
-function maxInputTokens(req: Request): number {
-  const bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
-  let total = thresholds.reservation.requestOverheadTokens + bytes(req.system) + (req.responseSchema ? bytes(JSON.stringify(req.responseSchema)) : 0);
+/** A bound on the input tokens of a request: Google's own count plus a margin, never above one token per byte of text (the fallback when there is no count). */
+async function maxInputTokens(req: Request, model: string, key: string): Promise<number> {
+  const { requestOverheadTokens, maxImageTokens, countMargin } = thresholds.reservation;
+  const texts = [req.system, req.responseSchema ? JSON.stringify(req.responseSchema) : ''];
+  let images = 0;
   for (const part of req.parts) {
-    if (typeof part === 'string') { total += bytes(part); continue; }
+    if (typeof part === 'string') { texts.push(part); continue; }
     const mime = 'inlineData' in part ? part.inlineData.mimeType : part.fileData.mimeType;
     if (!mime.startsWith('image/')) throw new AwError('ERROR', req.step, `cannot bound the cost of a ${mime} input`);
-    total += thresholds.reservation.maxImageTokens;
+    images += maxImageTokens;
   }
-  return total;
+  const sent = texts.filter(Boolean);
+  const bytes = sent.reduce((sum, text) => sum + Buffer.byteLength(text, 'utf8'), 0);
+  const counted = sent.length ? await counter({ model, key, texts: sent }).catch(() => undefined) : undefined;
+  return requestOverheadTokens + images + (counted && counted > 0 ? Math.min(bytes, Math.ceil(counted * countMargin)) : bytes);
+}
+/** Requests of this process that still hold a reservation, by run and budget. */
+const pending = new Map<string, Set<Promise<void>>>();
+/** Reserve; when the limit is only taken by requests still in flight, wait for one to settle and try again. */
+async function reserveInTurn(budget: Budget, usd: number, runId: string, step: string): Promise<{ reservation: Reservation; done: () => void }> {
+  const id = `${runId}\n${pipelineFor(step)}`;
+  for (;;) {
+    try {
+      const reservation = budget.reserve(usd, step);
+      const set = pending.get(id) ?? new Set<Promise<void>>();
+      pending.set(id, set);
+      let release = (): void => {};
+      const settled = new Promise<void>((resolve) => { release = resolve; });
+      set.add(settled);
+      return { reservation, done: () => { set.delete(settled); release(); } };
+    } catch (error) {
+      const waiting = pending.get(id);
+      if (!(error instanceof AwError && error.code === 'CAP_REACHED') || !waiting?.size) throw error;
+      await Promise.race(waiting);
+    }
+  }
 }
 export async function callGemini(req: Request): Promise<{ json: unknown; text: string; usage: Usage }> {
   const start = Date.now();
@@ -41,13 +71,15 @@ export async function callGemini(req: Request): Promise<{ json: unknown; text: s
   let usage: Usage = { in: 0, out: 0 };
   let exit: 'OK' | 'ERROR' | 'CAP_REACHED' = 'ERROR';
   let reservation: Reservation | undefined;
+  let done: (() => void) | undefined;
   let cost: number | undefined;
   try {
     const key = (process.env.GOOGLE_API_KEY ?? '').trim();
     if (!key) throw new AwError('ERROR', req.step, 'missing Google API key');
     const budget = req.budget ?? new Budget(req.runId, budgetFor(pipelineFor(req.step)));
-    const most = usdFor(model, { in: maxInputTokens(req), out: route.maxOutputTokens });
-    try { reservation = budget.reserve(most, req.step); } catch (error) { if (error instanceof AwError && error.code === 'CAP_REACHED') exit = 'CAP_REACHED'; throw error; }
+    usdFor(model, { in: 0, out: 0 }); // an unpriced model is refused before anything is sent, a token count included
+    const most = usdFor(model, { in: await maxInputTokens(req, model, key), out: route.maxOutputTokens });
+    try { ({ reservation, done } = await reserveInTurn(budget, most, req.runId, req.step)); } catch (error) { if (error instanceof AwError && error.code === 'CAP_REACHED') exit = 'CAP_REACHED'; throw error; }
     const response = await transport({ ...req, model, thinking_budget, key, maxOutputTokens: route.maxOutputTokens });
     usage = response.usage;
     // Usage that is missing or zero is an unknown outcome: the reservation stays as the charge.
@@ -63,6 +95,7 @@ export async function callGemini(req: Request): Promise<{ json: unknown; text: s
     if (error instanceof AwError) throw error;
     throw new AwError('ERROR', req.step, error instanceof Error ? error.message : 'unknown model error');
   } finally {
+    done?.();
     // nothing reserved means nothing was sent
     appendLedger({ run_id: req.runId, step: req.step, provider: 'gemini', model, input_tokens: usage.in, output_tokens: usage.out, cost_usd: cost ?? reservation?.usd ?? 0, latency_ms: Date.now() - start, exit, same_family: false });
   }

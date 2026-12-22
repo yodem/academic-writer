@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { appendLedger, Budget, budgetFor, usdFor } from '../src/ledger.ts';
 import { callGemini, __setTransport } from '../src/gemini.ts';
 import { setPathArguments } from '../src/paths.ts';
+import { routeFor, stepIds } from '../src/routing.ts';
 
 const temp = mkdtempSync(join(tmpdir(), 'aw-price-'));
 setPathArguments(['--data-dir', temp, '--project-dir', temp]);
@@ -71,20 +72,50 @@ test('zero or missing usage and a failed request keep the reservation, also for 
 });
 
 test('a truncated reply is refused and its usage is still charged', async () => {
-  __setTransport(reply({ in: 10, out: 8192 }, 'MAX_TOKENS'));
-  await assert.rejects(ask('cut'), /MAX_TOKENS.*maxOutputTokens=8192/);
-  assert.equal(rows('cut')[0]!.cost_usd, usdFor('gemini-3.8-flash', { in: 10, out: 8192 }));
+  __setTransport(reply({ in: 10, out: 16384 }, 'MAX_TOKENS'));
+  await assert.rejects(ask('cut'), /MAX_TOKENS.*maxOutputTokens=16384/);
+  assert.equal(rows('cut')[0]!.cost_usd, usdFor('gemini-3.8-flash', { in: 10, out: 16384 }));
 });
 
-test('concurrent requests cannot both take the last money, and nothing is sent without room', async () => {
-  let sent = 0;
-  __setTransport(async () => { sent += 1; await new Promise((r) => setTimeout(r, 10)); return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
+test('concurrent requests cannot both take the last money: they go one after another', async () => {
+  let open = 0;
+  let most = 0;
+  __setTransport(async () => { open += 1; most = Math.max(most, open); await new Promise((r) => setTimeout(r, 10)); open -= 1; return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
   leave('both', 0.1);
-  const results = await Promise.allSettled([ask('both'), ask('both'), ask('both'), ask('both')]);
-  const ok = results.filter((r) => r.status === 'fulfilled').length;
-  assert.equal(sent, ok);
-  assert.ok(ok >= 1 && ok < 4);
-  assert.ok(rows('both').some((r) => r.exit === 'CAP_REACHED' && r.cost_usd === 0));
+  await Promise.all([ask('both'), ask('both'), ask('both'), ask('both')]);
+  assert.equal(most, 1);
+});
+
+test('when the requests in flight keep the money, the waiting ones are refused and not sent', async () => {
+  let sent = 0;
+  __setTransport(async () => { sent += 1; await new Promise((r) => setTimeout(r, 10)); return { text: 'x', finishReason: 'STOP', usage: { in: 0, out: 0 } }; });
+  leave('kept', 0.1);
+  const results = await Promise.allSettled([ask('kept'), ask('kept'), ask('kept')]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(sent, 1);
+  assert.ok(rows('kept').some((r) => r.exit === 'CAP_REACHED' && r.cost_usd === 0));
+});
+
+test('large Hebrew sources in parallel pass at the 2027 price', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-02T00:00:00Z') });
+  try {
+    const text = 'ש'.repeat(250_000); // 500 KB
+    __setTransport(reply({ in: 125_000, out: 20_000 }), async () => 125_000);
+    const extract = (runId: string, source: string) => callGemini({ step: 'evidence.extract', system: '', parts: [source], runId });
+    await Promise.all([1, 2, 3, 4].map(() => extract('parallel', text)));
+    __setTransport(reply({ in: 681_469, out: 20_000 }), async () => 681_469);
+    await extract('large', text.repeat(4)); // 2 MB, over the limit at one token per byte
+  } finally { mock.timers.reset(); }
+});
+
+test('without a token count the byte bound applies', async () => {
+  __setTransport(reply({ in: 1, out: 1 }), async () => { throw new Error('count failed'); });
+  await assert.rejects(ask('nocount', { parts: ['x'.repeat(5_000_000)] }), /CAP_REACHED/);
+});
+
+test('every output limit is above the output measured for its step', () => {
+  const measured: Record<string, number> = { 'evidence.extract': 25264, ocr: 19762, edit: 5412, 'write.draft': 4231, 'revise.classify': 2366, 'write.synthesize': 1502, 'voice.moves': 587 };
+  for (const step of stepIds) assert.ok(routeFor(step).maxOutputTokens > (measured[step] ?? 25264), step);
 });
 
 test('costless rows of an older or rolled-back version still count', () => {
