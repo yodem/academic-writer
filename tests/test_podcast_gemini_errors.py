@@ -235,8 +235,13 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("GEMINI_STUB_LOG", str(tmp_path / "calls"))
     monkeypatch.setattr(assemble, "require_ffmpeg", lambda: None)
     spoken = []
-    monkeypatch.setattr(assemble, "assemble",
-                        lambda rendered, *a: spoken.extend(rendered) or {"chapters": [], "seconds": 1.0})
+
+    def fake_assemble(rendered, episode, th, out_mp3):
+        spoken.extend(rendered)
+        out_mp3.write_bytes(b"")  # the renderer publishes the file it is given
+        return {"chapters": [], "seconds": 1.0, "peakDbtp": None, "lufs": None, "encodes": 1, "warnings": []}
+
+    monkeypatch.setattr(assemble, "assemble", fake_assemble)
     episode = json.loads((ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json").read_text(encoding="utf-8"))
     turn = episode["segments"][0]["turns"][0]
     episode["segments"] = [{"id": "s%d" % i, "title": "Segment %d" % i, "turns": [dict(turn, id="t%d" % i)]}

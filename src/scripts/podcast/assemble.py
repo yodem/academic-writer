@@ -1,11 +1,12 @@
 """Join per-chunk WAV files into one episode: pauses, loudness, MP3 with chapters.
 
 WAV work uses the stdlib ``wave`` module; ffmpeg is used only to convert a WAV whose
-rate or channels differ, and for the final loudness-normalised MP3 with chapters.
+rate or channels differ, and to make and check the loudness-normalised MP3 with chapters.
 """
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -63,21 +64,9 @@ def _measure(report: str) -> Any:
     return got
 
 
-def loudnorm_filter(joined: Path, loud: Dict[str, Any], sample_rate: int = 0,
-                    seconds: Optional[float] = None) -> str:
-    """The -af filter for the final pass. Two-pass loudnorm: a first pass measures the joined audio, the second
-    uses those numbers (linear when the peak ceiling allows it; ffmpeg falls back to dynamic mode when it does
-    not, so the integrated target is still reached). An alimiter then holds the peak at the true-peak target minus
-    the encoder headroom (loudness.encoderHeadroomDb), because the MP3 encoder adds a little peak of its own.
-    The limiter is short (5 ms attack, 50 ms release) and does not re-normalise (level=false).
-    When the first pass cannot be read, a single loudnorm pass is used, followed by the same limiter."""
-    tp = float(loud["TP"])
+def _first_pass(joined: Path, loud: Dict[str, Any], seconds: Optional[float] = None) -> Any:
+    """loudnorm's measurement of the joined audio, or None when it cannot be read."""
     base = "loudnorm=I=%s:TP=%s:LRA=%s" % (loud["I"], loud["TP"], loud["LRA"])
-    ceiling = 10 ** ((tp - float(loud["encoderHeadroomDb"])) / 20.0)
-    one = "alimiter=limit=%.6f:attack=5:release=50:level=false" % ceiling
-    # loudnorm works at 192 kHz: limit there (it sees inter-sample peaks), bring the audio to the output rate, and
-    # limit once more so the peaks the encoder receives are under the ceiling too.
-    limiter = "," + one + ((",aresample=%d," % sample_rate + one) if sample_rate else "")
     try:
         report = _run_capture(["ffmpeg", "-hide_banner", "-nostats", "-i", str(joined), "-af",
                                base + ":print_format=json", "-f", "null", "-"],
@@ -86,11 +75,102 @@ def loudnorm_filter(joined: Path, loud: Dict[str, Any], sample_rate: int = 0,
         raise  # the encode would only get stuck the same way
     except AssembleError:
         report = ""
-    m = _measure(report)
+    return _measure(report)
+
+
+def _filter(m: Any, loud: Dict[str, Any], sample_rate: int, headroom: float, gain: float = 0.0) -> str:
+    tp = float(loud["TP"])
+    base = "loudnorm=I=%s:TP=%s:LRA=%s" % (loud["I"], loud["TP"], loud["LRA"])
+    ceiling = 10 ** (max(tp - headroom, -24.0) / 20.0)  # alimiter takes no lower limit
+    one = "alimiter=limit=%.6f:attack=5:release=50:level=false" % ceiling
+    # loudnorm works at 192 kHz: limit there (it sees inter-sample peaks), bring the audio to the output rate, and
+    # limit once more so the peaks the encoder receives are under the ceiling too.
+    limiter = "," + one + ((",aresample=%d," % sample_rate + one) if sample_rate else "")
+    if gain:
+        limiter = ",volume=%.2fdB" % gain + limiter
     if m is None:
         return base + limiter
     return (base + ":measured_I=%s:measured_TP=%s:measured_LRA=%s:measured_thresh=%s:offset=%s:linear=true"
             % (m["input_i"], m["input_tp"], m["input_lra"], m["input_thresh"], m["target_offset"])) + limiter
+
+
+def loudnorm_filter(joined: Path, loud: Dict[str, Any], sample_rate: int = 0,
+                    seconds: Optional[float] = None) -> str:
+    """The -af filter for the first encode. Two-pass loudnorm: a first pass measures the joined audio, the second
+    uses those numbers (linear when the peak ceiling allows it; ffmpeg falls back to dynamic mode when it does
+    not, so the integrated target is still reached). An alimiter then holds the peak at the true-peak target minus
+    the encoder headroom (loudness.encoderHeadroomDb), because the MP3 encoder adds a little peak of its own.
+    The limiter is short (5 ms attack, 50 ms release) and does not re-normalise (level=false).
+    When the first pass cannot be read, a single loudnorm pass is used, followed by the same limiter."""
+    return _filter(_first_pass(joined, loud, seconds), loud, sample_rate, float(loud["encoderHeadroomDb"]))
+
+
+def measure(mp3: Path, seconds: Optional[float] = None) -> Optional[Tuple[float, float]]:
+    """(integrated loudness in LUFS, true peak in dBTP) of a finished file, or None when they cannot be read."""
+    got = _measure(_run_capture(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mp3), "-map", "0:a", "-af",
+                                 "loudnorm=print_format=json", "-f", "null", "-"], seconds))
+    return None if got is None else (got["input_i"], got["input_tp"])
+
+
+def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
+           seconds: float) -> Dict[str, Any]:
+    """Encode the joined WAV to MP3 and check the finished file, at most loudness.maxEncodes times.
+
+    While the peak is over loudness.TP the limiter ceiling drops by the overshoot plus loudness.peakMarginDb; a
+    loudness that misses the target by more than loudness.toleranceLU is fed back as gain before the limiter.
+    The peak does not fall steadily as the ceiling drops, so every attempt is kept and the best one wins: the
+    first that meets both, else the one meeting the peak that is closest in loudness, else the lowest peak.
+    Returns {"mp3", "lufs", "peakDbtp", "encodes", "warnings"}."""
+    loud = thresholds["loudness"]
+    sr = int(thresholds["sampleRate"])
+    target, ceiling = float(loud["I"]), float(loud["TP"])
+    first = _first_pass(joined, loud, seconds)
+    headroom, gain = float(loud["encoderHeadroomDb"]), 0.0
+    tries: List[Tuple[Tuple[int, float], Path, float, float]] = []
+    count = 0
+    while count < max(1, int(loud["maxEncodes"])):
+        mp3 = workdir / ("try-%d.mp3" % count)
+        try:
+            _run_capture(["ffmpeg", "-y", "-loglevel", "error", "-i", str(joined), "-i", str(meta),
+                          "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1",
+                          "-af", _filter(first, loud, sr, headroom, gain),
+                          "-ac", "1", "-ar", str(sr), "-c:a", "libmp3lame", "-b:a", str(thresholds["mp3Bitrate"]),
+                          "-id3v2_version", "3", str(mp3)], seconds)
+        except AssembleError:
+            if not tries:
+                raise
+            break  # a finished attempt is in hand: a failed retry must not lose it
+        count += 1
+        try:
+            got = measure(mp3, seconds)
+        except AssembleError:
+            got = None
+        if got is None:
+            if tries:
+                break
+            return {"mp3": mp3, "lufs": None, "peakDbtp": None, "encodes": count,
+                    "warnings": ["Warning: the loudness of the finished episode could not be checked."]}
+        lufs, peak = got
+        peak_ok = peak <= ceiling
+        loud_ok = abs(target - lufs) <= float(loud["toleranceLU"])
+        rank = (0, 0.0) if peak_ok and loud_ok else (1, abs(target - lufs)) if peak_ok else (2, peak)
+        tries.append((rank, mp3, lufs, peak))
+        if peak_ok and loud_ok:
+            break
+        if not peak_ok:
+            headroom += peak - ceiling + float(loud["peakMarginDb"])
+        if not loud_ok:
+            gain += target - lufs
+    rank, mp3, lufs, peak = min(tries, key=lambda t: t[0])
+    warnings: List[str] = []
+    if rank[0] == 2:
+        warnings.append("Warning: the loudest moments of this episode reach %.2f dBTP, over the %.1f limit, even "
+                        "after %d tries; the best one was saved and may crackle on some players."
+                        % (peak, ceiling, count))
+    if abs(target - lufs) > float(loud["toleranceLU"]):
+        warnings.append("Warning: this episode plays at %.1f LUFS, %s than the %.1f target."
+                        % (lufs, "quieter" if lufs < target else "louder", target))
+    return {"mp3": mp3, "lufs": lufs, "peakDbtp": peak, "encodes": count, "warnings": warnings}
 
 
 def _read_pcm(path: Path, sample_rate: int, workdir: Path) -> bytes:
@@ -193,10 +273,9 @@ def write_ffmetadata(path: Path, title: str, chapters: Sequence[Dict[str, Any]])
 
 def assemble(chunks: Sequence[Dict[str, Any]], episode: Dict[str, Any], thresholds: Dict[str, Any],
              out_mp3: Path) -> Dict[str, Any]:
-    """Build out_mp3 and return {"chapters": [...], "seconds": float}."""
+    """Build out_mp3 and return {"chapters", "seconds"} plus what ``encode`` reports about the finished file."""
     require_ffmpeg()
     sr = int(thresholds["sampleRate"])
-    loud = thresholds["loudness"]
     titles = {s["id"]: s["title"] for s in episode["segments"]}
     out_mp3.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=str(out_mp3.parent)) as td:
@@ -209,10 +288,7 @@ def assemble(chunks: Sequence[Dict[str, Any]], episode: Dict[str, Any], threshol
         write_ffmetadata(meta, episode["title"], chapters)
         with wave.open(str(joined), "rb") as w:
             seconds = w.getnframes() / float(w.getframerate())
-        limit = _ffmpeg_seconds(seconds, thresholds)
-        af = loudnorm_filter(joined, loud, sr, limit)
-        _run_capture(["ffmpeg", "-y", "-loglevel", "error", "-i", str(joined), "-i", str(meta),
-              "-map", "0:a", "-map_metadata", "1", "-map_chapters", "1", "-af", af,
-              "-ac", "1", "-ar", str(sr), "-c:a", "libmp3lame", "-b:a", str(thresholds["mp3Bitrate"]),
-              "-id3v2_version", "3", str(out_mp3)], limit)
-    return {"chapters": chapters, "seconds": seconds}
+        result = encode(joined, meta, thresholds, work, _ffmpeg_seconds(seconds, thresholds))
+        os.replace(str(result.pop("mp3")), str(out_mp3))
+    result.update(chapters=chapters, seconds=seconds)
+    return result

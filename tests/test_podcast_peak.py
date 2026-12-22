@@ -1,0 +1,243 @@
+"""True peak of the finished MP3, the encode budget, and remastering from kept audio."""
+import copy
+import json
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+PODCAST = ROOT / "src" / "scripts" / "podcast"
+FIX = ROOT / "tests" / "fixtures" / "podcast"
+THRESHOLDS = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))["podcast"]
+LOUD = THRESHOLDS["loudness"]
+
+sys.path.insert(0, str(PODCAST))
+import assemble  # noqa: E402
+import backends  # noqa: E402
+import render  # noqa: E402
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+                                  reason="ffmpeg/ffprobe not installed")
+SR = THRESHOLDS["sampleRate"]
+TURN = {"id": "t1", "speaker": "a", "text": "x"}
+EPISODE = {"title": "t", "segments": [{"id": "s1", "title": "S", "turns": [TURN]}]}
+
+
+def measure(mp3):
+    """Measured here, not by the code under test."""
+    done = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mp3), "-af",
+                           "loudnorm=print_format=json", "-f", "null", "-"], capture_output=True, text=True)
+    data = json.loads(done.stderr[done.stderr.rindex("{"):done.stderr.rindex("}") + 1])
+    return float(data["input_i"]), float(data["input_tp"])
+
+
+def bursts(path, seconds=12):
+    """A quiet hum with a short full-scale random-sign burst every second: the MP3 encoder overshoots on it."""
+    import math
+    rnd = random.Random(1)
+    low, samples = 0.0, []
+    for i in range(SR * seconds):
+        low += 0.3 * (rnd.uniform(-1, 1) - low)
+        if i % SR < SR // 20:
+            v = rnd.choice((-1, 1)) * 0.95
+        else:
+            v = 0.08 * (math.sin(2 * math.pi * 180 * i / SR) * 0.6 + low)
+        samples.append(int(32767 * v))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(struct.pack("<%dh" % len(samples), *samples))
+
+
+def thresholds(**loud):
+    th = copy.deepcopy(THRESHOLDS)
+    th["mp3Bitrate"] = "40k"  # a low rate, where the encoder's overshoot is large enough to test
+    th["loudness"].update(loud)
+    return th
+
+
+def build(tmp_path, th):
+    wav = tmp_path / "in.wav"
+    bursts(wav)
+    chunks = [{"wav": str(wav), "turns": [("s1", TURN)], "durationsMs": [12000], "timing": "exact"}]
+    out = tmp_path / "o" / "episode.mp3"
+    return assemble.assemble(chunks, EPISODE, th, out), out
+
+
+@needs_ffmpeg
+def test_one_encode_overshoots_and_the_published_file_does_not(tmp_path):
+    (tmp_path / "one").mkdir()
+    result, once = build(tmp_path / "one", thresholds(maxEncodes=1))
+    assert measure(once)[1] > LOUD["TP"] + 0.5, "the signal no longer overshoots, so this test proves nothing"
+    assert result["encodes"] == 1 and any("dBTP" in w for w in result["warnings"])
+    (tmp_path / "full").mkdir()
+    result, out = build(tmp_path / "full", thresholds())
+    lufs, peak = measure(out)
+    assert peak <= LOUD["TP"]
+    assert 2 <= result["encodes"] <= LOUD["maxEncodes"]
+    assert result["peakDbtp"] == pytest.approx(peak, abs=0.05) and result["lufs"] == pytest.approx(lufs, abs=0.05)
+
+
+def fake_measure(monkeypatch, values):
+    seen = []
+
+    def measured(mp3, seconds=None):
+        seen.append(Path(mp3).read_bytes())
+        return values[len(seen) - 1]
+    monkeypatch.setattr(assemble, "measure", measured)
+    return seen
+
+
+@needs_ffmpeg
+def test_when_no_attempt_passes_the_lowest_peak_is_saved_and_the_cap_holds(tmp_path, monkeypatch):
+    seen = fake_measure(monkeypatch, [(-16.0, -0.2), (-16.0, -1.0), (-16.0, -0.6), (-16.0, -9.0)])
+    result, out = build(tmp_path, thresholds())
+    assert len(seen) == LOUD["maxEncodes"] == 3 == result["encodes"]
+    assert out.read_bytes() == seen[1]
+    assert result["peakDbtp"] == -1.0
+    assert len(result["warnings"]) == 1 and "-1.0" in result["warnings"][0] and "-1.5" in result["warnings"][0]
+
+
+@needs_ffmpeg
+def test_the_first_passing_attempt_wins(tmp_path, monkeypatch):
+    seen = fake_measure(monkeypatch, [(-16.2, -1.6), (-16.0, -3.0)])
+    result, out = build(tmp_path, thresholds())
+    assert result["encodes"] == 1 and out.read_bytes() == seen[0] and result["warnings"] == []
+
+
+@needs_ffmpeg
+def test_a_quiet_passing_encode_is_retried_with_gain_and_else_warned(tmp_path, monkeypatch):
+    filters = []
+    real = assemble._run_capture
+
+    def spy(cmd, seconds=None):
+        if "-b:a" in cmd:
+            filters.append(cmd[cmd.index("-af") + 1])
+        return real(cmd, seconds)
+    monkeypatch.setattr(assemble, "_run_capture", spy)
+    seen = fake_measure(monkeypatch, [(-18.0, -2.0), (-17.5, -2.0), (-17.8, -2.0)])
+    result, out = build(tmp_path, thresholds())
+    assert "volume=" not in filters[0] and "volume=2.00dB" in filters[1]
+    assert filters[0].split("limit=")[1][:8] == filters[1].split("limit=")[1][:8]  # the peak passed: gain only
+    assert out.read_bytes() == seen[1] and result["lufs"] == -17.5
+    assert len(result["warnings"]) == 1 and "LUFS" in result["warnings"][0]
+
+
+@needs_ffmpeg
+def test_an_unreadable_measurement_saves_the_episode_with_a_warning(tmp_path, monkeypatch):
+    fake_measure(monkeypatch, [None])
+    result, out = build(tmp_path, thresholds())
+    assert out.is_file() and result["peakDbtp"] is None and result["lufs"] is None and result["warnings"]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("broken", ["encode", "measurement_unreadable", "measurement_fails"])
+def test_a_failed_retry_keeps_the_attempt_already_made(tmp_path, monkeypatch, broken):
+    real, encodes, seen = assemble._run_capture, [], []
+
+    def run_capture(cmd, seconds=None):
+        if "-b:a" in cmd:
+            encodes.append(cmd)
+            if broken == "encode" and len(encodes) == 2:
+                raise assemble.AssembleTimeout("stuck")
+        return real(cmd, seconds)
+
+    def measured(mp3, seconds=None):
+        seen.append(Path(mp3).read_bytes())
+        if len(seen) == 1:
+            return (-16.0, -0.2)
+        if broken == "measurement_fails":
+            raise assemble.AssembleError("ffmpeg failed")
+        return None
+    monkeypatch.setattr(assemble, "_run_capture", run_capture)
+    monkeypatch.setattr(assemble, "measure", measured)
+    result, out = build(tmp_path, thresholds())
+    assert out.read_bytes() == seen[0] and result["peakDbtp"] == -0.2 and result["warnings"]
+
+
+# ---- keep the raw audio, remaster without speaking -----------------------
+
+def run(capsys, episode, out, *extra):
+    code = render.main([str(episode), "--backend", "fake", "--out", str(out), *extra])
+    cap = capsys.readouterr()
+    return code, cap.out, cap.err
+
+
+@needs_ffmpeg
+def test_keep_audio_then_from_audio_needs_no_engine(tmp_path, capsys, monkeypatch):
+    kept = tmp_path / "raw"
+    episode = FIX / "episode-en.json"
+    code, out1, err = run(capsys, episode, tmp_path / "a", "--keep-audio", str(kept))
+    assert code == 0, err
+    assert (kept / "audio.json").is_file() and list(kept.glob("chunk-*.wav"))
+
+    def no_engine(*args, **kwargs):
+        raise AssertionError("an engine was used")
+    monkeypatch.setattr(backends, "get", no_engine)
+    code = render.main([str(episode), "--out", str(tmp_path / "b"), "--from-audio", str(kept)])  # default gemini
+    cap = capsys.readouterr()
+    assert code == 0, cap.err
+    first, second = (json.loads(o.strip().splitlines()[-1]) for o in (out1, cap.out))
+    assert second["backend"] == "fake" and second["seconds"] == first["seconds"]
+    assert (tmp_path / "b" / "episode.mp3").is_file() and (tmp_path / "b" / "show-notes.md").is_file()
+    assert "Google" not in cap.err
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("change", ["text", "speaker", "language", "unaudited"])
+def test_from_audio_refuses_a_changed_script(tmp_path, capsys, change):
+    kept = tmp_path / "raw"
+    assert run(capsys, FIX / "episode-en.json", tmp_path / "a", "--keep-audio", str(kept))[0] == 0
+    ep = json.loads((FIX / "episode-en.json").read_text(encoding="utf-8"))
+    turn = ep["segments"][0]["turns"][0]
+    if change == "text":
+        turn["text"] += " More."
+    elif change == "speaker":
+        turn["speaker"] = next(h for h in ep["hosts"] if h != turn["speaker"])
+    elif change == "language":
+        ep["language"] = "he"
+    else:
+        turn["audit"] = {"status": "pending"}
+    path = tmp_path / "ep.json"
+    path.write_text(json.dumps(ep), encoding="utf-8")
+    code, _, err = run(capsys, path, tmp_path / "b", "--from-audio", str(kept))
+    assert code == (2 if change == "unaudited" else 1), err
+    assert not (tmp_path / "b").exists()
+    if change != "unaudited":
+        assert "different script" in err
+
+
+@needs_ffmpeg
+def test_from_audio_refuses_a_folder_without_a_complete_record(tmp_path, capsys):
+    (tmp_path / "raw").mkdir()
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "b", "--from-audio", str(tmp_path / "raw"))
+    assert code == 1 and "kept audio" in err and not (tmp_path / "b").exists()
+
+
+@needs_ffmpeg
+def test_fallback_parts_are_reported_by_title_and_id(tmp_path, capsys, monkeypatch):
+    real = render.speak_chunk
+
+    def spoke(backend, turns, *args, **kwargs):
+        out = real(backend, turns, *args, **kwargs)
+        out.fallback = "Kokoro"
+        return out
+    monkeypatch.setattr(render, "speak_chunk", spoke)
+    kept = tmp_path / "raw"
+    episode = json.loads((FIX / "episode-en.json").read_text(encoding="utf-8"))
+    titles = [s["title"] for s in episode["segments"]]
+    for extra, out in ((("--keep-audio", str(kept)), "a"), (("--from-audio", str(kept)), "b")):
+        code, stdout, err = run(capsys, FIX / "episode-en.json", tmp_path / out, *extra)
+        assert code == 0, err
+        summary = json.loads(stdout.strip().splitlines()[-1])
+        assert summary["fallbackChunks"] == titles
+        assert summary["fallbackSegments"] == [s["id"] for s in episode["segments"]]
+        assert "%s. Segment ids: s1, s2." % ", ".join(titles) in err
+        assert set(("mp3", "seconds", "chunks", "backend", "peakDbtp", "lufs", "encodes")) <= set(summary)

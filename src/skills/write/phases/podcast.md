@@ -87,6 +87,7 @@ Show the outline and the target word count to the author and ask them to approve
 Write `podcasts/<slug>/episode.json` following `${CLAUDE_SKILL_DIR}/references/podcast-episode.schema.json` and the craft guide:
 
 - `title`, `slug`, `language`, `format` (and `lectureStyle` for a lecture), `sources` (id and title), `hosts` (a name, a role and a gender for each speaker), then `segments` with `turns`.
+- Every segment id and turn id is used once in the whole episode (`t1`, `t2`, ... do not restart per segment).
 - Every turn has `id`, `speaker`, `text`, `kind`, `claims` and `audit` (start as `{"status": "pending"}`).
 - Every factual turn is `kind: "claim"` with at least one claim, each claim naming the passage ids that support it. Framing turns and questions carry no claims and state no facts.
 - No turn is longer than `maxWordsPerTurn` in the thresholds. The whole script is near the target word count from Step 3.
@@ -137,7 +138,11 @@ Exit codes (130 or 143 means it was stopped):
 - `2`: the audit gate refused (some turn, of any kind, is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.
 - Anything else: report the message in plain words and offer to try another engine. If the message says a part failed and the fallback is off or not installed, offer to install the fallback voice or to run with `--fallback`.
 
-After a `0`, if the result line lists `fallbackChunks`, tell the author which parts a fallback voice spoke, so they know which parts sound different.
+When a render does not end with `0`, tell the author that the last finished episode in the folder is untouched: the audio, chapters and show notes are only replaced together, after all three are ready. If the message says an episode file is open in another program, ask them to close it; the message also says where the finished new files are.
+
+After a `0`, if the result line lists `fallbackChunks` (the part titles; `fallbackSegments` holds their segment ids), tell the author which parts a fallback voice spoke, so they know which parts sound different. Pass on any line starting with `Warning:` in plain words.
+
+Adding `--keep-audio "podcasts/<slug>/work/audio"` keeps the spoken parts. `--from-audio` with the same folder, instead of `--backend`, makes the episode again without speaking or paying again, as long as the script is unchanged. Use `--keep-audio` for a `gemini` render.
 
 When the render is done, fill the exact Trove pages into the show notes. The script writes `id:page` for each quote, or a flag where it could not find the page:
 

@@ -3,18 +3,26 @@
 
 Usage: render.py <episode.json> --out <dir> [--backend gemini] [--fallback bluetts|kokoro|edge|none]
                  [--profile path] [--final] [--thresholds path] [--evidence path]
+                 [--keep-audio DIR | --from-audio DIR]
 
 Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments).
 The gate has no bypass: every turn, claim or not, must have audit.status "pass".
+The episode and the evidence are checked before any audio. The three output files are replaced as one set
+(publish.py). --keep-audio copies the spoken parts to DIR; --from-audio assembles from such a folder without
+speaking again, and only for the same spoken text, speakers and language.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
+import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -25,27 +33,33 @@ import assemble  # noqa: E402
 import backends  # noqa: E402
 import chunking  # noqa: E402
 import procs  # noqa: E402  (backends puts workers/ on the path)
+import publish  # noqa: E402
 
 DEFAULT_THRESHOLDS = HERE.parent.parent / "thresholds.json"
 SCHEMA_NAME = "podcast-episode.schema.json"
+AUDIO_RECORD = "audio.json"
 
 
 class RenderError(Exception):
     pass
 
 
-def gate(episode: Dict[str, Any]) -> List[str]:
+def _list(value: Any) -> List[Any]:
+    return value if isinstance(value, list) else []
+
+
+def gate(episode: Any) -> List[str]:
     """Ids of turns that may not be rendered: no audit, or an audit that is not pass. Every turn is gated: the
-    auditor also fails factual statements in framing and question turns."""
+    auditor also fails factual statements in framing and question turns. Anything that is not shaped like a turn
+    is left to ``validate``, which refuses it."""
     refused: List[str] = []
-    for seg in episode.get("segments") or []:
-        for turn in seg.get("turns") or []:
+    for seg in _list(episode.get("segments") if isinstance(episode, dict) else None):
+        for turn in _list(seg.get("turns") if isinstance(seg, dict) else None):
+            if not isinstance(turn, dict):
+                continue
             audit = turn.get("audit")
-            tid = str(turn.get("id", "?"))
-            if not isinstance(audit, dict) or "status" not in audit:
-                refused.append(tid)
-            elif audit["status"] != "pass":
-                refused.append(tid)
+            if not isinstance(audit, dict) or audit.get("status") != "pass":
+                refused.append(str(turn.get("id", "?")))
     return refused
 
 
@@ -54,31 +68,107 @@ def find_schema() -> Optional[Path]:
     return p if p.is_file() else None
 
 
-def validate(episode: Dict[str, Any]) -> None:
-    try:
-        import jsonschema  # type: ignore
-    except ImportError:
-        jsonschema = None
-    schema = find_schema()
-    if jsonschema is not None and schema is not None:
-        try:
-            jsonschema.Draft202012Validator(json.loads(schema.read_text(encoding="utf-8"))).validate(episode)
-        except jsonschema.ValidationError as exc:
-            raise RenderError("the episode file is not valid: %s" % exc.message)
-        return
-    for key in ("title", "language", "hosts", "segments"):
-        if key not in episode:
-            raise RenderError("the episode file is not valid: missing '%s'" % key)
-    if episode["language"] not in ("he", "en"):
-        raise RenderError("the episode file is not valid: language must be 'he' or 'en'")
+_TYPES = {"object": (dict, "a group of fields"), "array": (list, "a list"), "string": (str, "text"),
+          "boolean": (bool, "true or false")}
+
+
+def _invalid(where: str, problem: str) -> RenderError:
+    return RenderError("the episode file is not valid: %s %s" % (where, problem))
+
+
+def check_schema(value: Any, rule: Dict[str, Any], root: Dict[str, Any], where: str) -> None:
+    """The part of JSON Schema the episode schema uses, so the check is the same on every machine (jsonschema is
+    not part of standard Python) and the message names the turn."""
+    if "$ref" in rule:
+        rule = root["$defs"][rule["$ref"].rsplit("/", 1)[1]]
+    kind = rule.get("type")
+    if kind and not isinstance(value, _TYPES[kind][0]):
+        raise _invalid(where, "must be %s" % _TYPES[kind][1])
+    if "enum" in rule and value not in rule["enum"]:
+        raise _invalid(where, "must be one of: %s" % ", ".join(rule["enum"]))
+    if isinstance(value, str):
+        if len(value) < rule.get("minLength", 0):
+            raise _invalid(where, "is empty")
+        if "pattern" in rule and not re.search(rule["pattern"].replace("$", r"\Z"), value):
+            raise _invalid(where, "holds a character that is not allowed")
+    elif isinstance(value, list):
+        if len(value) < rule.get("minItems", 0):
+            raise _invalid(where, "is empty")
+        for n, item in enumerate(value, 1):
+            label = "%s, item %d" % (where, n)
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                for word in ("segment", "turn"):
+                    if where.endswith("'%ss'" % word):
+                        label = "%s %s" % (word, item["id"])
+            if "items" in rule:
+                check_schema(item, rule["items"], root, label)
+    elif isinstance(value, dict):
+        for key in rule.get("required", []):
+            if key not in value:
+                raise _invalid(where, "has no '%s'" % key)
+        if len(value) < rule.get("minProperties", 0):
+            raise _invalid(where, "is empty")
+        props = rule.get("properties", {})
+        extra = rule.get("additionalProperties", True)
+        for key, item in value.items():
+            if key in props:
+                check_schema(item, props[key], root, "%s, '%s'" % (where, key))
+            elif extra is False:
+                raise _invalid(where, "has an unknown field '%s'" % key)
+            elif isinstance(extra, dict):
+                check_schema(item, extra, root, "%s, '%s'" % (where, key))
+        cond = rule.get("if")
+        if cond and all(value.get(k) == v["const"] for k, v in cond["properties"].items()):
+            for key, more in rule["then"]["properties"].items():
+                if len(_list(value.get(key))) < more["minItems"]:
+                    raise _invalid(where, "is a claim but lists no claims")
+
+
+def validate(episode: Any) -> None:
+    path = find_schema()
+    if path is None:
+        raise RenderError("the plugin's episode description file is missing: install the plugin again")
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    check_schema(episode, schema, schema, "the episode")
+    segments: List[str] = []
+    turns: List[str] = []
     for seg in episode["segments"]:
-        for key in ("id", "title", "turns"):
-            if key not in seg:
-                raise RenderError("the episode file is not valid: a segment lacks '%s'" % key)
+        if seg["id"] in segments:
+            raise _invalid("segment %s" % seg["id"], "appears twice: every segment needs its own id")
+        segments.append(seg["id"])
         for turn in seg["turns"]:
-            if turn.get("speaker") not in episode["hosts"] or not str(turn.get("text", "")).strip():
-                raise RenderError("the episode file is not valid: turn %s needs a known speaker and text"
-                                  % turn.get("id", "?"))
+            if turn["id"] in turns:
+                raise _invalid("turn %s" % turn["id"], "appears twice: every turn needs its own id")
+            turns.append(turn["id"])
+            if turn["speaker"] not in episode["hosts"]:
+                raise _invalid("turn %s" % turn["id"], "has a speaker who is not one of the hosts")
+
+
+def load_evidence(path: str, episode: Dict[str, Any]) -> Dict[str, Any]:
+    """The evidence file, holding every passage the claims cite with what the show notes print."""
+    def bad(problem: str) -> RenderError:
+        return RenderError("the evidence file %s" % problem)
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise bad("could not be read")
+    if not isinstance(data, dict) or not isinstance(data.get("passages"), list):
+        raise bad("has no list of passages")
+    known: Dict[str, Any] = {}
+    for p in data["passages"]:
+        if not isinstance(p, dict) or not isinstance(p.get("id"), str):
+            raise bad("has a passage with no id")
+        known[p["id"]] = p
+    for seg in episode["segments"]:
+        for turn in seg["turns"]:
+            for claim in turn["claims"]:
+                for pid in claim["passages"]:
+                    if pid not in known:
+                        raise bad("has no passage %s, which turn %s cites" % (pid, turn["id"]))
+                    for key in ("sourceId", "locator", "quote"):
+                        if not isinstance(known[pid].get(key), str):
+                            raise bad("gives no %s for passage %s, which turn %s cites" % (key, pid, turn["id"]))
+    return data
 
 
 class Spoken(List[int]):
@@ -226,12 +316,173 @@ def show_notes(episode: Dict[str, Any], chapters: List[Dict[str, Any]],
     return "\n".join(lines) + "\n"
 
 
+def fingerprint(episode: Dict[str, Any]) -> str:
+    """A hash of what the audio depends on: the language, the hosts' voices and every line with its speaker."""
+    spoken = [episode["language"], {k: v["gender"] for k, v in episode["hosts"].items()},
+              [[s["id"], t["id"], t["speaker"], t["text"]] for s in episode["segments"] for t in s["turns"]]]
+    return hashlib.sha256(json.dumps(spoken, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def save_record(folder: Path, episode: Dict[str, Any], backend: str, label: str,
+                rendered: List[Dict[str, Any]]) -> None:
+    """Written after the last part, so a folder with a record is complete."""
+    parts = [{"wav": "chunk-%03d.wav" % i, "turns": [[sid, t["id"]] for sid, t in r["turns"]],
+              "durationsMs": list(r["durationsMs"]), "timing": r["timing"], "fallback": r["fallback"]}
+             for i, r in enumerate(rendered)]
+    write_text(folder / AUDIO_RECORD,
+               json.dumps({"script": fingerprint(episode), "backend": backend, "label": label, "parts": parts}))
+
+
+def load_record(folder: Path, episode: Dict[str, Any]) -> Dict[str, Any]:
+    """The kept audio as {"backend", "label", "parts"}, ready for ``assemble``."""
+    incomplete = RenderError("that folder holds no complete kept audio: render again with --keep-audio")
+    try:
+        record = json.loads((folder / AUDIO_RECORD).read_text(encoding="utf-8"))
+        if record["script"] != fingerprint(episode):
+            raise RenderError("the kept audio was made from a different script (the words, speakers or language "
+                              "changed), so it cannot be used: render again")
+        turns = {(s["id"], t["id"]): t for s in episode["segments"] for t in s["turns"]}
+        covered: List[Any] = []
+        for part in record["parts"]:
+            keys = [(sid, tid) for sid, tid in part["turns"]]
+            covered += keys
+            part["turns"] = [(k[0], turns[k]) for k in keys]
+            part["wav"] = str(folder / Path(part["wav"]).name)
+            with wave.open(part["wav"], "rb"):
+                pass
+            if len(part["durationsMs"]) != len(keys):
+                raise incomplete
+        if covered != list(turns):
+            raise incomplete
+        return record
+    except (OSError, ValueError, KeyError, TypeError, wave.Error, EOFError):
+        raise incomplete
+
+
+def write_text(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+
+
 def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
     p = Path(path) if path else DEFAULT_THRESHOLDS
     try:
         return json.loads(p.read_text(encoding="utf-8"))["podcast"]
     except (OSError, ValueError, KeyError):
         raise RenderError("could not read the podcast settings from %s" % p.name)
+
+
+def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any], keep: Optional[Path],
+          make_folder: Any) -> Dict[str, Any]:
+    """Speak every part into the folder ``make_folder()`` gives. Every check that can refuse comes before that call.
+    Returns {"backend", "label", "parts"}."""
+    language = episode["language"]
+    try:
+        backend = backends.get(args.backend, th, language)
+    except KeyError as exc:
+        raise RenderError("no speaking-speed setting for %s" % exc)
+    except backends.BackendError as exc:
+        raise RenderError(str(exc))
+    try:
+        getattr(backend, "preflight", lambda: None)()  # a known problem (no Gemini key) stops before any chunk
+    except backends.BackendError as exc:
+        raise RenderError(str(exc))
+    assemble.require_ffmpeg()
+    try:
+        wpm = th["wpm"][args.backend][language]
+    except KeyError:
+        raise RenderError("backend '%s' has no speaking-speed setting for language '%s'" % (args.backend, language))
+    max_s = th["geminiChunkMinutes"] * 60 if args.backend == "gemini" else None
+    # An engine whose turn timings are only estimates is never sliced, so it gets one segment per chunk and
+    # every chapter starts at a chunk boundary.
+    chunks = chunking.chunk(episode, max_s, wpm,
+                            one_segment_per_chunk=getattr(backend, "turn_timing", "exact") == "chunk")
+    voices = backend.voices(episode)
+    fallback: Optional[str] = None
+    if getattr(backend, "cloud", False):  # a local engine that fails is reported as it is
+        fallback = resolve_fallback(getattr(args, "fallback", None), getattr(args, "profile", None), th, language)
+        if fallback == backend.name:
+            fallback = None
+    titles = {s["id"]: s["title"] for s in episode["segments"]}
+    folder = make_folder()
+    if keep is not None:  # before speaking, so a folder that cannot be written costs nothing
+        keep.mkdir(parents=True, exist_ok=True)
+        if (keep / AUDIO_RECORD).exists():
+            (keep / AUDIO_RECORD).unlink()
+    rendered: List[Dict[str, Any]] = []
+    fallbacks: Dict[str, Any] = {}
+    for i, ch in enumerate(chunks):
+        wav = folder / ("chunk-%03d.wav" % i)
+        turns = [t for _, t in ch]
+        names = "; ".join(titles[sid] for sid in dict.fromkeys(sid for sid, _ in ch))
+        print("Part %d of %d: %s" % (i + 1, len(chunks), names), file=sys.stderr, flush=True)
+        durations = speak_chunk(backend, turns, voices, str(wav), int(th["sampleRate"]),
+                                episode, th, language, fallbacks, fallback, names)
+        if keep is not None:
+            shutil.copyfile(str(wav), str(keep / wav.name))
+        rendered.append({"wav": str(wav), "turns": ch, "durationsMs": durations,
+                         "timing": durations.timing, "fallback": durations.fallback})
+    record = {"backend": args.backend, "label": getattr(backend, "label", backend.name), "parts": rendered}
+    if keep is not None:
+        save_record(keep, episode, record["backend"], record["label"], rendered)
+    return record
+
+
+def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
+                   evidence: Optional[Dict[str, Any]]) -> int:
+    from_audio = getattr(args, "from_audio", None)
+    record = load_record(Path(from_audio), episode) if from_audio else None
+    keep = Path(args.keep_audio) if getattr(args, "keep_audio", None) else None
+    out = Path(args.out)
+    with contextlib.ExitStack() as cleanup:
+        opened: List[Path] = []
+
+        def staging() -> Path:
+            """Take the folder for this render: lock it, finish what a killed render left, make a staging folder."""
+            out.mkdir(parents=True, exist_ok=True)
+            cleanup.enter_context(publish.locked(out))
+            try:
+                publish.recover(out)
+            except PermissionError:
+                raise publish.PublishError("One of the episode files is open in another program. Close that program "
+                                           "and run again.")
+            publish.clean(out)
+            opened.append(Path(tempfile.mkdtemp(prefix=publish.STAGING, dir=str(out))))
+            cleanup.callback(shutil.rmtree, str(opened[0]), ignore_errors=True)
+            return opened[0]
+
+        def parts_folder() -> Path:
+            return Path(tempfile.mkdtemp(prefix="parts-", dir=str(staging())))
+
+        if record is None:
+            record = speak(args, episode, th, keep, parts_folder)
+        else:
+            assemble.require_ffmpeg()
+            staging()
+        stage = opened[0]
+        result = assemble.assemble(record["parts"], episode, th, stage / "episode.mp3")
+        for parts in stage.glob("parts-*"):  # joined now; staging must hold only finished files
+            shutil.rmtree(str(parts), ignore_errors=True)
+        chapters = result["chapters"]
+        write_text(stage / "chapters.json", json.dumps(chapters, ensure_ascii=False, indent=2) + "\n")
+        write_text(stage / "show-notes.md", show_notes(episode, chapters, evidence))
+        publish.publish(out, stage)
+
+    spoken_by_other = [p for p in record["parts"] if p["fallback"]]
+    ids = list(dict.fromkeys(sid for p in spoken_by_other for sid, _ in p["turns"]))
+    titles = {s["id"]: s["title"] for s in episode["segments"]}
+    fallback_chunks = list(dict.fromkeys(titles[sid] for sid in ids))
+    if spoken_by_other:
+        print("%s spoke these parts instead of %s: %s. Segment ids: %s."
+              % (spoken_by_other[-1]["fallback"], record["label"], ", ".join(fallback_chunks), ", ".join(ids)),
+              file=sys.stderr)
+    for line in result["warnings"]:
+        print(line, file=sys.stderr)
+    print(json.dumps({"mp3": str(out / "episode.mp3"), "seconds": round(result["seconds"], 2),
+                      "chunks": len(record["parts"]), "backend": record["backend"],
+                      "fallbackChunks": fallback_chunks, "fallbackSegments": ids,
+                      "peakDbtp": result["peakDbtp"], "lufs": result["lufs"], "encodes": result["encodes"]},
+                     ensure_ascii=False))
+    return 0
 
 
 def run(args: argparse.Namespace) -> int:
@@ -247,74 +498,9 @@ def run(args: argparse.Namespace) -> int:
         return 2
     try:
         validate(episode)
-        th = load_thresholds(args.thresholds)
-        language = episode["language"]
-        try:
-            backend = backends.get(args.backend, th, language)
-        except KeyError as exc:
-            raise RenderError("no speaking-speed setting for %s" % exc)
-        except backends.BackendError as exc:
-            raise RenderError(str(exc))
-        try:
-            getattr(backend, "preflight", lambda: None)()  # a known problem (no Gemini key) stops before any chunk
-        except backends.BackendError as exc:
-            raise RenderError(str(exc))
-        assemble.require_ffmpeg()
-        try:
-            wpm = th["wpm"][args.backend][language]
-        except KeyError:
-            raise RenderError("backend '%s' has no speaking-speed setting for language '%s'"
-                              % (args.backend, language))
-        max_s = th["geminiChunkMinutes"] * 60 if args.backend == "gemini" else None
-        # An engine whose turn timings are only estimates is never sliced, so it gets one segment per chunk and
-        # every chapter starts at a chunk boundary.
-        chunks = chunking.chunk(episode, max_s, wpm,
-                                one_segment_per_chunk=getattr(backend, "turn_timing", "exact") == "chunk")
-        voices = backend.voices(episode)
-        fallback: Optional[str] = None
-        if getattr(backend, "cloud", False):  # a local engine that fails is reported as it is
-            fallback = resolve_fallback(getattr(args, "fallback", None), getattr(args, "profile", None), th, language)
-            if fallback == backend.name:
-                fallback = None
-        titles = {str(s.get("id")): str(s.get("title", s.get("id"))) for s in episode["segments"]}
-        out = Path(args.out)
-        out.mkdir(parents=True, exist_ok=True)
-        rendered: List[Dict[str, Any]] = []
-        fallbacks: Dict[str, Any] = {}
-        fallback_chunks: List[str] = []
-        fallback_label = ""
-        with tempfile.TemporaryDirectory(dir=str(out)) as td:
-            for i, ch in enumerate(chunks):
-                wav = Path(td) / ("chunk-%03d.wav" % i)
-                turns = [t for _, t in ch]
-                names: List[str] = []
-                for sid, _ in ch:
-                    if titles.get(str(sid), str(sid)) not in names:
-                        names.append(titles.get(str(sid), str(sid)))
-                print("Part %d of %d: %s" % (i + 1, len(chunks), "; ".join(names)), file=sys.stderr, flush=True)
-                durations = speak_chunk(backend, turns, voices, str(wav), int(th["sampleRate"]),
-                                        episode, th, language, fallbacks, fallback, "; ".join(names))
-                if durations.fallback:
-                    fallback_label = durations.fallback
-                    fallback_chunks += [n for n in names if n not in fallback_chunks]
-                rendered.append({"wav": str(wav), "turns": ch, "durationsMs": durations,
-                                 "timing": durations.timing})
-            mp3 = out / "episode.mp3"
-            result = assemble.assemble(rendered, episode, th, mp3)
-        chapters = result["chapters"]
-        (out / "chapters.json").write_text(json.dumps(chapters, ensure_ascii=False, indent=2) + "\n",
-                                           encoding="utf-8")
-        evidence = None
-        if args.evidence:
-            evidence = json.loads(Path(args.evidence).read_text(encoding="utf-8"))
-        (out / "show-notes.md").write_text(show_notes(episode, chapters, evidence), encoding="utf-8")
-        if fallback_chunks:
-            print("%s spoke these parts instead of %s: %s." % (fallback_label, backend.label,
-                                                               ", ".join(fallback_chunks)), file=sys.stderr)
-        print(json.dumps({"mp3": str(mp3), "seconds": round(result["seconds"], 2), "chunks": len(chunks),
-                          "backend": args.backend, "fallbackChunks": fallback_chunks}, ensure_ascii=False))
-        return 0
-    except (RenderError, assemble.AssembleError) as exc:
+        evidence = load_evidence(args.evidence, episode) if args.evidence else None
+        return render_episode(args, episode, load_thresholds(args.thresholds), evidence)
+    except (RenderError, assemble.AssembleError, publish.PublishError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except (OSError, ValueError) as exc:
@@ -335,6 +521,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--final", action="store_true", help="final render (the audit gate still applies)")
     ap.add_argument("--thresholds", help="thresholds.json to use instead of the bundled one")
     ap.add_argument("--evidence", help="evidence.json for quotes and locators in the show notes")
+    audio = ap.add_mutually_exclusive_group()
+    audio.add_argument("--keep-audio", metavar="DIR", help="also keep the spoken parts in DIR")
+    audio.add_argument("--from-audio", metavar="DIR",
+                       help="make the episode again from kept parts, without speaking; the script must be unchanged")
     args = ap.parse_args(argv)
 
     def render() -> int:
