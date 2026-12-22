@@ -17,7 +17,7 @@ import anki_stub  # noqa: E402
 import connect  # noqa: E402
 import deck  # noqa: E402
 import load  # noqa: E402
-import render  # noqa: E402
+import notecard  # noqa: E402
 
 SLUG = "river-ethics"
 ROOT_DECK = "אתיקה של נהרות"
@@ -153,7 +153,7 @@ def test_load_tags_ids_and_escapes(course, stub):
         assert note["tags"] == [f"aw::{SLUG}"] and note["fields"]["ID"].startswith(SLUG)
     question = stub.anki.notes[stub.anki.by_id(IDS[1])]["fields"]["Question"]
     assert question == "&lt;b&gt;א &amp; ב&lt;/b&gt; &#123;&#123;Front}}"
-    assert stub.anki.models[render.NOTE_TYPE]["fields"] == list(render.FIELDS)
+    assert stub.anki.models[notecard.NOTE_TYPE]["fields"] == list(notecard.FIELDS)
     assert set(course.log()["cards"]) == set(IDS)
 
 
@@ -371,7 +371,7 @@ def test_failed_backup_stops_everything(course, stub):
 
 def test_card_type_update_keeps_student_changes(course, stub):
     course.load()
-    model = stub.anki.models[render.NOTE_TYPE]
+    model = stub.anki.models[notecard.NOTE_TYPE]
     wanted = copy.deepcopy(model)
     # an older version this tool wrote is updated, after a backup of every deck that uses the type
     model["css"] = ".card { color: red }"
@@ -394,14 +394,14 @@ def test_card_type_update_keeps_student_changes(course, stub):
 
 
 def test_card_type_without_a_record_needs_take_over(course, stub):
-    stub.anki.createModel("Academic Writer", list(render.FIELDS), [{"Name": "Card 1", "Front": "a", "Back": "b"}], "c")
+    stub.anki.createModel("Academic Writer", list(notecard.FIELDS), [{"Name": "Card 1", "Front": "a", "Back": "b"}], "c")
     code, shown = course.run()
     assert code == 0 and "--take-over-card-type" in shown
     code, out = course.run("--apply")
     assert code == 1 and stub.anki.writes() == []
     code, out = course.run("--apply", "--take-over-card-type")
     assert code == 0, out
-    assert stub.anki.models["Academic Writer"]["css"] == render.style()
+    assert stub.anki.models["Academic Writer"]["css"] == notecard.style()
 
 
 def test_wrong_field_list_stops_before_any_write(course, stub):

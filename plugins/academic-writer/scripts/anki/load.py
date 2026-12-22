@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import connect
 import deck
-import render
+import notecard
 
 RUN_FILE = "load-run.json"
 LEAVES = {"lecture": "1 הרצאה", "text": "2 טקסט המקור", "overview": "3 מבט־על"}
@@ -86,7 +86,7 @@ def _sha(value: Any) -> str:
 
 
 def fields_hash(values: Dict[str, str]) -> str:
-    return _sha([normal(values.get(name, "")) for name in render.FIELDS])
+    return _sha([normal(values.get(name, "")) for name in notecard.FIELDS])
 
 
 def type_hash(templates: Dict[str, Dict[str, str]], css: str) -> str:
@@ -101,8 +101,8 @@ def _values(note: Dict[str, Any]) -> Dict[str, str]:
 
 
 def _wanted_type() -> Tuple[Dict[str, Dict[str, str]], str]:
-    front, back = render.templates()
-    return {render.TEMPLATE_NAME: {"Front": front, "Back": back}}, render.style()
+    front, back = notecard.templates()
+    return {notecard.TEMPLATE_NAME: {"Front": front, "Back": back}}, notecard.style()
 
 
 # --- reading Anki ---------------------------------------------------------------------------------
@@ -121,14 +121,14 @@ def _read_notes(client: connect.Client, ids: Sequence[int]) -> Dict[int, Dict[st
 
 def _note_type(client: connect.Client, folder: Path, log: Dict[str, Any]) -> Tuple[str, Any]:
     """create, same, update or take-over, and what was read. Stops on other fields or the student's own changes."""
-    if render.NOTE_TYPE not in client.call("modelNames"):
+    if notecard.NOTE_TYPE not in client.call("modelNames"):
         return "create", None
-    found = client.call("modelFieldNames", modelName=render.NOTE_TYPE)
-    if found != list(render.FIELDS):
-        raise Stop(f"The card type \"{render.NOTE_TYPE}\" in Anki has other fields than this tool writes "
+    found = client.call("modelFieldNames", modelName=notecard.NOTE_TYPE)
+    if found != list(notecard.FIELDS):
+        raise Stop(f"The card type \"{notecard.NOTE_TYPE}\" in Anki has other fields than this tool writes "
                    f"({', '.join(found)}). Nothing was changed. Rename that card type in Anki and try again.")
-    current = type_hash(client.call("modelTemplates", modelName=render.NOTE_TYPE),
-                        client.call("modelStyling", modelName=render.NOTE_TYPE)["css"])
+    current = type_hash(client.call("modelTemplates", modelName=notecard.NOTE_TYPE),
+                        client.call("modelStyling", modelName=notecard.NOTE_TYPE)["css"])
     if current == type_hash(*_wanted_type()):
         return "same", current
     # the card type is shared by all courses, so another course's record counts too
@@ -140,7 +140,7 @@ def _note_type(client: connect.Client, folder: Path, log: Dict[str, Any]) -> Tup
     if current in records:
         return "update", current
     if records:
-        raise Stop(f"It looks like you changed the design of the card type \"{render.NOTE_TYPE}\" in Anki. Nothing "
+        raise Stop(f"It looks like you changed the design of the card type \"{notecard.NOTE_TYPE}\" in Anki. Nothing "
                    "was changed. To go on, put the design back, or rename your card type so a new one is made.")
     return "take-over", current
 
@@ -226,7 +226,7 @@ def survey(client: connect.Client, folder: Path, slug: str, lesson: Optional[int
         try:
             number = card["lesson"]
             named = deck.lesson_of(course_map, number).get("domain") if number else None
-            values = render.fields(card, deck.load_domain(named or course_map["domain"]))
+            values = notecard.fields(card, deck.load_domain(named or course_map["domain"]))
             target = deck_for(card, course_map)
         except (deck.DeckError, KeyError) as exc:
             found["refused"].append((card_id, str(exc)))
@@ -239,7 +239,7 @@ def survey(client: connect.Client, folder: Path, slug: str, lesson: Optional[int
             found["deleted" if entry and card_id not in restore else "new"].append(item)
             continue
         current = _values(note)
-        ours = note["modelName"] == render.NOTE_TYPE
+        ours = note["modelName"] == notecard.NOTE_TYPE
         same = ours and fields_hash(current) == fields_hash(values)
         item.update(noteId=note["noteId"], seen=fields_hash(current), decks=note["decks"])
         if not same and not (ours and entry and fields_hash(current) == entry["fieldsHash"]):
@@ -323,15 +323,15 @@ def _backup(client: connect.Client, folder: Path, decks: Sequence[str]) -> None:
 def _write_type(client: connect.Client, state: str) -> str:
     templates, css = _wanted_type()
     if state == "create":
-        client.call("createModel", modelName=render.NOTE_TYPE, inOrderFields=list(render.FIELDS), css=css,
+        client.call("createModel", modelName=notecard.NOTE_TYPE, inOrderFields=list(notecard.FIELDS), css=css,
                     isCloze=False, cardTemplates=[dict(t, Name=name) for name, t in templates.items()])
     else:
-        client.call("updateModelTemplates", model={"name": render.NOTE_TYPE, "templates": templates})
-        client.call("updateModelStyling", model={"name": render.NOTE_TYPE, "css": css})
-    written = type_hash(client.call("modelTemplates", modelName=render.NOTE_TYPE),
-                        client.call("modelStyling", modelName=render.NOTE_TYPE)["css"])
+        client.call("updateModelTemplates", model={"name": notecard.NOTE_TYPE, "templates": templates})
+        client.call("updateModelStyling", model={"name": notecard.NOTE_TYPE, "css": css})
+    written = type_hash(client.call("modelTemplates", modelName=notecard.NOTE_TYPE),
+                        client.call("modelStyling", modelName=notecard.NOTE_TYPE)["css"])
     if written != type_hash(templates, css):
-        raise Stop(f"Anki did not take the new design of \"{render.NOTE_TYPE}\". Close the card type windows in "
+        raise Stop(f"Anki did not take the new design of \"{notecard.NOTE_TYPE}\". Close the card type windows in "
                    "Anki and try again.")
     return written
 
@@ -379,7 +379,7 @@ def apply(client: connect.Client, folder: Path, slug: str, state: Dict[str, Any]
     found, log = state["found"], state["log"]
     new, changed, type_state = found["new"], found["changed"], state["type"]
     if type_state == "take-over" and not take_over:
-        raise Stop(f"Anki already has a card type \"{render.NOTE_TYPE}\" that this tool has no record of. To let "
+        raise Stop(f"Anki already has a card type \"{notecard.NOTE_TYPE}\" that this tool has no record of. To let "
                    "it replace that design (after a backup), pass --take-over-card-type. Nothing was changed.")
     log["profile"] = state["profile"]
     for item in found["unchanged"]:  # written before, also by a run that stopped before its log
@@ -394,7 +394,7 @@ def apply(client: connect.Client, folder: Path, slug: str, state: Dict[str, Any]
     if new or changed or type_write:
         decks = [state["root"]] + [d for item in changed for d in item["decks"]]
         if type_write and type_state != "create":
-            users = client.call("findCards", query=f'"note:{render.NOTE_TYPE}"')
+            users = client.call("findCards", query=f'"note:{notecard.NOTE_TYPE}"')
             decks += list(client.call("getDecks", cards=users)) if users else []
         _backup(client, folder, decks)
     if type_write:
@@ -418,7 +418,7 @@ def apply(client: connect.Client, folder: Path, slug: str, state: Dict[str, Any]
             deck.save(folder, "loadLog", log)
     for start in range(0, len(new), batch):
         items = new[start:start + batch]
-        notes = [{"deckName": i["deck"], "modelName": render.NOTE_TYPE, "fields": i["values"],
+        notes = [{"deckName": i["deck"], "modelName": notecard.NOTE_TYPE, "fields": i["values"],
                   "tags": [f"aw::{slug}"]} for i in items]
         answers = client.call("canAddNotesWithErrorDetail", notes=notes)
         failed += [f"{i['id']}: not added, {a.get('error')}" for i, a in zip(items, answers) if not a["canAdd"]]
@@ -497,7 +497,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for item in state["found"]["new"][:SHOWN_NEW]:
             print(f"\n[new] {item['text']}")
         if state["type"] == "take-over":
-            print(f"\nAnki already has a card type \"{render.NOTE_TYPE}\" that this tool has no record of. Applying "
+            print(f"\nAnki already has a card type \"{notecard.NOTE_TYPE}\" that this tool has no record of. Applying "
                   "needs --take-over-card-type, which replaces its design after a backup.")
         print("\nNothing was written to Anki. Before applying: sync Anki and close the card browser.")
         return 0

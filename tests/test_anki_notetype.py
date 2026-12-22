@@ -18,7 +18,7 @@ FIX = ROOT / "tests" / "fixtures" / "anki"
 sys.path.insert(0, str(SCRIPTS))
 
 import deck  # noqa: E402
-import render  # noqa: E402
+import notecard  # noqa: E402
 
 FIELD_LIST = ["ID", "Kind", "Type", "Work", "Question", "Short", "Elaboration", "Context", "Sources", "Term",
               "Original", "Before", "After", "SidesFront", "Sides", "TableFront", "Table", "Hash"]
@@ -60,8 +60,8 @@ class Tags(HTMLParser):
 
 
 def sides_of(side):
-    front, back = render.templates()
-    values = render.fields(side, DOMAIN)
+    front, back = notecard.templates()
+    values = notecard.fields(side, DOMAIN)
     return values, mustache(front, values), mustache(back, values)
 
 
@@ -70,14 +70,14 @@ def by_type(name, layer=None):
 
 
 def test_field_list_is_fixed():
-    assert list(render.FIELDS) == FIELD_LIST
-    assert render.NOTE_TYPE == "Academic Writer"
+    assert list(notecard.FIELDS) == FIELD_LIST
+    assert notecard.NOTE_TYPE == "Academic Writer"
     for card in CARDS:
-        values = render.fields(card, DOMAIN)
+        values = notecard.fields(card, DOMAIN)
         assert list(values) == FIELD_LIST
         assert all(isinstance(value, str) for value in values.values())
         assert values["ID"] == card["id"] and values["Hash"] == deck.content_hash(card)
-    used = set(re.findall(r"\{\{[#^/]?([^}]+)\}\}", "".join(render.templates())))
+    used = set(re.findall(r"\{\{[#^/]?([^}]+)\}\}", "".join(notecard.templates())))
     assert used <= set(FIELD_LIST)
 
 
@@ -103,7 +103,7 @@ def test_layout_per_type():
         label = "הרצאה" if card["layer"] == "lecture" else deck.types(DOMAIN)[card["type"]]["label"]
         assert values["Kind"] == kind and values["Type"] == label
         assert f"k-{kind}" in front and f"k-{kind}" in back
-        assert f".k-{kind}{{" in render.style() and f".nightMode .k-{kind}{{" in render.style()
+        assert f".k-{kind}{{" in notecard.style() and f".nightMode .k-{kind}{{" in notecard.style()
         assert bool(values["Term"]) == (layout == "entry")
         assert bool(values["Before"]) == (layout == "argument")
         assert bool(values["Sides"]) == bool(values["SidesFront"]) == (layout == "sides")
@@ -117,20 +117,20 @@ def test_layout_per_type():
 def test_argument_wires():
     reason = by_type("reason")
     reason["short"] = "משום שהחובה תלויה בהנאה."
-    values = render.fields(reason, DOMAIN)
+    values = notecard.fields(reason, DOMAIN)
     assert values["Short"] == "החובה תלויה בהנאה." and "משום ש־" in values["Before"]
     assert 'class="link up"' in values["Before"] and not values["After"]
 
-    premise = render.fields(by_type("premise"), DOMAIN)
+    premise = notecard.fields(by_type("premise"), DOMAIN)
     assert 'class="n prem"' in premise["Before"]
     assert premise["After"] == '<div class="link ">לכן</div><div class="n end"><p>החובה תלויה בהנאה.</p></div>'
 
-    argument = render.fields(by_type("argument"), DOMAIN)
+    argument = notecard.fields(by_type("argument"), DOMAIN)
     assert argument["Before"].endswith('<div class="link ">לכן</div>') and not argument["After"]
 
     objection = by_type("objection")
     objection.update(chain=["א", "ב", "GAP"], roles=["טענה", "שאלה נגדית", "תשובה"])
-    values = render.fields(objection, DOMAIN)
+    values = notecard.fields(objection, DOMAIN)
     assert values["Before"] == ('<div class="n claim"><span class="role">טענה</span><p>א</p></div>'
                                 '<div class="n turn"><span class="role">שאלה נגדית</span><p>ב</p></div>')
 
@@ -140,7 +140,7 @@ def test_argument_wires():
 def test_no_chain_step_is_lost(name, chain):
     card = by_type(name)
     card.update(chain=chain, roles=["ר1", "ר2", "ר3", "ר4"][:len(chain)])
-    values = render.fields(card, DOMAIN)
+    values = notecard.fields(card, DOMAIN)
     shown = "".join(Tags(values["Before"] + values["After"]).text)
     for step in chain:
         assert step == "GAP" or step in shown
@@ -162,7 +162,7 @@ def test_front_html_has_no_answer():
 
 
 def test_no_script_needed():
-    front, back = render.templates()
+    front, back = notecard.templates()
     for card in CARDS:
         _, shown_front, shown_back = sides_of(card)
         for markup in (front, back, shown_front, shown_back):
@@ -173,13 +173,13 @@ def test_no_script_needed():
         labels = [attrs["for"] for tag, attrs in parsed.tags if tag == "label"]
         assert boxes == labels and len(set(boxes)) == len(boxes)
     # the whole paragraph is opened by the style sheet alone
-    assert ".toggle:not(:checked)~.para .ctx" in render.style()
+    assert ".toggle:not(:checked)~.para .ctx" in notecard.style()
 
 
 def test_key_sentence_first_then_whole_paragraph():
     card = by_type("argument")
     card["sources"] = [dict(card["sources"][0], text="אחד. שתיים. שלוש. ארבע. חמש.", key=["שתיים.", "שלוש.", "חמש."])]
-    markup = render.fields(card, DOMAIN)["Sources"]
+    markup = notecard.fields(card, DOMAIN)["Sources"]
     assert re.findall(r"<mark>(.*?)</mark>", markup) == ["שתיים. שלוש.", "חמש."]
     para = re.search(r'<p class="para"[^>]*>(.*?)</p>', markup, re.S)[1]
     assert "".join(Tags(re.sub(r'<span class="cut">.*?</span>', "", para)).text) == "אחד. שתיים. שלוש. ארבע. חמש."
@@ -191,20 +191,20 @@ def test_key_not_in_paragraph_is_refused():
     card = by_type("claim")
     card["sources"][0]["key"] = ["לא בפסקה."]
     with pytest.raises(deck.DeckError):
-        render.fields(card, DOMAIN)
+        notecard.fields(card, DOMAIN)
 
 
 def test_source_without_copied_quote_is_refused():
     card = by_type("claim")
     del card["sources"][0]["text"]
     with pytest.raises(deck.DeckError):
-        render.fields(card, DOMAIN)
+        notecard.fields(card, DOMAIN)
 
 
 def test_overview_shows_all_paragraphs():
     card = by_type("overview")
     card["sources"] = [dict(card["sources"][i % 2], para=f"x{i}") for i in range(7)]
-    markup = render.fields(card, DOMAIN)["Sources"]
+    markup = notecard.fields(card, DOMAIN)["Sources"]
     parsed = Tags(markup)
     assert parsed.classes().count("src") == parsed.classes().count("para") == 7
     assert not [t for t, _ in parsed.tags if t in ("input", "label")]
@@ -219,24 +219,24 @@ def test_overview_table_takes_any_number_of_columns():
     card["rows"] = ["שורה"]
     card["sides"] = [{"name": n, "values": [n + "1"]} for n in "אבג"]
     card["elaboration"] = "א1, ב1, ג1. והשאר נשאר."
-    values = render.fields(card, DOMAIN)
+    values = notecard.fields(card, DOMAIN)
     assert values["Table"].count("<th ") == 3 and 'colspan="3"' in values["Table"]
     assert values["Elaboration"] == "והשאר נשאר."
     card["elaboration"] = "א1, ב1, ג1."
-    assert render.fields(card, DOMAIN)["Elaboration"] == "א1, ב1, ג1."
+    assert notecard.fields(card, DOMAIN)["Elaboration"] == "א1, ב1, ג1."
 
 
 def test_directions_and_translation():
     card = by_type("objection")
     card["sources"][0]["translation"] = "תרגום <לדוגמה>"
-    markup = render.fields(card, DOMAIN)["Sources"]
+    markup = notecard.fields(card, DOMAIN)["Sources"]
     assert '<p class="para" dir="ltr" lang="en">' in markup and '<p class="cite" dir="ltr" lang="en">' in markup
     assert markup.index('class="para"') < markup.index('class="tr"') < markup.index('class="cite"')
     assert ">תרגום</span>" in markup and "תרגום &lt;לדוגמה&gt;" in markup
-    hebrew = render.fields(by_type("claim", "text"), DOMAIN)["Sources"]
+    hebrew = notecard.fields(by_type("claim", "text"), DOMAIN)["Sources"]
     assert '<p class="para" dir="rtl" lang="he">' in hebrew and '<span class="pp">עמ\' 16</span>' in hebrew
     assert 'class="tr"' not in hebrew
-    for template in render.templates():
+    for template in notecard.templates():
         assert 'dir="rtl"' in template
 
 
@@ -271,7 +271,7 @@ def test_all_text_is_escaped():
 
 
 def test_body_text_at_least_16px():
-    css = re.sub(r"data:font/woff2;base64,[A-Za-z0-9+/=]+", "", render.style())
+    css = re.sub(r"data:font/woff2;base64,[A-Za-z0-9+/=]+", "", notecard.style())
     sizes = [float(m) for m in re.findall(r"font-size:\s*(?:clamp\()?(\d+(?:\.\d+)?)px", css)]
     sizes += [float(m) for m in re.findall(r"font:\s*\d+ (\d+(?:\.\d+)?)px", css)]
     assert len(sizes) > 15 and min(sizes) >= 16
@@ -280,7 +280,7 @@ def test_body_text_at_least_16px():
 
 
 def test_fonts_are_embedded_with_their_licences():
-    css = render.style()
+    css = notecard.style()
     urls = re.findall(r"url\(([^)]*)\)", css)
     assert len(urls) == 2 and all(u.startswith("data:font/woff2;base64,") for u in urls)
     assert all(base64.b64decode(u.split(",", 1)[1])[:4] == b"wOF2" for u in urls)
@@ -299,3 +299,18 @@ def test_font_keeps_the_letters_cards_need(name):
     if name == "_c-sans.woff2":
         need += "אבגדהוזחטיךכלםמןנסעףפץצקרשת־׳״" + "".join(map(chr, range(0x5B0, 0x5BD))) + "ׁׂ"
     assert not [c for c in need if ord(c) not in have]
+
+
+@pytest.mark.parametrize("markup", ["[sound:x.mp3]", "[SOUND:x.mp3]", "[anki:play:q:0]", "[anki:tts lang=he]a[/anki:tts]",
+                                    "[latex]a[/latex]", "[$]a[/$]", "[$$]a[/$$]"])
+def test_source_text_cannot_start_an_anki_tag(markup):
+    """Anki reads these from a field as media or LaTeX; source text is data."""
+    card = copy.deepcopy(by_type("claim", "text"))
+    source = card["sources"][0]
+    source["text"], source["key"], source["cite"] = f"א. {markup} [12] ב.", [f"{markup} [12] ב."], f"ספר {markup}"
+    for name in ("work", "question", "short", "elaboration", "context"):
+        card[name] = f"א {markup}"
+    values = notecard.fields(card, DOMAIN)
+    shown = "".join(values.values())
+    assert not re.search(r"\[/?(?:sound:|anki:|latex\]|\$\$?\])", shown, re.I)
+    assert "[12]" in shown  # an ordinary bracket stays as printed
