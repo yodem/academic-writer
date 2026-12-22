@@ -17,6 +17,8 @@ type Scan = { page_number: number; png: string; dpi?: number };
 const schema = { type: 'array', items: { type: 'object', required: ['page_number','text','is_born_digital'], properties: { page_number: { type: 'integer' }, text: { type: 'string' }, is_born_digital: { type: 'boolean' }, confidence: { type: 'string', enum: ['high','medium','low'] }, notes: { type: 'string' } } } };
 const cfg = thresholds.ocr;
 const HELD = 'needs approval: Gemini';
+/** A page the dollar limit stopped: --confirm-cost does not lift that limit, so it is not one that waits for approval. */
+const STOPPED = 'stopped at the dollar limit';
 /** Gemini pages already billed to this run id: ledger rows with step 'ocr' and provider 'gemini'. */
 /** "1-3,7" -> {1,2,3,7}; rejects anything else. */
 export function pageSet(spec: string): Set<number> {
@@ -54,7 +56,7 @@ export function makeGate(options: Pick<OcrOptions, 'runId' | 'confirmCost' | 'ge
   checkRunId(options.runId);
   return { used: countGeminiOcr(options.runId), cap, confirm: options.confirmCost === true, held: 0, runId: options.runId, model: options.geminiModel ?? routeFor('ocr').model };
 }
-function limitPage(page_number: number, limit: string): Page { return { page_number, text: '', is_born_digital: false, confidence: 'low', notes: `${HELD} not sent, ${limit}` }; }
+function limitPage(page_number: number, limit: string): Page { return { page_number, text: '', is_born_digital: false, confidence: 'low', notes: `${STOPPED}: Gemini not sent, ${limit}` }; }
 function heldPage(page_number: number, gate: Gate): Page { gate.held += 1; return { page_number, text: '', is_born_digital: false, confidence: 'low', notes: `${HELD}, __N__ pages, est. $__USD__; rerun with --confirm-cost` }; }
 /** Estimated dollars for one Gemini page: the mean usage this run has measured, else the assumed tokens per page. */
 function estimateUsdPerPage(runId: string, model: string): number {
@@ -68,11 +70,13 @@ function estimateUsdPerPage(runId: string, model: string): number {
 function finishHeld(pages: Page[], gate: Gate): void {
   for (const p of pages) if (p.notes?.startsWith(HELD)) p.notes = p.notes.replace('__N__', String(gate.held)).replace('__USD__', (Math.ceil(gate.held * estimateUsdPerPage(gate.runId, gate.model) * 100) / 100).toFixed(2));
 }
-export function summarize(pages: Page[]): { needs_approval: number[]; escalation_candidates: number[] } {
-  return { needs_approval: pages.filter((p) => p.notes?.startsWith(HELD)).map((p) => p.page_number), escalation_candidates: pages.filter((p) => p.confidence === 'low' && p.text.trim() && !p.notes?.startsWith(HELD)).map((p) => p.page_number) };
+const unsent = (p: Page): boolean => [HELD, STOPPED].some((prefix) => p.notes?.startsWith(prefix));
+export function summarize(pages: Page[]): { needs_approval: number[]; limit_reached: number[]; escalation_candidates: number[] } {
+  const marked = (prefix: string): number[] => pages.filter((p) => p.notes?.startsWith(prefix)).map((p) => p.page_number);
+  return { needs_approval: marked(HELD), limit_reached: marked(STOPPED), escalation_candidates: pages.filter((p) => p.confidence === 'low' && p.text.trim() && !unsent(p)).map((p) => p.page_number) };
 }
-/** Exit code for the finished run: 4 when any page waits for the author's approval. */
-export function exitCodeFor(output: { summary: { needs_approval: number[] } }): number { return output.summary.needs_approval.length ? 4 : 0; }
+/** Exit code for the finished run: 4 when any page waits for the author's approval or was stopped by the dollar limit. */
+export function exitCodeFor(output: { summary: { needs_approval: number[]; limit_reached: number[] } }): number { return output.summary.needs_approval.length || output.summary.limit_reached.length ? 4 : 0; }
 /** A different reader model is a stronger-model run: only with --confirm-cost. */
 function checkOverrides(options: OcrOptions): void {
   if ((options.geminiModel || options.claudeModel) && !options.confirmCost) throw new AwError('ERROR', 'ocr', '--gemini-model and --claude-model run a stronger model that needs the author\'s approval; add --confirm-cost to confirm');
@@ -171,7 +175,7 @@ async function readGemini(scans: Scan[], options: OcrOptions, gate: Gate): Promi
     try {
       result = await callGemini({ step: 'ocr', system: prompt(options.language, options.format, numbers), parts: [...parts, prompt(options.language, options.format, numbers)], responseSchema: schema, runId: options.runId, model: options.geminiModel, budget: new Budget(options.runId, budgetFor('write')), onSend });
     } catch (error) {
-      // the dollar limit: keep the pages already paid for and hand the rest back as waiting for the author
+      // the dollar limit: keep the pages already paid for and hand the rest back as stopped
       if (error instanceof AwError && error.code === 'CAP_REACHED') { gate.limit = error.message; pages.push(...numbers.map((n) => limitPage(n, gate.limit!))); continue; }
       // callGemini throws on a non-STOP finish; a content refusal is a result for these pages, anything else stays an error
       const message = error instanceof Error ? error.message : '';
@@ -298,8 +302,8 @@ async function readAuto(scan: Scan, options: OcrOptions, have: Available, gate: 
       const answer = await readGemini([scan], options, gate);
       if (answer.length !== 1) throw new AwError('ERROR', 'ocr', `Gemini returned ${answer.length} pages for page ${scan.page_number}`);
       const page = { ...answer[0], page_number: scan.page_number };
-      // held by the cost gate: keep Claude's short reading (still flagged, still counted as needing approval) rather than lose the page
-      if (page.notes?.startsWith(HELD)) return kept ? { ...kept, confidence: 'low', notes: `${page.notes} (Claude's reading kept: ${SHORT})` } : page;
+      // not sent (cost gate or dollar limit): keep Claude's short reading (still flagged, still listed as not sent) rather than lose the page
+      if (unsent(page)) return kept ? { ...kept, confidence: 'low', notes: `${page.notes} (Claude's reading kept: ${SHORT})` } : page;
       return why ? withNote({ ...page, engine: 'gemini' }, `read by Gemini: ${why}`) : { ...page, engine: 'gemini' };
     }
     if (!free) throw new AwError('ERROR', 'ocr', `page ${scan.page_number}: no reader worked and no Claude or Gemini is available (${failures.join('; ') || 'no free reader installed'})`);

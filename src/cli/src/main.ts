@@ -43,9 +43,10 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
     if (only && !['mechanical','language','editorial'].includes(only)) throw new Error('ERROR proofread: invalid --only value');
     const result = await runProofread({ article: positional[0], runId: requiredRun, venue: values.get('--venue'), only: only as 'mechanical' | 'language' | 'editorial' | undefined, out: values.get('--out'), dataDir: data, projectDir: project });
     const summaryCaps = thresholds.budget.proofread as { summaryMaxBytes: number; summaryMemoChars: number; summaryExcerptChars: number };
-    let summary = JSON.stringify({ changes: result.changes.length, memo: result.memo.slice(0, summaryCaps.summaryMemoChars), proofed: values.get('--out') ? `${values.get('--out')}/proofed.md` : 'proofed.md', report: result.report });
-    if (Buffer.byteLength(summary, 'utf8') > summaryCaps.summaryMaxBytes) summary = JSON.stringify({ changes: result.changes.length, report: 'report.md' });
+    let summary = JSON.stringify({ changes: result.changes.length, memo: result.memo.slice(0, summaryCaps.summaryMemoChars), proofed: values.get('--out') ? `${values.get('--out')}/proofed.md` : 'proofed.md', report: result.report, ...(result.incomplete ? { incomplete: 'see report.md' } : {}) });
+    if (Buffer.byteLength(summary, 'utf8') > summaryCaps.summaryMaxBytes) summary = JSON.stringify({ changes: result.changes.length, report: 'report.md', ...(result.incomplete ? { incomplete: 'see report.md' } : {}) });
     process.stdout.write(`${summary}\n`);
+    if (result.incomplete) process.exitCode = 4;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'ERROR proofread: unknown failure';
     process.stderr.write(`${message}\n`);
@@ -75,10 +76,11 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
   try {
     if (!runIdValue) throw new Error('ERROR evidence.build: --run is required');
     const result = await buildEvidence({ sources: list('--sources'), sefaria: list('--sefaria'), intent: value('--intent'), runId: runIdValue });
-    process.stdout.write(`${JSON.stringify({ sourceCount: result.sources.length, passageCount: result.passages.length })}\n`);
+    process.stdout.write(`${JSON.stringify({ sourceCount: result.sources.length, passageCount: result.passages.length, ...(result.incomplete ? { missing: result.incomplete.missing } : {}) })}\n`);
+    if (result.incomplete) process.exitCode = 4;
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : 'ERROR evidence.build: unknown failure'}\n`);
-    process.exitCode = 1;
+    process.exitCode = error instanceof Error && error.message.includes('CAP_REACHED') ? 4 : 1;
   }
 } else if (command === 'voice') {
   try {

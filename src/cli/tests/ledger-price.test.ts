@@ -169,13 +169,17 @@ test('old rows with a prefixed or unpriced model are counted with a notice, not 
     old('gemini-2.5-flash', 1000);
     old('gemini-2.5-pro', 1000);
     const known = usdFor('gemini-3.8-flash', { in: 1000, out: 1000 });
+    old('gemini-9', 1000);
     const highest = usdFor('gemini-3.1-pro-preview', { in: 1000, out: 1000 });
-    const spent = known + 2 * highest; // a row with no price counts at the highest listed one
+    const flash25 = (1000 * 0.3 + 1000 * 2.5) / 1_000_000;
+    const pro25 = (1000 * 2.5 + 1000 * 15) / 1_000_000;
+    const spent = known + flash25 + pro25 + highest; // only a model with no price at all counts at the highest listed one
     const budget = new Budget('legacy', budgetFor('write'));
     assert.throws(() => budget.reserve(3 - spent + 0.001, 'write.draft'), /CAP_REACHED/);
     budget.reserve(3 - spent, 'write.draft');
     const said = warned.mock.calls.map((c) => String(c.arguments[0])).join('');
-    assert.match(said, /no price for gemini-2\.5-flash.*highest listed price/);
+    assert.match(said, /no price for gemini-9.*highest listed price/);
+    assert.doesNotMatch(said, /no price for gemini-2\.5/);
     assert.doesNotMatch(said, /no price for gemini-3\.8-flash/);
     let sent = 0;
     __setTransport(async () => { sent += 1; return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
@@ -183,6 +187,11 @@ test('old rows with a prefixed or unpriced model are counted with a notice, not 
     assert.equal(sent, 0);
   } finally { warned.mock.restore(); }
 });
+
+test('an old row is priced at the 2026 rate also after 1 January 2027', atPrice('2027-01-02', async () => {
+  appendLedger({ run_id: 'old-2027', step: 'write.draft', provider: 'gemini', model: 'gemini-3.8-flash', input_tokens: 0, output_tokens: 500_000, cost_usd: null, latency_ms: 0, exit: 'OK', same_family: false });
+  new Budget('old-2027', budgetFor('write')).reserve(3 - 500_000 * 3.75 / 1_000_000, 'write.draft');
+}));
 
 test('a request the API refused with 4xx costs nothing; a timeout, network error or 5xx keeps its reservation', async () => {
   const fail = (status?: number) => async (): Promise<never> => { throw Object.assign(new Error(`failed ${status ?? 'network'}`), status ? { status } : {}); };

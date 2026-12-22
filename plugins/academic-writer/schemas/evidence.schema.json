@@ -3,6 +3,17 @@
   "type": "object",
   "required": ["sources", "passages"],
   "properties": {
+    "incomplete": {
+      "type": "object",
+      "description": "Present only when the dollar limit stopped the build: these sources have no new passages yet.",
+      "required": ["note", "missing", "done"],
+      "properties": {
+        "note": { "type": "string" },
+        "missing": { "type": "array", "items": { "type": "string" } },
+        "done": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
     "sources": {
       "type": "array",
       "items": {

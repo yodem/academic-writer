@@ -56,18 +56,23 @@ export function pipelineFor(step: string): Pipeline {
 /** proofread and write add up over every command of a run id; the one-call budgets reuse fixed run ids, so they count one command only. */
 const CUMULATIVE: Pipeline[] = ['proofread', 'write'];
 
-/** Dollars for a Gemini ledger row that carries no cost. It is history, so it is never refused: an old `gemini/` prefix is dropped, and a model with no price counts at the highest listed one. */
+const historyPrices = thresholds.historyPrices as unknown as Record<string, Omit<Price, 'from'> | string>;
+/** The date whose prices old rows are counted at: they were written before the 2027 rise. */
+const OLD_ROW_DATE = '2026-12-31';
+/** Dollars for a Gemini ledger row that carries no cost. It is history, so it is never refused: an old `gemini/` prefix is dropped, a retired model has its price under historyPrices, and a model with no price at all counts at the highest listed one. */
 function oldRowUsd(row: LedgerRow): number {
   const model = row.model.replace(/^gemini\//, '');
   const usage = { in: row.input_tokens, out: row.output_tokens };
-  try { return usdFor(model, usage); } catch (error) {
+  const retired = Object.hasOwn(historyPrices, model) ? historyPrices[model] : undefined;
+  if (typeof retired === 'object') return (usage.in * retired.inputUsdPerMTok + usage.out * retired.outputUsdPerMTok) / 1_000_000;
+  try { return usdFor(model, usage, OLD_ROW_DATE); } catch (error) {
     if (!(error instanceof AwError)) throw error;
     if (!warned.has(`price:${model}`)) {
       warned.add(`price:${model}`);
       process.stderr.write(`warning: no price for ${model} on old ledger rows of run ${row.run_id}; they are counted at the highest listed price\n`);
     }
     const listed = Object.keys(prices).filter((k) => !k.startsWith('_'));
-    return Math.max(...listed.map((k) => usdFor(k, usage)));
+    return Math.max(...listed.map((k) => usdFor(k, usage, OLD_ROW_DATE)));
   }
 }
 
