@@ -454,10 +454,6 @@ def chores_of(term):
     return json.loads(path.read_text()) if path.exists() else []
 
 
-live = pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
-
-
-@live
 def test_clean_night_says_both_results_ok(tmp_path):
     out, log, term = run_job(tmp_path)
     assert out.returncode == 0, out.stderr + log
@@ -467,20 +463,17 @@ def test_clean_night_says_both_results_ok(tmp_path):
     assert "אזהרה" not in digest and "המועדים נקראו לאחרונה" in digest
 
 
-@live
 def test_a_clean_scan_that_mentions_a_limit_stays_ok(tmp_path):
     _, log, _ = run_job(tmp_path, watch="echo 'one page hit a rate limit, then loaded; earlier signed out'")
     assert last_line(log) == "failed=0 deadlines=ok extras=ok cause=none"
 
 
-@live
 def test_extras_failure_does_not_fail_the_job_and_names_the_toc_cause(tmp_path):
     out, log, _ = run_job(tmp_path, refs_rc=1, toc_rc=1)
     assert out.returncode == 0, out.stderr + log
     assert last_line(log) == "failed=0 deadlines=ok extras=failed cause=other toc=no_hint"
 
 
-@live
 def test_signed_out_puts_one_line_on_top_and_keeps_the_last_good_date(tmp_path):
     run_job(tmp_path)
     good = state_of(tmp_path / "home/.academic-writer/courses/term")
@@ -498,7 +491,6 @@ def test_signed_out_puts_one_line_on_top_and_keeps_the_last_good_date(tmp_path):
     assert "אזהרה" not in (term / "digest" / "chores.md").read_text()
 
 
-@live
 @pytest.mark.parametrize("said,cause", [("You've hit your weekly limit", "usage-limit"),
                                         ("Output blocked by content filtering policy", "refused")])
 def test_watch_failure_causes(tmp_path, said, cause):
@@ -507,7 +499,6 @@ def test_watch_failure_causes(tmp_path, said, cause):
     assert f"cause={cause}" in last_line(log) and f"coverage={cause}" in last_line(log)
 
 
-@live
 def test_simultaneous_and_partial_failures_are_listed_per_stage(tmp_path):
     out, log, _ = run_job(tmp_path, coverage_rc=1, calendar_rc=1, sync_rc=1, toc_rc=1,
                           coverage_out="events.complete is not true\nevent 3 listed but has no chore")
@@ -518,7 +509,6 @@ def test_simultaneous_and_partial_failures_are_listed_per_stage(tmp_path):
     assert "coverage=gaps:2 toc=no_hint" in last_line(log)
 
 
-@live
 def test_a_server_copy_that_differs_is_a_stale_transfer(tmp_path):
     out, log, term = run_job(tmp_path, server_copy=False)
     assert out.returncode == 1 and "result transfer=failed" in log
@@ -544,7 +534,6 @@ def test_interim_result_waits_for_local_writes_unless_one_failed(tmp_path):
     assert nightly.evaluate(stages, gaps, interim=True)["deadlines"] == "failed"
 
 
-@live
 def test_a_second_invocation_does_nothing(tmp_path):
     lock = tmp_path / "home/.academic-writer/courses/term/locks"
     lock.mkdir(parents=True)
@@ -561,7 +550,6 @@ def test_a_second_invocation_does_nothing(tmp_path):
     assert not (tmp_path / "calls").exists()  # no step ran
 
 
-@live
 def test_retry_redoes_only_what_failed_and_only_once(tmp_path):
     run_job(tmp_path, sync_rc=1)
     calls = tmp_path / "calls"
@@ -574,7 +562,6 @@ def test_retry_redoes_only_what_failed_and_only_once(tmp_path):
     assert len(run_job(tmp_path, "--retry")[1]) == size  # nothing to retry
 
 
-@live
 def test_retry_leaves_a_signed_out_night_alone_and_deadlines_only_skips_extras(tmp_path):
     _, log, _ = run_job(tmp_path, watch="echo signed out; exit 1", coverage_rc=1, coverage_out="cohen: not visited by the watch")
     assert len(run_job(tmp_path, "--retry")[1]) == len(log)
@@ -584,7 +571,6 @@ def test_retry_leaves_a_signed_out_night_alone_and_deadlines_only_skips_extras(t
     assert "wispr-scan" not in (tmp_path / "calls").read_text() and "deadlines=ok" in last_line(log)
 
 
-@live
 def test_housekeeping_keeps_one_open_note_in_its_own_section(tmp_path):
     term = tmp_path / "home/.academic-writer/courses/term"
     term.mkdir(parents=True)
@@ -601,7 +587,6 @@ def test_housekeeping_keeps_one_open_note_in_its_own_section(tmp_path):
     assert digest.index("keep") < digest.index("## תחזוקה") < digest.index("ToC audit failed")
 
 
-@live
 def test_a_run_killed_before_the_server_copy_is_retried(tmp_path):
     out, _, term = run_job(tmp_path, sync_body="kill -9 $PPID")
     assert out.returncode != 0
@@ -612,7 +597,6 @@ def test_a_run_killed_before_the_server_copy_is_retried(tmp_path):
     assert state_of(term)["last_run"]["finished"] is True and state_of(term)["last_success"]
 
 
-@live
 def test_a_run_killed_in_the_scan_is_retried(tmp_path):
     run_job(tmp_path)
     term = tmp_path / "home/.academic-writer/courses/term"
@@ -632,7 +616,6 @@ def test_a_run_killed_in_the_scan_is_retried(tmp_path):
     assert state_of(term)["last_run"]["finished"] is True
 
 
-@live
 def test_a_retry_that_meets_a_working_night_leaves_its_record(tmp_path):
     run_job(tmp_path)
     term = tmp_path / "home/.academic-writer/courses/term"
@@ -645,7 +628,6 @@ def test_a_retry_that_meets_a_working_night_leaves_its_record(tmp_path):
     assert state_of(term)["last_run"] == record
 
 
-@live
 def test_a_preflight_failure_marks_the_last_good_data_stale(tmp_path):
     _, before, term = run_job(tmp_path)
     good = state_of(term)
@@ -659,7 +641,6 @@ def test_a_preflight_failure_marks_the_last_good_data_stale(tmp_path):
     assert "אזהרה" in (term / "digest" / "chores.md").read_text()
 
 
-@live
 def test_the_run_lock_stays_with_the_script_and_a_locked_night_is_recorded(tmp_path):
     # something Claude leaves running must not keep the next night out
     out, log, term = run_job(tmp_path, watch="sleep 30 >/dev/null 2>&1 &")
@@ -675,7 +656,6 @@ def test_the_run_lock_stays_with_the_script_and_a_locked_night_is_recorded(tmp_p
     assert last["deadlines"] == "failed" and last["reason"] == "locked"
 
 
-@live
 @pytest.mark.parametrize("left,calendar", [(False, "result calendar=ok"), (True, "result calendar=failed cause=usage-limit")])
 def test_a_calendar_step_that_ends_with_an_error_is_judged_by_the_check(tmp_path, left, calendar):
     seen, scanned = tmp_path / "listed", tmp_path / "scanned"
@@ -687,7 +667,6 @@ def test_a_calendar_step_that_ends_with_an_error_is_judged_by_the_check(tmp_path
     assert out.returncode == (1 if left else 0), out.stderr + log
 
 
-@live
 @pytest.mark.parametrize("mode", [(), ("--deadlines-only",), ("--retry",)])
 def test_a_second_start_leaves_a_working_run_alone_but_marks_a_stuck_one(tmp_path, mode):
     run_job(tmp_path)
@@ -706,7 +685,6 @@ def test_a_second_start_leaves_a_working_run_alone_but_marks_a_stuck_one(tmp_pat
     assert state_of(term)["last_run"]["reason"] == "locked" and "אזהרה" in digest.read_text()
 
 
-@live
 def test_sign_out_words_in_a_scan_that_ended_well_leave_a_gap_a_gap(tmp_path):
     out, log, term = run_job(tmp_path, watch="echo 'no course page looked signed out'", coverage_rc=1,
                              coverage_out="cohen: not visited by the watch")
@@ -733,7 +711,6 @@ def test_a_stale_report_is_not_a_usable_report(tmp_path, line):
     assert nightly._coverage_gaps(log)[1] is False
 
 
-@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
 @pytest.mark.parametrize("gone,code", [(("src/scripts/courses/nightly.py", "tools/toc_audit.py"), 0),
                                        (("src/scripts/courses/refs.py",), 3), (("src/scripts/courses/courses.py",), 3)])
 def test_extract_only_requires_only_the_files_it_uses(tmp_path, gone, code):
@@ -770,7 +747,6 @@ def test_a_run_without_the_extras_keeps_their_cause(tmp_path, capsys, mode):
     assert (last["cause"], last["extras_cause"], last["deadlines_cause"]) == ("none", "none", "none")
 
 
-@live
 def test_a_missed_deadlines_run_keeps_the_cause_of_the_extras(tmp_path):
     _, _, term = run_job(tmp_path, refs_rc=1)
     run_job(tmp_path, "--deadlines-only", env_extra={"ACADEMIC_WRITER_REPO": str(tmp_path / "gone")})
