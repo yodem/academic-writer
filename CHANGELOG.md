@@ -12,6 +12,9 @@ All notable changes to the academic-writer plugin are documented here.
 - **The episode is an MP3 with chapters and show notes.** The show notes give the exact Trove page for each quote.
 - **`--nlm` hands the sources and outline to NotebookLM instead.** Those episodes are marked as not fact-checked.
 - **Setup health checks ffmpeg and the voice engines.** `setup health` gains a row for ffmpeg and one for the voice engines.
+- **Gemini voices every episode, with a free local fallback.** If Gemini fails, English falls back to Kokoro and Hebrew to BlueTTS, both on your own computer. Edge runs only when you ask for it (`--fallback edge`), and `--fallback none` stops instead of falling back.
+### Fixed
+- **Whole-book reads now get every page.** `aw library read --all` and the evidence step stopped after the first ~20 KB of a Trove book (often about 9 pages). They now keep reading until the book ends.
 
 ## [0.24.0] — 2026-11-19
 ### Changed

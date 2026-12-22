@@ -9,7 +9,8 @@ Make a spoken episode from the author's own Trove sources: two hosts in a dialog
 - `--lang he|en`: the language of the episode. Default: `targetLanguage` from `.academic-helper/profile.md`.
 - `--minutes N`: the target length. Default: `podcast.defaultMinutes` in `${CLAUDE_PLUGIN_ROOT}/thresholds.json`.
 - `--format dialogue|lecture`: default `dialogue`. For `lecture`, ask with AskUserQuestion: "One lecturer" or "A lecturer and a student" (`lectureStyle` `solo` or `student`).
-- `--backend gemini|bluetts|edge|kokoro`: the voice engine. Default: see Engine choice.
+- `--backend gemini|bluetts|edge|kokoro`: the voice engine. Default: `gemini`, see Engine choice.
+- `--fallback bluetts|kokoro|edge|none`: the voice that covers a part Gemini fails on. Default: see Engine choice.
 - `--final`: the final, best-quality render. Without it the render is a draft.
 - `--nlm`: use NotebookLM instead of the plugin's own voices (see the end).
 
@@ -21,9 +22,12 @@ If `--nlm` is given, take the NotebookLM route and nothing else from this sectio
 
 ## Engine choice
 
-1. Read `.academic-helper/profile.md`. If it has a `## Podcast` section with a ```json block, such as `{"draftBackend": "bluetts", "finalBackend": "gemini"}`, those names are the author's standing choice.
-2. Pick the engine in this order: `--backend` if given, else the profile's `finalBackend` (with `--final`) or `draftBackend` (without), else the default: `gemini` with `--final`, `bluetts` for a draft, and `edge` when BlueTTS is not installed. Kokoro is for English only: use it only when the author or the profile names it, and never for a Hebrew episode.
-3. Cloud notice. Before any Gemini or Edge render, say one line to the author. Gemini: "Gemini sends the episode text to Google, and Google's free tier may use it for training." Edge: "Edge sends the episode text to Microsoft." BlueTTS and Kokoro run on this computer and need no notice.
+Gemini speaks every episode by default, drafts and finals alike (`--final` only means the best quality). If Gemini fails on a part, a free voice on this computer covers that part, chosen by language.
+
+1. Read `.academic-helper/profile.md`. If it has a `## Podcast` section with a ```json block, such as `{"fallback": {"he": "bluetts", "en": "kokoro"}}`, those names are the author's standing choice. `fallback` is one name or a name per language.
+2. Pick the engine: `--backend` if given, else `gemini`. Pick the fallback in this order: `--fallback` if given, else the profile's `fallback`, else the plugin's default for the episode's language: Kokoro for English, BlueTTS for Hebrew. Kokoro speaks English only, so a Hebrew episode never gets it; the render uses BlueTTS and says so in one line.
+3. Edge is used only when the author asks for it (`--fallback edge`). Tell them first: "Edge sends the episode text to Microsoft, and it is an unofficial service that can stop working or close a long run." `--fallback none` stops at the first part Gemini cannot speak, with a message, instead of using another voice.
+4. Cloud notice. Before any Gemini or Edge render, say one line to the author. Gemini: "Gemini sends the episode text to Google, and Google's free tier may use it for training." Edge: "Edge sends the episode text to Microsoft." BlueTTS and Kokoro run on this computer and need no notice.
 
 ## Install and tools
 
@@ -32,7 +36,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/setup_ch
 ```
 
 - `ffmpeg`: look at the `ffmpeg` row. If it is not found, stop and give the author the fix line from that row for their computer (macOS `brew install ffmpeg`, Windows `winget install ffmpeg`, Linux `sudo apt install ffmpeg`), then ask them to run the command again. Nothing else is made without it.
-- Engine: look at the `podcast-<engine>` row for the chosen engine. If it is not installed, tell the author in one sentence what will be downloaded (a voice engine kept in the plugin's own data folder), then ask with AskUserQuestion ("Install the <engine> voice now?" with "Yes, install it" and "No, pick another engine"). Never install without a yes. On yes:
+- Engine: look at the `podcast-<engine>` row for the chosen engine, and also for the fallback engine (unless it is `none`). Gemini needs no install, only a Google key. For each one that is not installed, tell the author in one sentence what will be downloaded (a voice engine kept in the plugin's own data folder), then ask with AskUserQuestion ("Install the <engine> voice now?" with "Yes, install it" and "No, pick another engine"). Never install without a yes. If they say no to the fallback, offer `--fallback none` (stop instead of switching voices). On yes:
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/install.py" <engine> --yes --data-dir "${CLAUDE_PLUGIN_DATA}"
@@ -120,14 +124,16 @@ Exit 0 means no claim turn changed. Exit 1 means one did: restore the claim turn
 ## Step 7: Render
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/render.py" "podcasts/<slug>/episode.json" --backend <engine> --out "podcasts/<slug>" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" [--final]
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/render.py" "podcasts/<slug>/episode.json" --backend <engine> [--fallback <bluetts|kokoro|edge|none>] --profile ".academic-helper/profile.md" --out "podcasts/<slug>" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" [--final]
 ```
 
 Say the cloud notice from Engine choice first, if it applies. Exit codes:
 
 - `0`: done.
 - `2`: the audit gate refused (some turn, of any kind, is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.
-- Anything else: report the message in plain words and offer to try another engine.
+- Anything else: report the message in plain words and offer to try another engine. If the message says a part failed and the fallback is off or not installed, offer to install the fallback voice or to run with `--fallback`.
+
+After a `0`, if the result line lists `fallbackChunks`, tell the author which parts a fallback voice spoke, so they know which parts sound different.
 
 When the render is done, fill the exact Trove pages into the show notes. The script writes `id:page` for each quote, or a flag where it could not find the page:
 

@@ -1,8 +1,8 @@
 """Gemini speech backend (cloud). One multi-speaker request per chunk, run by workers/gemini_worker.py.
 
 Gemini returns one audio for the whole chunk, so per-turn durations are an estimate: the chunk's length
-split by word count (see the worker). One retry on failure; then render.py may switch to BlueTTS if it is
-installed (the ``fallback`` attribute).
+split by word count (see the worker). One retry on failure; then render.py may hand the chunk to the fallback
+engine it resolved (flag, profile, thresholds podcast.fallback), if that engine is installed.
 """
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ class Backend(wcommon.EngineBackend):
     label = "Gemini"
     cloud = True
     service = "Google (Gemini)"
-    fallback = "bluetts"
     worker = "gemini_worker.py"
     error = BackendError
 

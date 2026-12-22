@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Render a podcast episode: audit gate, chunk, speak, assemble, write MP3 and show notes.
 
-Usage: render.py <episode.json> --backend <name> --out <dir> [--final] [--thresholds path] [--evidence path]
+Usage: render.py <episode.json> --out <dir> [--backend gemini] [--fallback bluetts|kokoro|edge|none]
+                 [--profile path] [--final] [--thresholds path] [--evidence path]
 
 Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments).
 The gate has no bypass: every turn, claim or not, must have audit.status "pass".
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -78,8 +80,10 @@ def validate(episode: Dict[str, Any]) -> None:
 
 
 class Spoken(List[int]):
-    """Per-turn durations in ms, plus how far they can be trusted: ``timing`` is the engine's ``turn_timing``."""
+    """Per-turn durations in ms, plus how far they can be trusted: ``timing`` is the engine's ``turn_timing``.
+    ``fallback`` holds the label of the fallback engine when it spoke this chunk instead of the first choice."""
     timing = "exact"
+    fallback = ""
 
 
 def _spoken(durations: List[int], engine: Any) -> "Spoken":
@@ -90,31 +94,80 @@ def _spoken(durations: List[int], engine: Any) -> "Spoken":
 
 def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str], wav: str, rate: int,
                 episode: Dict[str, Any], th: Dict[str, Any], language: str,
-                fallbacks: Dict[str, Any]) -> "Spoken":
-    """Render one chunk; when the backend fails and names a ``fallback`` engine that is installed, render this
-    chunk with that engine instead and say so in one plain line."""
+                fallbacks: Dict[str, Any], fallback: Optional[str] = None, label: str = "") -> "Spoken":
+    """Render one chunk; when the backend fails and ``fallback`` names an installed engine, render this chunk with
+    that engine instead and say so in one plain line. ``fallback`` None means no fallback was asked for;
+    "none" means the author wants a stop instead. ``label`` names the chunk in messages."""
     try:
         return _spoken(backend.render_chunk(turns, voices, wav, rate), backend)
     except backends.BackendError as exc:
-        name = getattr(backend, "fallback", None)
-        if not name:
+        reason = str(exc).rstrip(".")
+        if not fallback:
             raise RenderError(str(exc))
-        if name not in fallbacks:
+        where = (" on \"%s\"" % label) if label else ""
+        if fallback == "none":
+            raise RenderError("%s failed%s (%s). No other voice was used because the fallback is off. Run again "
+                              "with --fallback bluetts, kokoro or edge to let another voice cover the part."
+                              % (backend.label, where, reason))
+        if fallback not in fallbacks:
             try:
-                fb = backends.get(name, th, language)
-                fallbacks[name] = (fb, fb.voices(episode)) if fb.installed() else None
+                fb = backends.get(fallback, th, language)
+                fallbacks[fallback] = (fb, fb.voices(episode)) if fb.installed() else None
             except backends.BackendError:
-                fallbacks[name] = None
-        entry = fallbacks[name]
+                fallbacks[fallback] = None
+        entry = fallbacks[fallback]
         if entry is None:
-            raise RenderError(str(exc))
+            raise RenderError("%s failed%s (%s), and the fallback voice %s is not installed. Install it with "
+                              "install.py %s (the podcast step asks first), or run with --fallback none to stop "
+                              "at the first failure instead."
+                              % (backend.label, where, reason, fallback, fallback))
         fb, fb_voices = entry
-        print("%s failed (%s); using %s for this part." % (backend.label, str(exc).rstrip("."), fb.label),
-              file=sys.stderr)
+        print("%s failed (%s); using %s for this part." % (backend.label, reason, fb.label), file=sys.stderr)
         try:
-            return _spoken(fb.render_chunk(turns, fb_voices, wav, rate), fb)
+            out = _spoken(fb.render_chunk(turns, fb_voices, wav, rate), fb)
         except backends.BackendError as exc2:
             raise RenderError(str(exc2))
+        out.fallback = fb.label
+        return out
+
+
+FALLBACK_NAMES = ("bluetts", "kokoro", "edge", "none")
+
+
+def profile_fallback(path: Optional[str], language: str) -> Optional[str]:
+    """The author's standing ``fallback`` from the ``## Podcast`` json block of profile.md: a name, or a
+    {language: name} map. None when the file, the block or the key is missing, unreadable or not a known name."""
+    if not path:
+        return None
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    m = re.search(r"^##[ \t]+Podcast[ \t]*$(.*?)(?=^##[ \t]|\Z)", text, re.M | re.S)
+    if not m:
+        return None
+    block = re.search(r"```json[ \t]*\r?\n(.*?)```", m.group(1), re.S)
+    if not block:
+        return None
+    try:
+        value = json.loads(block.group(1)).get("fallback")
+    except (ValueError, AttributeError):
+        return None
+    if isinstance(value, dict):
+        value = value.get(language)
+    return value if isinstance(value, str) and value in FALLBACK_NAMES else None
+
+
+def resolve_fallback(flag: Optional[str], profile: Optional[str], th: Dict[str, Any], language: str) -> str:
+    """The fallback engine name, in order: the flag, the profile, thresholds podcast.fallback[language].
+    Kokoro never speaks Hebrew: that becomes BlueTTS, with one line saying so."""
+    name = flag or profile_fallback(profile, language)
+    if not name:
+        name = str((th.get("fallback") or {}).get(language) or "none")
+    if name == "kokoro" and language != "en":
+        print("Kokoro speaks English only, so BlueTTS is the fallback voice for this episode.", file=sys.stderr)
+        name = "bluetts"
+    return name
 
 
 def mmss(ms: int) -> str:
@@ -190,16 +243,31 @@ def run(args: argparse.Namespace) -> int:
         chunks = chunking.chunk(episode, max_s, wpm,
                                 one_segment_per_chunk=getattr(backend, "turn_timing", "exact") == "chunk")
         voices = backend.voices(episode)
+        fallback: Optional[str] = None
+        if getattr(backend, "cloud", False):  # a local engine that fails is reported as it is
+            fallback = resolve_fallback(getattr(args, "fallback", None), getattr(args, "profile", None), th, language)
+            if fallback == backend.name:
+                fallback = None
+        titles = {str(s.get("id")): str(s.get("title", s.get("id"))) for s in episode["segments"]}
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         rendered: List[Dict[str, Any]] = []
         fallbacks: Dict[str, Any] = {}
+        fallback_chunks: List[str] = []
+        fallback_label = ""
         with tempfile.TemporaryDirectory(dir=str(out)) as td:
             for i, ch in enumerate(chunks):
                 wav = Path(td) / ("chunk-%03d.wav" % i)
                 turns = [t for _, t in ch]
+                names: List[str] = []
+                for sid, _ in ch:
+                    if titles.get(str(sid), str(sid)) not in names:
+                        names.append(titles.get(str(sid), str(sid)))
                 durations = speak_chunk(backend, turns, voices, str(wav), int(th["sampleRate"]),
-                                        episode, th, language, fallbacks)
+                                        episode, th, language, fallbacks, fallback, "; ".join(names))
+                if durations.fallback:
+                    fallback_label = durations.fallback
+                    fallback_chunks += [n for n in names if n not in fallback_chunks]
                 rendered.append({"wav": str(wav), "turns": ch, "durationsMs": durations,
                                  "timing": durations.timing})
             mp3 = out / "episode.mp3"
@@ -211,8 +279,11 @@ def run(args: argparse.Namespace) -> int:
         if args.evidence:
             evidence = json.loads(Path(args.evidence).read_text(encoding="utf-8"))
         (out / "show-notes.md").write_text(show_notes(episode, chapters, evidence), encoding="utf-8")
+        if fallback_chunks:
+            print("%s spoke these parts instead of %s: %s." % (fallback_label, backend.label,
+                                                               ", ".join(fallback_chunks)), file=sys.stderr)
         print(json.dumps({"mp3": str(mp3), "seconds": round(result["seconds"], 2), "chunks": len(chunks),
-                          "backend": args.backend}))
+                          "backend": args.backend, "fallbackChunks": fallback_chunks}, ensure_ascii=False))
         return 0
     except (RenderError, assemble.AssembleError) as exc:
         print(str(exc), file=sys.stderr)
@@ -225,7 +296,12 @@ def run(args: argparse.Namespace) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Render a podcast episode to MP3 (audit gate first).")
     ap.add_argument("episode", help="episode JSON")
-    ap.add_argument("--backend", required=True, help="speech backend: %s" % ", ".join(backends.KNOWN))
+    ap.add_argument("--backend", default="gemini", help="speech backend (default gemini): %s"
+                    % ", ".join(backends.KNOWN))
+    ap.add_argument("--fallback", choices=FALLBACK_NAMES,
+                    help="voice for a part the first engine fails on; none stops instead. Default: the profile, "
+                         "then thresholds podcast.fallback for the language")
+    ap.add_argument("--profile", help=".academic-helper/profile.md, read for its ## Podcast fallback setting")
     ap.add_argument("--out", required=True, help="output folder")
     ap.add_argument("--final", action="store_true", help="final render (the audit gate still applies)")
     ap.add_argument("--thresholds", help="thresholds.json to use instead of the bundled one")
