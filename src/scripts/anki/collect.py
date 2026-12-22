@@ -3,6 +3,8 @@
 
     collect.py status <course> [--term T] [--data-dir D] [--project-dir P]
     collect.py lesson <course> --lesson N [--split PARA:SENTENCE]... [--join PARA]...
+    collect.py sentences <course> --lesson N [--out PATH]
+    collect.py topics <course> --lesson N --starts FILE|-
 
 Paragraphs come from the Trove page text; the reading's PDF, when there is one and PyMuPDF is installed, says
 where they break. --split and --join answer the pack's uncertainBreaks and are remembered in breaks-<n>.json.
@@ -441,6 +443,46 @@ def unclear_words(sentences: List[str], other: List[str]) -> list:
     return out
 
 
+def _pack_with_lecture(folder: Path, number: int) -> dict:
+    pack = deck.load(folder, "pack", number)
+    if not pack or not (pack.get("lecture") or {}).get("sentences"):
+        raise deck.DeckError(f"lesson {number} has no collected lecture; run collect.py lesson first")
+    return pack
+
+
+def numbered_sentences(folder: Path, number: int) -> str:
+    sentences = _pack_with_lecture(folder, number)["lecture"]["sentences"]
+    return "".join(f"{n}\t{sentence}\n" for n, sentence in enumerate(sentences, 1))
+
+
+def mark_topics(folder: Path, number: int, source: str) -> dict:
+    """Save the topics named by a [{"start": n, "title": "..."}] file, or stdin for "-"."""
+    try:
+        rows = json.loads(sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise deck.DeckError(f"cannot read the topic starts: {exc}")
+    if not isinstance(rows, list) or not rows or not all(
+            isinstance(r, dict) and type(r.get("start")) is int and isinstance(r.get("title"), str)
+            and r["title"].strip() for r in rows):
+        raise deck.DeckError('topic starts must be a list of {"start": number, "title": "text"}')
+    pack = _pack_with_lecture(folder, number)
+    course_map = deck.load(folder, "course")
+    if course_map is None:
+        raise deck.DeckError(f"no course map: {folder / 'course.json'}")
+    corrections = deck.lesson_of(course_map, number).get("nameCorrections", [])
+    starts = [r["start"] for r in rows]
+    topics = topics_from_starts(pack["lecture"], starts, corrections, [r["title"].strip() for r in rows])
+    pack["lecture"]["topics"] = topics
+    deck.pack_index(pack)
+    deck.save(folder, "pack", pack, number)
+    limits = deck.thresholds()
+    low, high = limits["lectureTopicMinWords"], limits["lectureTopicMaxWords"]
+    listed = [{"id": t["id"], "title": t["title"], "start": start, "words": len(t["text"].split())}
+              for t, start in zip(topics, starts)]
+    return {"topics": listed, "notes": [f"{t['id']} has {t['words']} words, outside {low}-{high}"
+                                        for t in listed if not low <= t["words"] <= high]}
+
+
 # --- gathering -------------------------------------------------------------------------------------
 
 def _numbers(spec: str) -> List[int]:
@@ -625,19 +667,36 @@ def gather(folder: Path, slug: str, number: int, project: Path, runner: Callable
 def main(argv: Optional[List[str]] = None, runner: Callable[..., Any] = subprocess.run) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("status", "lesson"):
-        command = sub.add_parser(name)
+    commands = {}
+    for name in ("status", "lesson", "sentences", "topics"):
+        command = commands[name] = sub.add_parser(name)
         command.add_argument("course")
         command.add_argument("--project-dir", help="the folder a reading's relative pdf path starts from "
                                                    "(defaults to CLAUDE_PROJECT_DIR, then the current folder)")
         deck.add_registry_args(command)
-    command.add_argument("--lesson", type=int, required=True)
+        if name != "status":
+            command.add_argument("--lesson", type=int, required=True)
+    commands["sentences"].add_argument("--out", help="write the sentences to this file instead of printing them")
+    commands["topics"].add_argument("--starts", required=True, metavar="FILE|-")
+    command = commands["lesson"]
     command.add_argument("--split", action="append", default=[], metavar="PARA:SENTENCE")
     command.add_argument("--join", action="append", default=[], metavar="PARA")
     args = parser.parse_args(argv)
     try:
         folder = deck.find_course_dir(args.course, args.term, args.data_dir)
-        if args.command == "status":
+        if args.command == "sentences":
+            listing = numbered_sentences(folder, args.lesson)
+            if not args.out:
+                sys.stdout.write(listing)
+                return 0
+            try:
+                Path(args.out).write_text(listing, encoding="utf-8")
+            except OSError as exc:
+                raise deck.DeckError(f"cannot write {args.out}: {exc}")
+            return 0
+        if args.command == "topics":
+            report = mark_topics(folder, args.lesson, args.starts)
+        elif args.command == "status":
             report = status(folder, args.course, runner)
         else:
             project = Path(args.project_dir or os.environ.get("CLAUDE_PROJECT_DIR") or ".")

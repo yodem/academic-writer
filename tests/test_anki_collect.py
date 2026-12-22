@@ -1,4 +1,5 @@
 import ast
+import io
 import json
 import random
 import re
@@ -267,3 +268,31 @@ def test_real_pdf_layout(tmp_path):
 
 def test_script_parses_as_python_39():
     ast.parse((ROOT / "src/scripts/anki/collect.py").read_text(encoding="utf-8"), feature_version=(3, 9))
+
+
+def test_sentences_and_topics_commands(course, capsys, tmp_path, monkeypatch):
+    args = ["river-ethics", "--lesson", "1", "--term", "t1"]
+    cli(course, capsys, "lesson", "river-ethics", "--lesson", "1")
+    sentences = deck.load(course["folder"], "pack", 1)["lecture"]["sentences"]
+    assert collect.main(["sentences"] + args) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{n}\t{s}" for n, s in enumerate(sentences, 1)]
+    out = tmp_path / "s.tsv"
+    assert collect.main(["sentences"] + args + ["--out", str(out)]) == 0
+    assert capsys.readouterr().out == "" and out.read_text(encoding="utf-8").startswith("1\t")
+
+    starts = tmp_path / "starts.json"
+    starts.write_text(json.dumps([{"start": 1, "title": "מקור"}, {"start": 3, "title": "תשובה"}]), encoding="utf-8")
+    assert collect.main(["topics"] + args + ["--starts", str(starts)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [(t["id"], t["title"], t["start"]) for t in report["topics"]] == [("l1", "מקור", 1), ("l2", "תשובה", 3)]
+    assert all(t["words"] > 0 for t in report["topics"]) and len(report["notes"]) == 2
+    saved = deck.path_for(course["folder"], "pack", 1).read_bytes()
+    assert [t["title"] for t in deck.load(course["folder"], "pack", 1)["lecture"]["topics"]] == ["מקור", "תשובה"]
+
+    for bad in ("not json", "{}", "[]", '[{"start": 1}]', '[{"start": 1, "title": " "}]',
+                '[{"start": 2, "title": "a"}]', '[{"start": true, "title": "a"}]', '[{"start": "1", "title": "a"}]'):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(bad))
+        assert collect.main(["topics"] + args + ["--starts", "-"]) == 2, bad
+        assert capsys.readouterr().err.startswith("error: "), bad
+    assert collect.main(["topics"] + args + ["--starts", str(tmp_path / "none.json")]) == 2
+    assert deck.path_for(course["folder"], "pack", 1).read_bytes() == saved
