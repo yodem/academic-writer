@@ -78,12 +78,12 @@
     "lowResDpi": 100,
     "claudeModel": "claude-opus-5-5",
     "geminiConfirmPages": 20,
-    "geminiUsdPerPage": 0.004,
+    "geminiTokensPerPage": { "in": 1400, "out": 800 },
     "freeAgreeMin": 0.98,
     "shortAnswerRatio": 0.8,
     "shortAnswerMinChars": 200,
     "inlineSizeLimitBytes": 20971520,
-    "_comment": "Cost policy (Yotam 2026-11-16: money first; measured 2026-11-16 on 12 Hebrew book pages of one scan, one page per call, same plain prompt as Claude): the paid Gemini fallback is gemini-3.8-flash with the least thinking it accepts (models.ocr.thinking_budget 0 -> thinkingLevel low; it reported 0 thinking tokens): median 0.25% letter difference from Opus, glossary columns kept in order, about $0.004 a page at the 2026 introductory price ($0.75/$3.75 per 1M), about $0.007 from 2027-01-01. gemini-2.5-flash with thinkingBudget 0 cost about $0.002 a page but differed from Opus by a median 1.2% and scrambled two-column glossary order, so it was not chosen. geminiConfirmPages caps Gemini pages per --run id (cumulative, read from the run ledger); pages past it come back blank as 'needs approval' and aw ocr exits 4 unless --confirm-cost; geminiUsdPerPage only feeds that estimate. --gemini-model/--claude-model (a stronger reader for named pages) also need --confirm-cost; nothing escalates on its own. claudeModel is the Claude reader, on the author's subscription (no per-page money): Opus, because in the 2026-10-20 bake-off Sonnet 5.5 tied it but answered 2 of 59 pages with a summary, and each such page would fall back to paid Gemini; Haiku 5.5 was 1.4 points worse on poor scans. geminiBatchSize is 1 (six-page batches dropped passages, 2026-10-16). lowResDpi is 100: below it Gemini read Hebrew more accurately than Claude. freeAgreeMin: for an additional source only (--source additional; required readings never use free readers, user rule 2026-10-20), a free reading is kept when Surya and Tesseract agree at this letters-only similarity. A Claude answer whose letters are under shortAnswerRatio of Tesseract's reading goes to Gemini (every real answer was at least 0.9, every soft refusal under 0.35); pages whose Tesseract reading has under shortAnswerMinChars letters skip that check. perCallPageCap bounds pages per aw ocr invocation; pages over inlineSizeLimitBytes fail with a named error."
+    "_comment": "Cost policy (Yotam 2026-11-16: money first; measured 2026-11-16 on 12 Hebrew book pages of one scan, one page per call, same plain prompt as Claude): the paid Gemini fallback is gemini-3.8-flash with the least thinking it accepts (models.ocr.thinking_budget 0 -> thinkingLevel low; it reported 0 thinking tokens): median 0.25% letter difference from Opus, glossary columns kept in order, about $0.004 a page at the 2026 introductory price ($0.75/$3.75 per 1M), about $0.007 from 2027-01-01. gemini-2.5-flash with thinkingBudget 0 cost about $0.002 a page but differed from Opus by a median 1.2% and scrambled two-column glossary order, so it was not chosen. geminiConfirmPages caps Gemini pages per --run id (cumulative, read from the run ledger); pages past it come back blank as 'needs approval' and aw ocr exits 4 unless --confirm-cost; The dollar figure is only an estimate: the mean token usage of the Gemini OCR pages this run has already measured, priced from the prices block, or geminiTokensPerPage (chosen to reproduce the measured $0.004 a page at the 2026 price, not itself a token count that was recorded) before the run has any. --gemini-model/--claude-model (a stronger reader for named pages) also need --confirm-cost; nothing escalates on its own. claudeModel is the Claude reader, on the author's subscription (no per-page money): Opus, because in the 2026-10-20 bake-off Sonnet 5.5 tied it but answered 2 of 59 pages with a summary, and each such page would fall back to paid Gemini; Haiku 5.5 was 1.4 points worse on poor scans. geminiBatchSize is 1 (six-page batches dropped passages, 2026-10-16). lowResDpi is 100: below it Gemini read Hebrew more accurately than Claude. freeAgreeMin: for an additional source only (--source additional; required readings never use free readers, user rule 2026-10-20), a free reading is kept when Surya and Tesseract agree at this letters-only similarity. A Claude answer whose letters are under shortAnswerRatio of Tesseract's reading goes to Gemini (every real answer was at least 0.9, every soft refusal under 0.35); pages whose Tesseract reading has under shortAnswerMinChars letters skip that check. perCallPageCap bounds pages per aw ocr invocation; pages over inlineSizeLimitBytes fail with a named error."
   },
   "citationFloor": {
     "minSecondaryPer1000Words": 4.0,
@@ -175,6 +175,21 @@
       "concurrency": 1,
       "piModel": "openrouter/z-ai/glm-5.3"
     }
+  },
+  "prices": {
+    "_comment": "Gemini standard paid tier, USD per million tokens (output includes thinking), read from https://ai.google.dev/gemini-api/docs/pricing on 2026-12-22. A row applies from its UTC date until the next one. gemini-3.1-pro-preview uses its higher (over 200k prompt tokens) tier so a reservation is never too low. A model with no row here is refused.",
+    "gemini-3.8-flash": [
+      { "from": "2026-01-01", "inputUsdPerMTok": 0.75, "outputUsdPerMTok": 3.75 },
+      { "from": "2027-01-01", "inputUsdPerMTok": 1.5, "outputUsdPerMTok": 7.5 }
+    ],
+    "gemini-3.1-pro-preview": [
+      { "from": "2026-01-01", "inputUsdPerMTok": 4.0, "outputUsdPerMTok": 18.0 }
+    ]
+  },
+  "reservation": {
+    "maxImageTokens": 2240,
+    "requestOverheadTokens": 256,
+    "_comment": "Before a Gemini request its largest possible charge is set aside: input as one token per UTF-8 byte of text (an upper bound), maxImageTokens per image, and the step's maxOutputTokens (which covers thinking) at the output price. The returned usage then replaces it; with no usage the reservation stays."
   },
   "budget": {
     "proofread": {

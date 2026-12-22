@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { allowedEnv } from './library/backends.ts';
 import { pythonEnv, pythonInvocation } from './python.ts';
 import { callGemini, type ImagePart } from './gemini.ts';
-import { AwError, Budget, budgetFor } from './ledger.ts';
+import { AwError, Budget, budgetFor, usdFor } from './ledger.ts';
+import { routeFor } from './routing.ts';
 import { projectDir } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
@@ -41,22 +42,31 @@ export function countGeminiOcr(runId: string): number {
 /** Record the pages of one Gemini request before it is sent. */
 function reserve(runId: string, pages: number[]): void { mkdirSync(dirname(reserveFile(runId)), { recursive: true }); appendFileSync(reserveFile(runId), `${JSON.stringify({ ts: new Date().toISOString(), pid: process.pid, pages: pages.length, page_numbers: pages })}\n`); }
 /** One cost gate for every Gemini OCR path: cumulative per run id (ledger rows plus calls made now), lifted by --confirm-cost. */
-export type Gate = { used: number; cap: number; confirm: boolean; held: number };
+export type Gate = { used: number; cap: number; confirm: boolean; held: number; runId: string; model: string };
 /** A run id names a folder under .academic-helper/runs: no path separators, no '..', not absolute. */
 function checkRunId(runId: string): void {
   if (!runId || isAbsolute(runId) || /[\\/]/.test(runId) || runId.includes('..')) throw new AwError('ERROR', 'ocr', `invalid --run id: ${runId}`);
 }
-export function makeGate(options: Pick<OcrOptions, 'runId' | 'confirmCost'>): Gate {
+export function makeGate(options: Pick<OcrOptions, 'runId' | 'confirmCost' | 'geminiModel'>): Gate {
   const env = (process.env.AW_OCR_GEMINI_CAP ?? '').trim();
   // the env var can only lower the cap (tests, the live check); raising it needs --confirm-cost
   const cap = /^\d+$/.test(env) ? Math.min(Number(env), cfg.geminiConfirmPages) : cfg.geminiConfirmPages;
   checkRunId(options.runId);
-  return { used: countGeminiOcr(options.runId), cap, confirm: options.confirmCost === true, held: 0 };
+  return { used: countGeminiOcr(options.runId), cap, confirm: options.confirmCost === true, held: 0, runId: options.runId, model: options.geminiModel ?? routeFor('ocr').model };
 }
 function heldPage(page_number: number, gate: Gate): Page { gate.held += 1; return { page_number, text: '', is_born_digital: false, confidence: 'low', notes: `${HELD}, __N__ pages, est. $__USD__; rerun with --confirm-cost` }; }
+/** Estimated dollars for one Gemini page: the mean usage this run has measured, else the assumed tokens per page. */
+function estimateUsdPerPage(runId: string, model: string): number {
+  const file = join(projectDir(), '.academic-helper', 'runs', runId, 'usage.jsonl');
+  const rows = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { step: string; provider: string; model: string; input_tokens: number; output_tokens: number }) : [];
+  const measured = rows.filter((r) => r.step === 'ocr' && r.provider === 'gemini' && r.model === model && r.input_tokens > 0 && r.output_tokens > 0);
+  const mean = (pick: (r: (typeof measured)[number]) => number): number => measured.reduce((sum, r) => sum + pick(r), 0) / measured.length;
+  const usage = measured.length ? { in: mean((r) => r.input_tokens) / cfg.geminiBatchSize, out: mean((r) => r.output_tokens) / cfg.geminiBatchSize } : cfg.geminiTokensPerPage;
+  return usdFor(model, usage);
+}
 /** Fills the page count and dollar estimate into held pages once the run knows how many there are. */
 function finishHeld(pages: Page[], gate: Gate): void {
-  for (const p of pages) if (p.notes?.startsWith(HELD)) p.notes = p.notes.replace('__N__', String(gate.held)).replace('__USD__', (Math.ceil(gate.held * cfg.geminiUsdPerPage * 100) / 100).toFixed(2));
+  for (const p of pages) if (p.notes?.startsWith(HELD)) p.notes = p.notes.replace('__N__', String(gate.held)).replace('__USD__', (Math.ceil(gate.held * estimateUsdPerPage(gate.runId, gate.model) * 100) / 100).toFixed(2));
 }
 export function summarize(pages: Page[]): { needs_approval: number[]; escalation_candidates: number[] } {
   return { needs_approval: pages.filter((p) => p.notes?.startsWith(HELD)).map((p) => p.page_number), escalation_candidates: pages.filter((p) => p.confidence === 'low' && p.text.trim() && !p.notes?.startsWith(HELD)).map((p) => p.page_number) };

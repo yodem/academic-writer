@@ -65,8 +65,8 @@ test('gemini omits thinkingConfig for a Pro override', async () => {
   const { thinkingConfigFor } = await import('../src/gemini.ts');
   let seen: { model: string; thinking_budget?: number } | undefined;
   __setTransport(async (r) => { seen = r; return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
-  await callGemini({ step: 'ocr', system: '', parts: ['x'], runId: 'think-pro', model: 'gemini-2.5-pro' });
-  assert.equal(seen?.model, 'gemini-2.5-pro');
-  assert.deepEqual(thinkingConfigFor(seen!.model, seen!.thinking_budget), {});
+  await callGemini({ step: 'ocr', system: '', parts: ['x'], runId: 'think-pro', model: 'gemini-3.1-pro-preview' });
+  assert.equal(seen?.model, 'gemini-3.1-pro-preview');
+  assert.deepEqual(thinkingConfigFor('gemini-2.5-pro', seen!.thinking_budget), {});
   assert.deepEqual(thinkingConfigFor('gemini-3.8-flash', undefined), {});
 });

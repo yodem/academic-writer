@@ -1,4 +1,5 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmdirSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { dataDir, projectDir } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
@@ -10,26 +11,107 @@ export class AwError extends Error {
   constructor(code: 'ERROR' | 'CAP_REACHED', step: string, reason: string) { super(`${code} ${step}: ${reason}`); this.code = code; this.step = step; }
 }
 export type LedgerRow = { run_id: string; step: string; provider: string; model: string; input_tokens: number; output_tokens: number; cost_usd: number | null; latency_ms: number; exit: 'OK' | 'ERROR' | 'CAP_REACHED'; same_family: boolean };
+function runDir(runId: string): string { return join(projectDir(), '.academic-helper', 'runs', runId); }
 export function appendLedger(row: LedgerRow): void {
   dataDir();
-  const dir = join(projectDir(), '.academic-helper', 'runs', row.run_id);
+  const dir = runDir(row.run_id);
   mkdirSync(dir, { recursive: true });
   appendFileSync(join(dir, 'usage.jsonl'), `${JSON.stringify(row)}\n`, 'utf8');
 }
+
+type Price = { from: string; inputUsdPerMTok: number; outputUsdPerMTok: number };
+const prices = thresholds.prices as unknown as Record<string, Price[] | string>;
+/** Dollars for a usage on a date (YYYY-MM-DD, default today UTC). A model with no price is an error, never 0. */
+export function usdFor(model: string, usage: Usage, date: string = new Date().toISOString().slice(0, 10)): number {
+  const rows = model.startsWith('_') ? undefined : prices[model];
+  const row = Array.isArray(rows) ? rows.filter((r) => r.from <= date).sort((a, b) => a.from.localeCompare(b.from)).pop() : undefined;
+  if (!row) throw new AwError('ERROR', 'price', `no price for model ${model} on ${date}; priced models: ${Object.keys(prices).filter((k) => !k.startsWith('_')).join(', ')} (add a row under prices in thresholds.json)`);
+  return (usage.in * row.inputUsdPerMTok + usage.out * row.outputUsdPerMTok) / 1_000_000;
+}
+
+export type Pipeline = keyof typeof thresholds.budget;
+export function pipelineFor(step: string): Pipeline {
+  if (step.startsWith('proofread.')) return 'proofread';
+  if (step === 'voice.moves') return 'voiceMoves';
+  if (step === 'revise.classify') return 'revise';
+  return 'write';
+}
+/** proofread and write add up over every command of a run id; the one-call budgets reuse fixed run ids, so they count one command only. */
+const CUMULATIVE: Pipeline[] = ['proofread', 'write'];
+
+type Charge = { id: string; pipeline: Pipeline; usd: number };
+function jsonLines<T>(path: string): T[] {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8').split('\n').flatMap((line) => { try { return line ? [JSON.parse(line) as T] : []; } catch { return []; } });
+}
+/** What a run has spent or set aside: the last charge of each request, plus Gemini ledger rows that carry no cost (written before costs were recorded, or by a rolled-back version). */
+function spentUsd(runId: string, pipeline: Pipeline): number {
+  const charges = new Map<string, number>();
+  for (const c of jsonLines<Charge>(join(runDir(runId), 'charges.jsonl'))) if (c.pipeline === pipeline) charges.set(c.id, c.usd);
+  let total = [...charges.values()].reduce((a, b) => a + b, 0);
+  for (const row of jsonLines<LedgerRow>(join(runDir(runId), 'usage.jsonl'))) {
+    if (row.provider === 'gemini' && row.cost_usd === null && pipelineFor(row.step) === pipeline) total += usdFor(row.model, { in: row.input_tokens, out: row.output_tokens });
+  }
+  return total;
+}
+/** One writer at a time per run, across processes too. */
+function withRunLock<T>(runId: string, work: () => T): T {
+  const lock = join(runDir(runId), 'charges.lock');
+  mkdirSync(runDir(runId), { recursive: true });
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try { mkdirSync(lock); break; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      // the lock is held for milliseconds; an old one was left by a killed process
+      try { if (Date.now() - statSync(lock).mtimeMs > 5_000) rmdirSync(lock); } catch { /* released meanwhile */ }
+      if (Date.now() > deadline) throw new AwError('ERROR', 'budget', `cannot lock the charges of run ${runId}: remove ${lock}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try { return work(); } finally { rmdirSync(lock); }
+}
+
+export type Reservation = { usd: number; settle(actualUsd: number): void };
 export class Budget {
   private tokens = 0;
   private usd = 0;
+  private readonly held = new Map<string, number>();
   private readonly runId: string;
   private readonly caps: { maxTokens: number; maxUsd?: number };
   constructor(runId: string, caps: { maxTokens: number; maxUsd?: number }) { this.runId = runId; this.caps = caps; }
+  /** The dollar limit; AW_MAX_USD is the author's way to raise (or lower) it for one command. */
+  private capUsd(): number | undefined {
+    const env = Number((process.env.AW_MAX_USD ?? '').trim() || NaN);
+    return Number.isFinite(env) && env >= 0 ? env : this.caps.maxUsd;
+  }
+  /** Set aside the largest possible charge of one request, or refuse it. Call settle() only when usage came back. */
+  reserve(usd: number, step: string): Reservation {
+    const pipeline = pipelineFor(step);
+    const persisted = CUMULATIVE.includes(pipeline);
+    const id = randomUUID();
+    const record = (amount: number): void => {
+      this.held.set(id, amount);
+      if (persisted) appendFileSync(join(runDir(this.runId), 'charges.jsonl'), `${JSON.stringify({ id, pipeline, usd: amount })}\n`, 'utf8');
+    };
+    const take = (): void => {
+      const cap = this.capUsd();
+      const spent = persisted ? spentUsd(this.runId, pipeline) : [...this.held.values()].reduce((a, b) => a + b, 0);
+      if (cap !== undefined && spent + usd > cap + 1e-9) {
+        throw new AwError('CAP_REACHED', step, `dollar limit budget.${pipeline}.maxUsd = $${cap} reached for run ${this.runId}: $${spent.toFixed(4)} already spent or set aside, this request may cost up to $${usd.toFixed(4)}. To raise the limit (the author's decision), set AW_MAX_USD=<dollars> for this command`);
+      }
+      record(usd);
+    };
+    if (persisted) withRunLock(this.runId, take); else take();
+    return { usd, settle: (actualUsd: number) => { if (persisted) withRunLock(this.runId, () => record(actualUsd)); else record(actualUsd); } };
+  }
   charge(usage: Usage, costUsd = 0, step: string = 'write.draft'): void {
     this.tokens += usage.in + usage.out;
     this.usd += costUsd;
-    if (this.tokens > this.caps.maxTokens || (this.caps.maxUsd !== undefined && this.usd > this.caps.maxUsd)) {
-      throw new AwError('CAP_REACHED', step, `budget exceeded for ${this.runId}`);
-    }
+    const cap = this.capUsd();
+    if (this.tokens > this.caps.maxTokens) throw new AwError('CAP_REACHED', step, `token limit of ${this.caps.maxTokens} exceeded for ${this.runId}`);
+    if (cap !== undefined && this.usd > cap + 1e-9) throw new AwError('CAP_REACHED', step, `dollar limit of $${cap} exceeded for ${this.runId}; set AW_MAX_USD=<dollars> to raise it`);
   }
 }
-export function budgetFor(pipeline: 'proofread' | 'write'): { maxTokens: number; maxUsd: number } {
+export function budgetFor(pipeline: Pipeline): { maxTokens: number; maxUsd: number } {
   return thresholds.budget[pipeline];
 }

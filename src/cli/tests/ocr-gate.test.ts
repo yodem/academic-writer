@@ -29,7 +29,8 @@ test('ocr gate stops Gemini past the cap and exits 4', async () => {
     const out = await ocrDocument({ input: scans('cap', 5), language: 'en', runId: 'gate-cap', engine: 'gemini' });
     assert.equal(state.calls, 2);
     assert.deepEqual(out.pages.map((p) => p.text), ['text', 'text', '', '', '']);
-    assert.match(out.pages[2].notes ?? '', /^needs approval: Gemini, 3 pages, est\. \$0\.02; rerun with --confirm-cost$/);
+    // the estimate follows the usage this run has measured (the stub reports very little)
+    assert.match(out.pages[2].notes ?? '', /^needs approval: Gemini, 3 pages, est\. \$0\.01; rerun with --confirm-cost$/);
     assert.equal(out.pages[2].confidence, 'low');
     assert.deepEqual(out.summary.needs_approval, [3, 4, 5]);
     assert.equal(exitCodeFor(out), 4);
@@ -58,13 +59,13 @@ test('ocr gate counts earlier calls in the same run', async () => {
 test('ocr model override requires confirm-cost', async () => {
   const state = stub();
   const input = scans('override', 1);
-  await assert.rejects(ocrDocument({ input, language: 'en', runId: 'ov', engine: 'gemini', geminiModel: 'gemini-2.5-pro' }), /needs the author's approval.*--confirm-cost/);
+  await assert.rejects(ocrDocument({ input, language: 'en', runId: 'ov', engine: 'gemini', geminiModel: 'gemini-3.1-pro-preview' }), /needs the author's approval.*--confirm-cost/);
   await assert.rejects(ocrDocument({ input, language: 'en', runId: 'ov', engine: 'claude', claudeModel: 'claude-opus-5-5' }), /--confirm-cost/);
   assert.equal(state.calls, 0);
   const seen: string[] = [];
   __setTransport(async (r) => { seen.push(r.model); return { text: JSON.stringify([{ page_number: 1, text: 't', is_born_digital: false }]), finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
-  await ocrDocument({ input, language: 'en', runId: 'ov2', engine: 'gemini', geminiModel: 'gemini-2.5-pro', confirmCost: true });
-  assert.deepEqual(seen, ['gemini-2.5-pro']);
+  await ocrDocument({ input, language: 'en', runId: 'ov2', engine: 'gemini', geminiModel: 'gemini-3.1-pro-preview', confirmCost: true });
+  assert.deepEqual(seen, ['gemini-3.1-pro-preview']);
 });
 
 test('ocr gate env var cannot raise the cap', async () => {
