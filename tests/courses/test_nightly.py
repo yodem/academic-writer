@@ -343,3 +343,33 @@ def test_watch_on_missing_script_exits_2(env, capsys):
 def test_watch_on_linux_writes_nothing(env, capsys):
     assert call(env, "watch", "on", "--term-dir", str(env["tmp"]), platform="linux") == 0
     assert plists(env) == []
+
+
+def test_retry_on_writes_an_0800_agent_that_is_never_taken_for_the_nightly_one(tmp_path):
+    script = tmp_path / "courses-daily.sh"
+    script.write_text("#!/bin/bash\n")
+    base = ["--launch-agents-dir", str(tmp_path / "agents"), "--platform", "darwin", "--no-load"]
+    proc = subprocess.run([sys.executable, str(COURSES_DIR / "courses.py"), "nightly", "retry", "on", "--script", str(script), *base],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    plist = plistlib.loads((tmp_path / "agents" / "com.academic-writer.courses-retry.plist").read_bytes())
+    assert plist["ProgramArguments"][-1] == "--retry" and plist["StartCalendarInterval"] == {"Hour": 8, "Minute": 0}
+    status = subprocess.run([sys.executable, str(COURSES_DIR / "courses.py"), "nightly", "status", "--json", *base],
+                            capture_output=True, text=True)
+    assert json.loads(status.stdout)["scheduled"] is False
+
+
+NO_GAPS = {"coverage": 0, "notifications": 0, "events": 0, "handins": 0}
+
+
+@pytest.mark.parametrize("report,gaps,readable", [
+    ("lemida coverage 2026-12-21: complete\n", {}, True),
+    ("lemida coverage: complete\n", {}, True),
+    ("math-101: not visited by the watch\n", {"coverage": 1}, True),
+    ("lemida coverage of math-101: not complete\n", {"coverage": 1}, True),
+    ("", {}, False),
+])
+def test_coverage_gaps_counts_every_line_but_the_success_line(tmp_path, report, gaps, readable):
+    log = tmp_path / "coverage.log"
+    log.write_text(report, encoding="utf-8")
+    assert nightly._coverage_gaps(log) == ({**NO_GAPS, **gaps}, readable)

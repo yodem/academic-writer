@@ -30,6 +30,10 @@ KIND_HE = {
 }
 FIELDS = ("title", "text", "core_texts", "time_left_text", "due_text", "due_at", "room", "material")
 DIGEST_FILES = ("chores.md", "chores.json", "wispr-unmatched.json")
+# the nightly job's notes about itself: one open note per kind, listed in a section of their own
+HOUSEKEEPING = ("toc-audit", "calendar-sync", "calendar-helper", "open-chrome")
+_HOUSE_RE = re.compile(r"^(%s)(?:-\d{4}-\d{2}-\d{2})?$" % "|".join(HOUSEKEEPING))
+STATUS_FILE = "nightly-status.json"  # written by nightly.py in the term folder
 _TOKEN_RE = re.compile(r"((?:wstoken|token|key|sesskey)=)[^&\s]+", re.I)
 
 
@@ -127,6 +131,10 @@ def add_chore(registry: courses.Registry, *, course: str, kind: str, ref: str, t
         course = GENERAL
     if course != GENERAL and course not in registry.courses:
         raise ValueError(f"unknown course {course!r} (use {GENERAL!r} for a chore not tied to a course)")
+    house = _HOUSE_RE.match(ref) if kind == "manual" and course == GENERAL else None
+    if house:
+        ref = house.group(1)
+    recurring = bool(house) or ref == SIGNIN_REF  # the problem is back: reopen the note and date it
     if not due_at and due_text:
         due_at = due_at_from_text(due_text, registry.term.get("timezone", "Asia/Jerusalem"))
     values = {"title": title, "text": text, "core_texts": list(core_texts or []), "time_left_text": time_left_text,
@@ -134,12 +142,19 @@ def add_chore(registry: courses.Registry, *, course: str, kind: str, ref: str, t
     handle = _lock(registry)
     try:
         chores = load(registry)
+        if house:  # older dated copies are closed, not removed
+            for old in chores:
+                if old["status"] == "open" and old["ref"] != ref and _kind_of(old) == ref:
+                    old.update(status="done", updated=_now())
+            courses._atomic_json(_path(registry), chores)
         for chore in chores:
             if (chore["course"], chore["kind"], canonical_ref(chore["ref"])) == (course, kind, ref):
                 # a re-scan may know less than an earlier one: only non-empty values overwrite
                 changed = {k: v for k, v in values.items() if v not in ("", None, []) and chore.get(k) != v}
-                if changed:
+                if changed or recurring:
                     chore.update(changed)
+                    if recurring:
+                        chore["status"] = "open"
                     chore["updated"] = _now()
                     courses._atomic_json(_path(registry), chores)
                 return chore
@@ -149,6 +164,33 @@ def add_chore(registry: courses.Registry, *, course: str, kind: str, ref: str, t
         chores.append(chore)
         courses._atomic_json(_path(registry), chores)
         return chore
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _kind_of(chore: dict[str, Any]) -> str | None:
+    """The housekeeping kind (or SIGNIN_REF) of a system note; None for anything Yotam has to study or hand in."""
+    if chore.get("kind") != "manual" or chore.get("course") != GENERAL:
+        return None
+    ref = str(chore.get("ref", ""))
+    if canonical_ref(ref) == SIGNIN_REF:
+        return SIGNIN_REF
+    match = _HOUSE_RE.match(ref)
+    return match.group(1) if match else None
+
+
+def resolve(registry: courses.Registry, kind: str) -> int:
+    """Close every open note of one housekeeping kind (or the sign-in note): its step succeeded."""
+    handle = _lock(registry)
+    try:
+        chores = load(registry)
+        found = [c for c in chores if c["status"] == "open" and _kind_of(c) == kind]
+        for chore in found:
+            chore.update(status="done", updated=_now())
+        if found:
+            courses._atomic_json(_path(registry), chores)
+        return len(found)
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
@@ -216,11 +258,31 @@ def _due_key(chore: dict[str, Any]) -> tuple[int, str, str]:
         return (1, "", chore.get("created", ""))
 
 
+def _status_lines(registry: courses.Registry) -> list[str]:
+    """Whether the dates in this list are fresh, from the nightly status file; empty before the first result."""
+    try:
+        state = json.loads((registry.directory / STATUS_FILE).read_text(encoding="utf-8"))
+        failed = state["last_run"]["deadlines"] != "ok"
+        read_at = str(state.get("read_at") or "")[:16].replace("T", " ")
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    lines = []
+    if failed:
+        lines.append("**אזהרה: בהרצה האחרונה המועדים לא נקראו עד הסוף. ייתכן שהרשימה ישנה.**")
+    lines.append(f"המועדים נקראו לאחרונה: {read_at or 'לא ידוע'}")
+    return lines + [""]
+
+
 def render_digest(registry: courses.Registry, open_chores: list[dict[str, Any]]) -> str:
-    lines = ["# מטלות פתוחות", ""]
+    lines = ["# מטלות פתוחות", "", *_status_lines(registry)]
     if not open_chores:
         lines.append("אין מטלות פתוחות.")
-    for chore in open_chores:
+    ordered = sorted(open_chores, key=lambda c: {SIGNIN_REF: 0, None: 1}.get(_kind_of(c), 2))  # stable
+    housekeeping = False
+    for chore in ordered:
+        if not housekeeping and _kind_of(chore) in HOUSEKEEPING:
+            housekeeping = True
+            lines += ["", "## תחזוקה", ""]
         name = registry.courses.get(chore["course"], {}).get("name", chore["course"])
         title = chore.get("title") or chore["ref"]
         lines.append(f"- **{_clean(name)}** · {KIND_HE[chore['kind']]}: {_clean(title)}")
@@ -236,6 +298,8 @@ def render_digest(registry: courses.Registry, open_chores: list[dict[str, Any]])
             lines.append(f"  - חומר לבחינה: {_clean(chore['material'])}")
         if chore.get("text"):
             lines.append(f"  - המטלה: {' '.join(str(_clean(chore['text'])).split())}")
+        if _kind_of(chore) == SIGNIN_REF:
+            lines.append("  - אחרי ההתחברות להריץ: `courses.py nightly run-now --deadlines`")
     return "\n".join(lines) + "\n"
 
 
@@ -244,6 +308,7 @@ def write_digest(registry: courses.Registry) -> Path:
     open_chores = sorted(list_chores(registry, status="open"), key=_due_key)
     folder = registry.directory / "digest"
     folder.mkdir(parents=True, exist_ok=True)
+    open_chores.sort(key=lambda c: {SIGNIN_REF: 0, None: 1}.get(_kind_of(c), 2))
     public = [{k: _clean(v) for k, v in c.items() if k != "id"} for c in open_chores]
     courses._atomic_write(folder / "chores.md", render_digest(registry, open_chores))
     courses._atomic_json(folder / "chores.json", public)

@@ -36,11 +36,23 @@
 # once when queue/extract/ holds no job. `courses.py nightly watch on` installs a LaunchAgent that runs it whenever the
 # dashboard writes an extraction job, so a chosen source reaches Trove in minutes instead of at the next night.
 # c4+c5 hold a flock on $TERM_DIR/locks/extract.lock (the nightly run waits for it too), so the two never ingest the same file.
-# Exit status is nonzero only when a step failed.
+# Two results (2026-12-22): `deadlines` (course site read with no gaps, chores list and calendar written, copy confirmed
+# on the server) and `extras` (lesson notes, scans, tables of contents). The last line is
+#   == done <time> failed=0|1 deadlines=ok|failed extras=ok|failed cause=none|signed-out|usage-limit|refused|gap|other
+# (plus coverage=<why> and toc=<why> when those checks failed). One `result <stage>=...` line precedes it per stage, and
+# nightly.py keeps $TERM_DIR/nightly-status.json with the last good run. Exit status is nonzero only for deadlines.
+# `--deadlines-only` runs only the deadline part (use it after signing in). `--retry` (08:00, `courses.py nightly retry on`)
+# runs it once more, only when last night's deadlines failed for a passing reason; stages that succeeded are not redone.
+# COURSES_SYNC_DEST=user@host:folder lets the job read the digest back from the server; COURSES_NO_SYNC=1 or
+# COURSES_NO_CALENDAR=1 says this machine has none. Without one of these, a missing piece fails `deadlines`.
+# `--extract-only` exits nonzero when a step failed.
 # COURSES_DRY=1 prints each planned command to stdout instead of running it (no log file).
 export PATH="${PATH:+$PATH:}$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
-REPO="${ACADEMIC_WRITER_REPO:-$HOME/dev/academic-writer}"
+# Machine settings (paths, COURSES_SYNC_DEST) live outside the repo, as KEY=value lines.
+ENV_FILE="${COURSES_ENV_FILE:-$HOME/.academic-writer/courses-daily.env}"
+if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+REPO="${ACADEMIC_WRITER_REPO:-$HOME/dev/academic-writer}"   # point it at a worktree kept on main for the nightly
 COURSES="$REPO/src/scripts/courses/courses.py"
 REFS="$REPO/src/scripts/courses/refs.py"
 export ACADEMIC_HOME="${ACADEMIC_HOME:-$HOME/Academic}"
@@ -54,7 +66,16 @@ RUN_ID="$DAY-$(date +%H%M%S)-$$"   # binds the watch's coverage file to this run
 DRY="${COURSES_DRY:-}"
 FAILED=0
 EXTRACT_ONLY=""
-[ "${1:-}" = "--extract-only" ] && EXTRACT_ONLY=1
+MODE=full
+case "${1:-}" in
+  --extract-only) EXTRACT_ONLY=1 ;;
+  --deadlines-only) MODE=deadlines ;;
+  --retry) MODE=retry ;;
+esac
+NIGHTLY="$REPO/src/scripts/courses/nightly.py"
+STATE="$TERM_DIR/nightly-status.json"
+STAGES=""       # one line per finished stage: name<TAB>ok|failed<TAB>cause<TAB>detail
+COVERAGE_LOG=""
 EXTRACT_LOCK="$TERM_DIR/locks/extract.lock"   # flock target; extract.lock.owner names the last holder
 
 WATCH_TOOLS="mcp__claude-in-chrome__*,Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove ms show:*),Bash(nlm source:*),Bash(nlm notebook:*),Bash(rclone:*),Bash(pdftoppm:*),Bash(ls:*),Bash(mkdir:*),Bash(mv:*),Bash(cp:*),Bash(open:*),Bash(screencapture:*),Bash(date:*)"
@@ -64,7 +85,37 @@ EXTRACT_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*
 CAL_TOOLS="mcp__claude-in-chrome__*,Read,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(date:*)"
 NOTES_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove items:*),Bash(trove auth whoami:*),Bash($HOME/.academic-writer/bin/book-lock.sh:*),Bash(mkdir:*),Bash(mv:*),Bash(ls:*),Bash(cat:*),Bash(date:*)"
 
+# Tokens (2026-11-04): each claude -p call runs with --output-format json and a --max-budget-usd cap; job-tokens records the
+# usage it reports in ~/.claude/analytics/job-tokens.jsonl and jt_finish prints the text result into the log as before.
+JT_BIN="${JOB_TOKENS_BIN:-$HOME/.local/bin/job-tokens}"
+WATCH_BUDGET="${COURSES_WATCH_BUDGET:-6.5}"
+LESSON_BUDGET="${COURSES_LESSON_BUDGET:-6.5}"
+EXTRACT_BUDGET="${COURSES_EXTRACT_BUDGET:-6.5}"
+NOTES_BUDGET="${COURSES_NOTES_BUDGET:-3}"
+CAL_BUDGET="${COURSES_CAL_BUDGET:-3}"
+jt_finish() { # RAW_FILE: record usage, print the text result (non-JSON output is printed unchanged), remove the file. Never fails.
+  if [ -x "$JT_BIN" ] && "$JT_BIN" from-claude-json "$1" --job academic-courses-daily --result-out "$1.txt" >/dev/null 2>&1; then
+    cat "$1.txt"; echo
+  else
+    [ -e "$1.txt" ] && cat "$1.txt" || cat "$1"
+  fi
+  rm -f "$1" "$1.txt"; return 0
+}
+
 stamp() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+
+# rec <stage> <ok|failed> [cause] [detail]
+rec() { [ -n "$STAGES" ] && printf '%s\t%s\t%s\t%s\n' "$1" "$2" "${3:-}" "${4:-}" >> "$STAGES"; return 0; }
+rec_rc() { if [ "$2" -eq 0 ]; then rec "$1" ok; else rec "$1" failed "${3:-other}"; fi; }   # <stage> <rc> [cause]
+
+# cause_of <step output>: why a Claude step failed, read from what it said
+cause_of() {
+  if printf '%s' "$1" | grep -qiE 'signed[ -]out|guest page'; then echo signed-out
+  elif printf '%s' "$1" | grep -qiE "hit your [a-z ]*limit|usage limit|spend limit|rate.?limit|API Error: 429"; then echo usage-limit
+  elif printf '%s' "$1" | grep -qiE 'content filtering'; then echo refused
+  else echo other
+  fi
+}
 
 # Claude steps that write Trove take their book locks as this session (in this term's lock directory); after each step the
 # script releases what is still held under it (the step ended, so the holder is gone). Another holder's lock is never touched.
@@ -107,8 +158,84 @@ step() {
   return $rc
 }
 
+# A night that could not run must still be noticed: record it in nightly-status.json as deadlines=failed, put the stale
+# warning on the last good digest and send that copy to the server. Written without the repo code, which may be gone.
+# A 08:00 retry that had nothing to retry records nothing. A second start that meets a run still working (unfinished,
+# and recorded in the last few hours) records nothing either; an older unfinished run is taken to be stuck.
+record_missed() {  # <preflight|locked>
+  "$PY" - "$TERM_DIR" "$MODE" "$RUN_ID" "$1" <<'PYEOF' || return 0
+import datetime, json, os, sys
+term, mode, run_id, reason = sys.argv[1:]
+path = os.path.join(term, "nightly-status.json")
+try:
+    state = json.load(open(path, encoding="utf-8"))
+    last = state.get("last_run") or {}
+except (OSError, ValueError, AttributeError):
+    state, last = {}, {}
+if mode == "retry" and (not last or (last.get("deadlines") == "ok" and last.get("finished", True))):
+    sys.exit(1)
+if reason == "locked" and last.get("finished") is False:
+    try:
+        age = datetime.datetime.now().astimezone() - datetime.datetime.fromisoformat(last["at"])
+    except (KeyError, ValueError, TypeError):
+        age = None
+    if age is not None and age < datetime.timedelta(hours=4):
+        sys.exit(1)  # the run holding the lock is still working and records its own result
+
+def save(target, text):
+    with open(target + ".tmp", "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(target + ".tmp", target)
+
+extras = "failed" if mode == "full" else last.get("extras", "ok")
+kept = "none"  # the cause of an earlier extras failure stays with it
+if extras == "failed":
+    kept = last.get("extras_cause", "none") if mode != "full" else "other"
+    if kept == "none":
+        kept = last.get("cause", "other") if last.get("deadlines") == "ok" and last.get("cause") != "none" else "other"
+state["last_run"] = {"run_id": run_id, "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                     "mode": mode, "deadlines": "failed", "extras": extras,
+                     "cause": "other", "deadlines_cause": "other", "extras_cause": kept, "reason": reason, "finished": True}
+os.makedirs(term, exist_ok=True)
+save(path, json.dumps(state, ensure_ascii=False, indent=2))
+digest = os.path.join(term, "digest", "chores.md")
+warning = "**אזהרה: בהרצה האחרונה המועדים לא נקראו עד הסוף. ייתכן שהרשימה ישנה.**"
+if os.path.isfile(digest):
+    with open(digest, encoding="utf-8") as handle:
+        lines = handle.read().split("\n")
+    if warning not in lines:
+        lines.insert(2, warning)
+        save(digest, "\n".join(lines))
+PYEOF
+  [ -n "${COURSES_NO_SYNC:-}" ] || [ ! -x "$SYNC" ] || "$SYNC" >/dev/null 2>&1 8>&- || echo "server copy of the stale list failed"
+}
+
+# Preflight (2026-12-03): the job failed 2026-12-02 because the repo worktree $REPO was gone, and every python step then exited 2.
+# Without the code the run cannot do anything useful, so stop at once, loudly, instead of logging a dozen identical failures.
+preflight() {
+  local missing="" need=("$COURSES" "$REFS")
+  [ -n "$EXTRACT_ONLY" ] || need+=("$NIGHTLY" "$REPO/tools/toc_audit.py")
+  for f in "${need[@]}"; do [ -f "$f" ] || missing="$missing $f"; done
+  [ -z "$missing" ] && return 0
+  echo "PREFLIGHT FAILED: missing:$missing"
+  echo "fix: git -C ~/dev/academic-writer worktree add --detach $REPO origin/main"
+  osascript -e 'display notification "Nightly course job cannot start: repo worktree missing" with title "Academic courses"' >/dev/null 2>&1
+  return 1
+}
+if [ -z "$DRY" ] && ! preflight; then
+  LINE="== done $(stamp) failed=1 deadlines=failed extras=failed cause=other (preflight)"
+  echo "$LINE"
+  if [ -z "$EXTRACT_ONLY" ]; then
+    mkdir -p "$TERM_DIR/logs"
+    echo "$LINE" >> "$TERM_DIR/logs/daily-$DAY.log"
+    record_missed preflight
+  fi
+  exit 3
+fi
+
 add_manual_chore() {  # <ref> <title> <text>
-  "$PY" "$COURSES" chores add --course general --kind manual --ref "$1" --title "$2" --text "$3"
+  "$PY" "$COURSES" chores add --course general --kind manual --ref "$1" --title "$2" --text "$3" \
+    || { rec local-writes failed other; return 1; }
 }
 
 # extract lock: a kernel flock on fd 9 (python's fcntl, so it works where flock(1) is missing). The kernel drops it when
@@ -142,27 +269,89 @@ extract_jobs() {
   [ ${#jobs[@]} -gt 0 ] && printf '%s\n' "${jobs[@]}"
 }
 
+# After a c5 refused by content filtering with exactly one handoff waiting, that handoff gets failed_runs+1 (other failures, and
+# a refusal with several handoffs waiting, are not counted: the refusal cannot be pinned on one file). At HANDOFF_MAX_FAILS (default 3) it leaves the queue: it is
+# written to queue/extract/done/ with status "failed" (so extract-enqueue never queues the same file again) and becomes one
+# manual chore. Added 2026-11-25: a scan whose transcription is refused ("Output blocked by content filtering policy") had
+# failed every night since 2026-11-15 and kept the whole run red.
+quarantine_handoffs() {  # <c5 output>
+  local f name out waiting
+  shopt -s nullglob
+  waiting=("$TERM_DIR"/queue/extract/handoff/*.json)
+  if [ ${#waiting[@]} -ne 1 ]; then  # a batch-wide refusal can only be pinned on a handoff when it was the only one
+    [ ${#waiting[@]} -gt 1 ] && echo "c5 failed with ${#waiting[@]} handoffs waiting: not counted (cannot tell which one)"
+    shopt -u nullglob
+    return 0
+  fi
+  for f in "${waiting[@]}"; do
+    name=$(basename "$f")
+    out=$("$PY" - "$f" "$TERM_DIR/queue/extract/done" "${HANDOFF_MAX_FAILS:-3}" "$1" <<'PYEOF'
+import json, os, sys, datetime
+path, done_dir, limit, output = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+job = json.load(open(path))
+if "content filtering" not in output:  # only a refusal counts: outages, usage limits and budget stops are not the handoff's fault
+    print("not counted (failure was not a content-filter refusal)")
+    sys.exit(0)
+job["failed_runs"] = int(job.get("failed_runs") or 0) + 1
+job["last_error"] = (output.strip().splitlines() or [""])[0][:200]
+if job["failed_runs"] < limit:
+    json.dump(job, open(path, "w"), ensure_ascii=False, indent=2)
+    print("retry %d/%d" % (job["failed_runs"], limit))
+    sys.exit(0)
+job.update(status="failed", processed_at=datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
+os.makedirs(done_dir, exist_ok=True)
+json.dump(job, open(os.path.join(done_dir, "blocked-" + os.path.basename(path)), "w"), ensure_ascii=False, indent=2)
+os.remove(path)
+print("QUARANTINED %s %s" % (job.get("course"), job.get("file")))
+PYEOF
+)
+    echo "handoff $name: $out"
+    case "$out" in
+      QUARANTINED*)
+        add_manual_chore "handoff-blocked-${name%.json}" "Extraction gave up: ${name%.json}" \
+          "c5 failed on this handoff ${HANDOFF_MAX_FAILS:-3} nights in a row (last: $(printf '%s' "$1" | head -1 | cut -c1-120)). Extract it by hand or pick another engine on the dashboard; the job is in queue/extract/done/blocked-$name." \
+          || echo "could not record the handoff chore"
+        ;;
+    esac
+  done
+  shopt -u nullglob
+}
+
 run_extract() {
   # c4. extraction the student chose on the dashboard (queue/extract/*.json): python steps run here, scans are handed to Claude
   if ! dry_plan "$EXTRACT_PY $REFS --registry $TERM_DIR extract-queue"; then
-    step extract-queue "$EXTRACT_PY" "$REFS" --registry "$TERM_DIR" extract-queue 9>&- || FAILED=1
+    step extract-queue "$EXTRACT_PY" "$REFS" --registry "$TERM_DIR" extract-queue 9>&- || { FAILED=1; rec extras failed; }
   fi
 
   # c5. one Claude step for what python could not read (claude-vision, gemini-ocr, tesseract) and for chosen sources awaiting their Trove ingest
+  # Work for Claude (2026-11-25): every handoff, and only those ingest files whose extracted text exists (an ingest waiting
+  # on its handoff's text is not work yet; counting it made c5 run, and fail, every night for nothing).
   shopt -s nullglob
-  HANDOFFS=("$TERM_DIR"/queue/extract/handoff/*.json "$TERM_DIR"/queue/extract/ingest/*.json)
+  HANDOFFS=("$TERM_DIR"/queue/extract/handoff/*.json)
+  for f in "$TERM_DIR"/queue/extract/ingest/*.json; do
+    "$PY" -c 'import json,sys,os; sys.exit(0 if os.path.isfile(json.load(open(sys.argv[1])).get("text","")) else 1)' "$f" 2>/dev/null \
+      && HANDOFFS+=("$f")
+  done
   shopt -u nullglob
   if [ ${#HANDOFFS[@]} -eq 0 ]; then
     echo "no extraction handoffs"
   else
     echo "extraction handoffs: ${#HANDOFFS[@]}"
     if ! dry_plan "printf '%s' '/academic-writer:courses extract-handoff' | claude -p --model sonnet --plugin-dir $REPO/plugins/academic-writer --allowedTools \"$EXTRACT_TOOLS\""; then
+      JT_RAW="$(mktemp "${TMPDIR:-/tmp}/courses-claude.XXXXXX")"
       printf '%s' "/academic-writer:courses extract-handoff" | claude -p --model sonnet \
-        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$EXTRACT_TOOLS" --disallowedTools "Agent,Task" 9>&-
+        --output-format json --max-budget-usd "$EXTRACT_BUDGET" \
+        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$EXTRACT_TOOLS" --disallowedTools "Agent,Task" 9>&- >"$JT_RAW"
       rc=$?
+      HANDOFF_OUT=$(jt_finish "$JT_RAW")
+      printf '%s\n' "$HANDOFF_OUT"
       release_own_locks
       echo "-- extract-handoff exit=$rc $(stamp)"
-      [ "$rc" -ne 0 ] && FAILED=1
+      if [ "$rc" -ne 0 ]; then
+        FAILED=1
+        rec extras failed "$(cause_of "$HANDOFF_OUT")"
+        quarantine_handoffs "$HANDOFF_OUT"
+      fi
     fi
   fi
 }
@@ -172,6 +361,7 @@ locked_extract() {
   if ! take_extract_lock; then
     echo "extract lock still held after ${EXTRACT_LOCK_WAIT:-5400}s: c4/c5 skipped (holder: $(cat "$EXTRACT_LOCK.owner" 2>/dev/null))"
     FAILED=1
+    rec extras failed
     return
   fi
   run_extract
@@ -199,32 +389,34 @@ run_extract_only() {
   echo "== done $(stamp) failed=$FAILED"
 }
 
-run_job() {
-  echo "== courses daily $(stamp)"
-
-  # a. Voice Memos (+ REST sync; exit 5 = blocked by the captcha, expected)
-  if ! dry_plan "$PY $COURSES daily"; then
-    step daily "$PY" "$COURSES" daily
-    rc=$?
-    if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then FAILED=1; fi
-  fi
-
+# the deadline part, first half: course site scan and coverage check
+run_scan() {
   # b/c. Lemida scan through Claude in Chrome
   if pgrep -x "Google Chrome" >/dev/null 2>&1; then
     PROMPT="/academic-writer:courses watch-lemida ${COURSES_ONLY:---all} --run-id $RUN_ID"
     if ! dry_plan "printf '%s' '$PROMPT' | claude -p --chrome --model sonnet --plugin-dir $REPO/plugins/academic-writer --allowedTools \"$WATCH_TOOLS\""; then
       echo "-- watch-lemida $(stamp)"
+      JT_RAW="$(mktemp "${TMPDIR:-/tmp}/courses-claude.XXXXXX")"
       printf '%s' "$PROMPT" | claude -p --chrome --model sonnet \
-        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$WATCH_TOOLS"
+        --output-format json --max-budget-usd "$WATCH_BUDGET" \
+        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$WATCH_TOOLS" >"$JT_RAW"
       rc=$?
+      OUT=$(jt_finish "$JT_RAW")
+      printf '%s\n' "$OUT"
       echo "-- watch-lemida exit=$rc"
-      [ "$rc" -ne 0 ] && FAILED=1
+      why=$(cause_of "$OUT")
+      rec authentication ok
+      rec_rc scan "$rc" "$why"
+      # what it said names the cause only when the scan ended with an error (nightly.py)
+      rec watch-said note "$why"
     fi
   else
     if ! dry_plan "$PY $COURSES chores add --kind manual \"Open Chrome logged in to Lemida so tonight's scan can run\""; then
       echo "Chrome is not running: watch-lemida skipped"
+      rec authentication failed other chrome-not-running
+      rec scan failed other
       step chrome-chore add_manual_chore "open-chrome-$DAY" "Open Chrome logged in to Lemida so tonight's scan can run" \
-        "Chrome was not running at the nightly job on $DAY, so the Lemida scan was skipped." || FAILED=1
+        "Chrome was not running at the nightly job on $DAY, so the Lemida scan was skipped."
     fi
   fi
 
@@ -236,22 +428,125 @@ run_job() {
     COVERAGE_SCOPE_TXT=" --courses \"$COURSES_ONLY\""
   fi
   if ! dry_plan "$PY $COURSES lemida-coverage-check --date $DAY --run-id $RUN_ID$COVERAGE_SCOPE_TXT"; then
-    step lemida-coverage "$PY" "$COURSES" lemida-coverage-check --date "$DAY" --run-id "$RUN_ID" "${COVERAGE_SCOPE[@]}" || FAILED=1
+    echo "-- lemida-coverage $(stamp)"
+    "$PY" "$COURSES" lemida-coverage-check --date "$DAY" --run-id "$RUN_ID" ${COVERAGE_SCOPE[@]+"${COVERAGE_SCOPE[@]}"} >"$COVERAGE_LOG" 2>&1
+    rc=$?
+    cat "$COVERAGE_LOG"
+    echo "-- lemida-coverage exit=$rc"
+    rec_rc coverage "$rc" gap
+    [ -n "${COURSES_ONLY:-}" ] && rec coverage failed gap scoped-run
+  fi
+}
+
+# the deadline part, second half: calendar, chores digest, copy to the server
+run_publish() {
+  # e2. calendar: open future-dated chores with no event in calendar.json. With Chrome running, one claude -p --chrome step
+  # creates them in Google Calendar (headless claude -p has no Calendar connector, so it drives calendar.google.com) and
+  # records each with calendar-pending.py record; whatever is still unmapped becomes one manual chore.
+  CALPY="$HOME/.academic-writer/bin/calendar-pending.py"
+  if [ -n "${COURSES_NO_CALENDAR:-}" ]; then
+    echo "calendar: switched off on this machine"
+    rec calendar ok "" not-used
+  elif [ ! -f "$CALPY" ]; then
+    echo "calendar: helper not installed, step skipped"
+    rec calendar failed other helper-missing
+  elif ! dry_plan "$PY $CALPY list; with Chrome: calendar-sync in Google Calendar; still unmapped -> manual chore"; then
+    CAL_WHY=""   # why the calendar step ended with an error; recorded only if the check after it finds work left
+    UNMAPPED=$("$PY" "$CALPY" list 2>&1)
+    rc=$?
+    echo "-- calendar-check exit=$rc"
+    if [ "$rc" -eq 0 ] && [ -n "$UNMAPPED" ] && pgrep -x "Google Chrome" >/dev/null 2>&1; then
+      JT_RAW="$(mktemp "${TMPDIR:-/tmp}/courses-claude.XXXXXX")"
+      printf '%s' "/academic-writer:courses calendar-sync" | claude -p --chrome --model sonnet \
+        --output-format json --max-budget-usd "$CAL_BUDGET" \
+        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$CAL_TOOLS" >"$JT_RAW"
+      rc=$?
+      OUT=$(jt_finish "$JT_RAW")
+      printf '%s\n' "$OUT"
+      echo "-- calendar-sync exit=$rc $(stamp)"
+      [ "$rc" -ne 0 ] && CAL_WHY=$(cause_of "$OUT")
+      UNMAPPED=$("$PY" "$CALPY" list 2>&1)
+      rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+      echo "$UNMAPPED" | head -10
+      rec calendar failed "${CAL_WHY:-other}"
+      add_manual_chore "calendar-helper-$DAY" "Calendar check failed (calendar-pending.py list exit $rc)"         "$(printf '%s' "$UNMAPPED" | tail -3)" || echo "could not record the calendar chore"
+    elif [ -n "$UNMAPPED" ]; then
+      IDS=$(printf '%s\n' "$UNMAPPED" | "$PY" -c 'import json,sys; print(", ".join(json.loads(l)["id"] for l in sys.stdin if l.strip()))')
+      echo "dated chores without a calendar event: $IDS"
+      rec calendar failed "${CAL_WHY:-other}" unmapped-events
+      add_manual_chore "calendar-sync-$DAY" "Add Google Calendar events for dated chores: $IDS" \
+        "The nightly calendar step could not create these events (Chrome closed, or signed out of Google Calendar). Run /academic-writer:courses calendar-sync in an interactive session." \
+        || echo "could not record the calendar chore"
+    else
+      echo "calendar: every open dated chore has an event"
+      rec calendar ok
+    fi
   fi
 
+  # f. chores digest (the interim result first, so the digest says whether the dates were read)
+  if ! dry_plan "$PY $COURSES chores digest"; then
+    result --interim >/dev/null
+    step digest "$PY" "$COURSES" chores digest
+    rec_rc local-writes $?
+  fi
+
+  # g. copy to the server; success needs the server to hand the same digest back
+  if ! dry_plan "$SYNC"; then
+    if [ -n "${COURSES_NO_SYNC:-}" ]; then
+      echo "server copy: switched off on this machine"
+      rec transfer ok "" not-used
+    elif ! step nanoclaw-sync "$SYNC"; then
+      rec transfer failed other
+    elif [ -z "${COURSES_SYNC_DEST:-}" ]; then
+      echo "server copy not confirmed: COURSES_SYNC_DEST is not set"
+      rec transfer failed other unconfirmed
+    elif confirm_receipt; then
+      echo "server copy confirmed"
+      rec transfer ok
+    else
+      echo "server copy not confirmed: the server's digest differs or cannot be read"
+      rec transfer failed other unconfirmed
+    fi
+  fi
+}
+
+confirm_receipt() {
+  ssh -o BatchMode=yes -o ConnectTimeout=20 "${COURSES_SYNC_DEST%%:*}" "cat '${COURSES_SYNC_DEST#*:}/digest/chores.json'" 2>/dev/null \
+    | cmp -s - "$TERM_DIR/digest/chores.json"
+}
+
+# result [--interim]: nightly.py reads the stages, keeps the status file and prints one line per stage and the summary
+result() {
+  "$PY" "$NIGHTLY" result --term-dir "$TERM_DIR" --stages "$STAGES" --coverage-log "$COVERAGE_LOG" \
+    --run-id "$RUN_ID" --since "$STARTED" --mode "$MODE" "$@"
+}
+
+# Voice Memos: the first step of a full night, an extra
+run_daily() {
+  # a. Voice Memos (+ REST sync; exit 5 = blocked by the captcha, expected)
+  if ! dry_plan "$PY $COURSES daily"; then
+    step daily "$PY" "$COURSES" daily
+    rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then rec extras failed; fi
+  fi
+}
+
+run_extras() {
   # c2. Wispr Flow lecture recordings: match to course slots, write queue jobs (before the lesson-notes step reads the queue)
   if ! dry_plan "$PY $COURSES wispr-scan"; then
-    step wispr-scan "$PY" "$COURSES" wispr-scan || FAILED=1
+    step wispr-scan "$PY" "$COURSES" wispr-scan || rec extras failed
   fi
 
   # c3. dashboard fetch requests (queue/fetch/*.json); nonzero = a job errored and waits for tomorrow or gave up
   if ! dry_plan "$PY $REFS --registry $TERM_DIR fetch-queue"; then
-    step fetch-queue "$PY" "$REFS" --registry "$TERM_DIR" fetch-queue || FAILED=1
+    step fetch-queue "$PY" "$REFS" --registry "$TERM_DIR" fetch-queue || rec extras failed
   fi
 
   # c3b. every downloaded text with no extracted text yet is queued for extraction (user rule 2026-11-09)
   if ! dry_plan "$PY $REFS --registry $TERM_DIR extract-enqueue"; then
-    step extract-enqueue "$PY" "$REFS" --registry "$TERM_DIR" extract-enqueue || FAILED=1
+    step extract-enqueue "$PY" "$REFS" --registry "$TERM_DIR" extract-enqueue || rec extras failed
   fi
 
   # c4 + c5. extraction (the nightly's own jobs and the dashboard's), then the Trove ingest of what it produced (see run_extract)
@@ -266,11 +561,15 @@ run_job() {
   else
     echo "queued lessons: ${#JOBS[@]}"
     if ! dry_plan "printf '%s' '/academic-writer:courses lesson-notes --pending' | claude -p --model sonnet --plugin-dir $REPO/plugins/academic-writer --allowedTools \"$LESSON_TOOLS\""; then
+      JT_RAW="$(mktemp "${TMPDIR:-/tmp}/courses-claude.XXXXXX")"
       printf '%s' "/academic-writer:courses lesson-notes --pending" | claude -p --model sonnet \
-        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$LESSON_TOOLS"
+        --output-format json --max-budget-usd "$LESSON_BUDGET" \
+        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$LESSON_TOOLS" >"$JT_RAW"
       rc=$?
+      OUT=$(jt_finish "$JT_RAW")
+      printf '%s\n' "$OUT"
       echo "-- lesson-notes exit=$rc $(stamp)"
-      [ "$rc" -ne 0 ] && FAILED=1
+      [ "$rc" -ne 0 ] && rec extras failed "$(cause_of "$OUT")"
     fi
   fi
 
@@ -283,12 +582,16 @@ run_job() {
   else
     echo "trove notes: ${#NOTES[@]}"
     if ! dry_plan "printf '%s' '/academic-writer:courses trove-notes' | claude -p --model sonnet --plugin-dir $REPO/plugins/academic-writer --allowedTools \"$NOTES_TOOLS\""; then
+      JT_RAW="$(mktemp "${TMPDIR:-/tmp}/courses-claude.XXXXXX")"
       printf '%s' "/academic-writer:courses trove-notes" | claude -p --model sonnet \
-        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$NOTES_TOOLS" --disallowedTools "Agent,Task"
+        --output-format json --max-budget-usd "$NOTES_BUDGET" \
+        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$NOTES_TOOLS" --disallowedTools "Agent,Task" >"$JT_RAW"
       rc=$?
+      OUT=$(jt_finish "$JT_RAW")
+      printf '%s\n' "$OUT"
       release_own_locks
       echo "-- trove-notes exit=$rc $(stamp)"
-      [ "$rc" -ne 0 ] && FAILED=1
+      [ "$rc" -ne 0 ] && rec extras failed "$(cause_of "$OUT")"
     fi
   fi
 
@@ -297,7 +600,17 @@ run_job() {
     AUDIT=$("$PY" "$REPO/tools/toc_audit.py" --all --json 2>&1)
     rc=$?
     echo "-- toc-audit exit=$rc"
-    if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 0 ]; then
+      rec toc-audit ok
+    else
+      TOC_WHY=$(printf '%s' "$AUDIT" | "$PY" -c 'import json,sys
+try:
+    books=json.load(sys.stdin)["books"]
+    keys=("error","missing","duplicate","no_hint","out_of_order","level_gap","source_parent","dropped")
+    print("+".join(k for k in keys if any(b.get(k) for b in books)) or "unknown")
+except Exception:
+    print("audit-did-not-report")' 2>/dev/null)
+      rec toc-audit failed other "$TOC_WHY"
       echo "$AUDIT" | head -40
       BOOKS=$(printf '%s' "$AUDIT" | "$PY" -c 'import json,sys
 try:
@@ -309,51 +622,51 @@ except Exception:
         || echo "could not record the ToC chore"
     fi
   fi
+}
 
-  # e2. calendar: open future-dated chores with no event in calendar.json. With Chrome running, one claude -p --chrome step
-  # creates them in Google Calendar (headless claude -p has no Calendar connector, so it drives calendar.google.com) and
-  # records each with calendar-pending.py record; whatever is still unmapped becomes one manual chore.
-  CALPY="$HOME/.academic-writer/bin/calendar-pending.py"
-  if [ ! -f "$CALPY" ]; then
-    echo "calendar: helper not installed, step skipped"
-  elif ! dry_plan "$PY $CALPY list; with Chrome: calendar-sync in Google Calendar; still unmapped -> manual chore"; then
-    UNMAPPED=$("$PY" "$CALPY" list 2>&1)
-    rc=$?
-    echo "-- calendar-check exit=$rc"
-    if [ "$rc" -eq 0 ] && [ -n "$UNMAPPED" ] && pgrep -x "Google Chrome" >/dev/null 2>&1; then
-      printf '%s' "/academic-writer:courses calendar-sync" | claude -p --chrome --model sonnet \
-        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$CAL_TOOLS"
-      rc=$?
-      echo "-- calendar-sync exit=$rc $(stamp)"
-      [ "$rc" -ne 0 ] && FAILED=1
-      UNMAPPED=$("$PY" "$CALPY" list 2>&1)
-      rc=$?
-    fi
-    if [ "$rc" -ne 0 ]; then
-      echo "$UNMAPPED" | head -10
-      FAILED=1
-      add_manual_chore "calendar-helper-$DAY" "Calendar check failed (calendar-pending.py list exit $rc)"         "$(printf '%s' "$UNMAPPED" | tail -3)" || echo "could not record the calendar chore"
-    elif [ -n "$UNMAPPED" ]; then
-      IDS=$(printf '%s\n' "$UNMAPPED" | "$PY" -c 'import json,sys; print(", ".join(json.loads(l)["id"] for l in sys.stdin if l.strip()))')
-      echo "dated chores without a calendar event: $IDS"
-      add_manual_chore "calendar-sync-$DAY" "Add Google Calendar events for dated chores: $IDS" \
-        "The nightly calendar step could not create these events (Chrome closed, or signed out of Google Calendar). Run /academic-writer:courses calendar-sync in an interactive session." \
-        || echo "could not record the calendar chore"
-    else
-      echo "calendar: every open dated chore has an event"
-    fi
+run_job() {
+  echo "== courses daily $(stamp)${MODE_NOTE:-}"
+  STARTED=$(date '+%Y-%m-%dT%H:%M:%S%z')
+  if [ -z "$DRY" ]; then
+    STAGES=$(mktemp "${TMPDIR:-/tmp}/courses-stages.XXXXXX")
+    COVERAGE_LOG=$(mktemp "${TMPDIR:-/tmp}/courses-coverage.XXXXXX")
+    # unfinished until the final result: a night cut off at any step is noticed and retried
+    "$PY" "$NIGHTLY" start --term-dir "$TERM_DIR" --run-id "$RUN_ID" --mode "$MODE" || echo "could not record the start of the run"
   fi
+  [ "$MODE" = full ] && run_daily
+  if [ -n "${SCAN_DONE:-}" ]; then
+    echo "course site already read in this run: not scanned again"
+    for s in authentication scan coverage; do rec "$s" ok "" carried; done
+  else
+    run_scan
+  fi
+  [ "$MODE" = full ] && run_extras
+  run_publish
+  if [ -n "$DRY" ]; then
+    echo "== done $(stamp) failed=0"
+    return
+  fi
+  SUMMARY=$(result)
+  rc=$?
+  printf '%s\n' "$SUMMARY" | sed '$d'
+  FAILED=0
+  if [ "$rc" -ne 0 ]; then
+    FAILED=1
+    # the server copy could not be trusted: the local digest must still say the list is old
+    "$PY" "$COURSES" chores digest >/dev/null 2>&1
+  fi
+  LAST=$(printf '%s\n' "$SUMMARY" | tail -n 1)
+  case "$LAST" in deadlines=*) ;; *) FAILED=1; LAST="deadlines=failed extras=failed cause=other" ;; esac
+  echo "== done $(stamp) failed=$FAILED $LAST"
+  rm -f "$STAGES" "$COVERAGE_LOG"
+}
 
-  # f. chores digest
-  if ! dry_plan "$PY $COURSES chores digest"; then
-    step digest "$PY" "$COURSES" chores digest || FAILED=1
-  fi
-
-  # g. sync to NanoClaw (logged, not fatal)
-  if ! dry_plan "$SYNC"; then
-    step nanoclaw-sync "$SYNC" || echo "nanoclaw sync failed (not fatal)"
-  fi
-  echo "== done $(stamp) failed=$FAILED"
+# one nightly run at a time; the kernel drops the lock when the holder exits. Everything started while it is held gets
+# `8>&-`, so that nothing left running by a step keeps the next night out.
+take_run_lock() {
+  mkdir -p "$TERM_DIR/locks"
+  exec 8>>"$TERM_DIR/locks/nightly.lock"
+  "$PY" -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null
 }
 
 if [ -n "$EXTRACT_ONLY" ]; then
@@ -371,6 +684,18 @@ if [ -n "$DRY" ]; then
   run_job
 else
   mkdir -p "$TERM_DIR/logs"
-  run_job >> "$TERM_DIR/logs/daily-$DAY.log" 2>&1
+  if ! take_run_lock; then
+    echo "another nightly run is working: nothing done"
+    echo "== courses daily $(stamp): another nightly run is working: nothing done" >> "$TERM_DIR/logs/daily-$DAY.log"
+    record_missed locked
+    exit 0
+  fi
+  if [ "$MODE" = retry ]; then
+    # exit 1: nothing to retry; "publish": the site was read, only calendar and server copy remain
+    DUE=$("$PY" "$NIGHTLY" retry-due --term-dir "$TERM_DIR" 8>&-) || exit 0
+    MODE_NOTE=" (retry)"
+    if [ "${DUE%% *}" = publish ]; then SCAN_DONE=1; RUN_ID="${DUE#* }"; fi
+  fi
+  run_job >> "$TERM_DIR/logs/daily-$DAY.log" 2>&1 8>&-   # the script keeps the lock; no child of the run gets fd 8
 fi
 exit "$FAILED"

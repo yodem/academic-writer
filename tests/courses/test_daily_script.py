@@ -1,13 +1,16 @@
+import fcntl
 import json
 import os
+import shutil
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "courses-daily.sh.example"
+SOURCES = SCRIPT.parents[1] / "src" / "scripts" / "courses"
 
 
 def run_dry(tmp_path, chrome_running, extra_env=None, queue=False, handoff=False, extra_courses=()):
@@ -94,6 +97,7 @@ def run_live_with_failing_bookmarks(tmp_path, refs_exit=0):
     courses = repo / "src" / "scripts" / "courses" / "courses.py"
     courses.parent.mkdir(parents=True)
     courses.write_text("import sys\nsys.exit(5 if 'bookmarks' in sys.argv else 0)\n")
+    shutil.copy(SOURCES / "nightly.py", courses.parent / "nightly.py")
     (courses.parent / "refs.py").write_text(f"import sys\nsys.exit({refs_exit})\n")
     (repo / "tools").mkdir()
     (repo / "tools" / "toc_audit.py").write_text("import sys\nsys.exit(0)\n")
@@ -117,7 +121,8 @@ def run_live_with_failing_bookmarks(tmp_path, refs_exit=0):
 @pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
 def test_bookmarks_step_is_never_run(tmp_path):
     out, log = run_live_with_failing_bookmarks(tmp_path)  # the stub courses.py would exit 5 on `bookmarks`
-    assert out.returncode == 0, out.stderr + log
+    assert out.returncode == 1, out.stderr + log
+    assert "deadlines=failed extras=ok" in log
     assert "bookmarks" not in log
     assert "-- nanoclaw-sync exit=0" in log
     assert log.index("-- digest") < log.index("-- nanoclaw-sync")
@@ -126,7 +131,7 @@ def test_bookmarks_step_is_never_run(tmp_path):
 @pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
 def test_fetch_queue_failure_is_counted_but_later_steps_run(tmp_path):
     out, log = run_live_with_failing_bookmarks(tmp_path, refs_exit=1)
-    assert out.returncode == 1
+    assert "extras=failed" in log
     assert "-- fetch-queue exit=1" in log and "-- nanoclaw-sync exit=0" in log
     assert log.index("-- wispr-scan exit") < log.index("-- fetch-queue") < log.index("-- digest")
 
@@ -207,7 +212,7 @@ def test_coverage_contract_documents_run_id_and_complete_notifications():
 
 
 def run_extract_only(tmp_path, *, dry, jobs=0, handoff=False, refs_body="import sys\nsys.exit(0)\n", hold_lock=False,
-                     lock_wait="0", claude_body=""):
+                     lock_wait="0", claude_body="", without=()):
     """`courses-daily.sh --extract-only` against a stub repo; claude is a stub that records its prompt."""
     home = tmp_path / "home"
     term = home / ".academic-writer" / "courses" / "term"
@@ -216,7 +221,8 @@ def run_extract_only(tmp_path, *, dry, jobs=0, handoff=False, refs_body="import 
         (term / "queue" / "extract" / f"2026102{n}T000000-cohen.json").write_text("{}")
     if handoff:
         (term / "queue" / "extract" / "ingest").mkdir()
-        (term / "queue" / "extract" / "ingest" / "cohen-aaaaaaaa.json").write_text("{}")
+        (term / "text.md").write_text("t")
+        (term / "queue" / "extract" / "ingest" / "cohen-aaaaaaaa.json").write_text(json.dumps({"text": str(term / "text.md")}))
     holder = None
     if hold_lock:  # another run holds the flock until this process exits
         (term / "locks").mkdir(parents=True)
@@ -229,8 +235,15 @@ def run_extract_only(tmp_path, *, dry, jobs=0, handoff=False, refs_body="import 
     scripts.mkdir(parents=True)
     (scripts / "courses.py").write_text("import sys\nsys.exit(0)\n")
     (scripts / "refs.py").write_text(refs_body)
+    shutil.copy(SOURCES / "nightly.py", scripts / "nightly.py")
+    (repo / "tools").mkdir()
+    (repo / "tools" / "toc_audit.py").write_text("")
+    for name in without:
+        (repo / name).unlink()
     stubs = tmp_path / "stubs"
     stubs.mkdir()
+    (stubs / "osascript").write_text("#!/bin/sh\nexit 0\n")
+    (stubs / "osascript").chmod(0o755)
     calls = tmp_path / "claude-calls"
     (stubs / "claude").write_text(f"#!/bin/sh\necho \"ARGS $*\" >> {calls}\ncat >> {calls}\necho >> {calls}\n{claude_body}\nexit 0\n")
     (stubs / "claude").chmod(0o755)
@@ -265,7 +278,7 @@ def test_extract_only_dry_plans_c4_and_c5_and_nothing_else(tmp_path):
 @pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
 def test_extract_only_runs_c4_then_c5_and_releases_the_lock(tmp_path):
     drain = ("import pathlib,sys\nreg=pathlib.Path(sys.argv[2])\nq=reg/'queue'/'extract'\n(q/'done').mkdir(exist_ok=True)\n"
-             "(q/'ingest').mkdir(exist_ok=True)\nfor j in q.glob('*.json'):\n    (q/'ingest'/j.name).write_text('{}')\n"
+             "(q/'ingest').mkdir(exist_ok=True)\nfor j in q.glob('*.json'):\n    (q/'ingest'/j.name).write_text(__import__('json').dumps({'text': __file__}))\n"
              "    j.rename(q/'done'/j.name)\n")
     out, term, log, calls = run_extract_only(tmp_path, dry=False, jobs=2, refs_body=drain)
     assert out.returncode == 0, out.stderr + log
@@ -309,7 +322,7 @@ def test_a_lock_file_left_by_a_dead_run_does_not_block(tmp_path):
 @pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
 def test_a_stuck_job_left_beside_a_finished_one_is_not_retried(tmp_path):
     finish_first = ("import pathlib,sys\nq=pathlib.Path(sys.argv[2])/'queue'/'extract'\n(q/'done').mkdir(exist_ok=True)\n"
-                    "(q/'ingest').mkdir(exist_ok=True)\n(q/'ingest'/'x.json').write_text('{}')\n"
+                    "(q/'ingest').mkdir(exist_ok=True)\n(q/'ingest'/'x.json').write_text(__import__('json').dumps({'text': __file__}))\n"
                     "j=sorted(q.glob('*.json'))[0]\nj.rename(q/'done'/j.name)\n")
     out, _, log, calls = run_extract_only(tmp_path, dry=False, jobs=2, refs_body=finish_first)
     assert out.returncode == 0, out.stderr + log
@@ -330,7 +343,6 @@ def test_a_job_that_arrives_during_a_round_gets_a_second_round(tmp_path):
 @pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
 def test_nightly_takes_the_extract_lock_around_c4(tmp_path):
     out, log = run_live_with_failing_bookmarks(tmp_path)
-    assert out.returncode == 0, out.stderr + log
     assert "-- extract-queue exit=0" in log
     assert_lock_free(tmp_path / "home" / ".academic-writer" / "courses" / "term")
 
@@ -348,7 +360,7 @@ def test_new_steps_are_planned_trove_notes_and_calendar(tmp_path):
 @pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
 def test_extract_step_has_no_subagents_and_its_leftover_book_locks_are_released(tmp_path):
     drain = ("import pathlib,sys\nreg=pathlib.Path(sys.argv[2])\nq=reg/'queue'/'extract'\n(q/'done').mkdir(exist_ok=True)\n"
-             "(q/'ingest').mkdir(exist_ok=True)\nfor j in q.glob('*.json'):\n    (q/'ingest'/j.name).write_text('{}')\n"
+             "(q/'ingest').mkdir(exist_ok=True)\nfor j in q.glob('*.json'):\n    (q/'ingest'/j.name).write_text(__import__('json').dumps({'text': __file__}))\n"
              "    j.rename(q/'done'/j.name)\n")
     # the stub Claude takes a book lock as this run and "dies" holding it; a lock of another holder stays
     stub = ('mkdir -p "$COURSES_TERM_DIR/locks/cohen.lock" "$COURSES_TERM_DIR/locks/kane.lock"\n'
@@ -369,3 +381,399 @@ def test_extract_step_has_no_subagents_and_its_leftover_book_locks_are_released(
         assert '--disallowedTools Agent,Task' in calls
         assert not (term / "locks" / "cohen.lock").exists() and "released stale lock cohen" in log
         assert (term / "locks" / "kane.lock").exists() and "kane" not in log
+
+
+# --- the two results: deadlines and extras ---
+
+WATCH_OK = "echo 'scan done'"
+
+
+def run_job(tmp_path, *args, watch=WATCH_OK, coverage_rc=0, coverage_out="lemida coverage: complete", sync_rc=0,
+            server_copy=True, toc_rc=0, refs_rc=0, calendar_rc=0, chrome=True, env_extra=None, sync_body=None, calendar_body=None):
+    """A full live run against stubs: claude, ssh, pgrep, the sync script and courses.py. Chores use the real module."""
+    home = tmp_path / "home"
+    term = home / ".academic-writer" / "courses" / "term"
+    (term / "queue").mkdir(parents=True, exist_ok=True)
+    (term / "term.json").write_text(json.dumps({"term": "t"}))
+    repo = tmp_path / "repo"
+    scripts = repo / "src" / "scripts" / "courses"
+    if not scripts.exists():
+        shutil.copytree(SOURCES.parents[1], repo / "src", ignore=shutil.ignore_patterns("node_modules", "__pycache__", "hooks", "cli", "mod"))
+    real = scripts / "courses_real.py"
+    if not real.exists():
+        (scripts / "courses.py").rename(real)
+    calls = tmp_path / "calls"
+    (scripts / "courses.py").write_text(
+        "import sys\n"
+        "if __name__ == '__main__':\n"
+        f"    open({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "    if 'lemida-coverage-check' in sys.argv:\n"
+        f"        print({coverage_out!r}); sys.exit({coverage_rc})\n"
+        "    if sys.argv[1] not in ('chores',):\n"
+        "        sys.exit(0)\n"
+        "    from courses_real import main\n"
+        f"    sys.exit(main(sys.argv[1:] + ['--registry', {str(term)!r}]))\n"
+        "else:\n"
+        "    from courses_real import *\n"
+        "    from courses_real import _atomic_json, _atomic_write\n")
+    (scripts / "refs.py").write_text(f"import sys\nsys.exit({refs_rc})\n")
+    (repo / "tools").mkdir(exist_ok=True)
+    (repo / "tools" / "toc_audit.py").write_text(
+        f"import json,sys\nprint(json.dumps({{'books': [{{'label': 'x', 'ok': {toc_rc == 0}, 'no_hint': {[1] if toc_rc else []}}}]}}))\nsys.exit({toc_rc})\n")
+    bin_dir = home / ".academic-writer" / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    (bin_dir / "calendar-pending.py").write_text(calendar_body or f"import sys\nsys.exit({calendar_rc})\n")
+    (bin_dir / "courses-sync-nanoclaw.sh").write_text(f"#!/bin/sh\n{sync_body or ''}\nexit {sync_rc}\n")
+    (bin_dir / "courses-sync-nanoclaw.sh").chmod(0o755)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir(exist_ok=True)
+    served = f"cat '{term}/digest/chores.json'" if server_copy else "echo old"
+    for name, body in (("pgrep", f"exit {0 if chrome else 1}"), ("claude", f"cat >/dev/null\n{watch}"), ("ssh", served),
+                       ("osascript", "exit 0")):
+        (stubs / name).write_text(f"#!/bin/sh\n{body}\n")
+        (stubs / name).chmod(0o755)
+    env = {**os.environ, "HOME": str(home), "COURSES_TERM_DIR": str(term), "ACADEMIC_WRITER_REPO": str(repo),
+           "COURSES_SYNC_DEST": "user@host:folder", "JOB_TOKENS_BIN": str(tmp_path / "none"),
+           "PATH": f"{stubs}:{os.environ['PATH']}", **(env_extra or {})}
+    env.pop("COURSES_DRY", None)
+    out = subprocess.run(["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60)
+    log = "".join(p.read_text() for p in (term / "logs").glob("daily-*.log"))
+    return out, log, term
+
+
+def last_line(log):
+    return [ln for ln in log.splitlines() if ln.startswith("== done")][-1].split(" ", 3)[3]
+
+
+def state_of(term):
+    return json.loads((term / "nightly-status.json").read_text())
+
+
+def chores_of(term):
+    path = term / "chores.json"
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+live = pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
+
+
+@live
+def test_clean_night_says_both_results_ok(tmp_path):
+    out, log, term = run_job(tmp_path)
+    assert out.returncode == 0, out.stderr + log
+    assert last_line(log) == "failed=0 deadlines=ok extras=ok cause=none"
+    assert state_of(term)["last_success"]["run_id"]
+    digest = (term / "digest" / "chores.md").read_text()  # the copy the server got: written before the final result
+    assert "אזהרה" not in digest and "המועדים נקראו לאחרונה" in digest
+
+
+@live
+def test_a_clean_scan_that_mentions_a_limit_stays_ok(tmp_path):
+    _, log, _ = run_job(tmp_path, watch="echo 'one page hit a rate limit, then loaded; earlier signed out'")
+    assert last_line(log) == "failed=0 deadlines=ok extras=ok cause=none"
+
+
+@live
+def test_extras_failure_does_not_fail_the_job_and_names_the_toc_cause(tmp_path):
+    out, log, _ = run_job(tmp_path, refs_rc=1, toc_rc=1)
+    assert out.returncode == 0, out.stderr + log
+    assert last_line(log) == "failed=0 deadlines=ok extras=failed cause=other toc=no_hint"
+
+
+@live
+def test_signed_out_puts_one_line_on_top_and_keeps_the_last_good_date(tmp_path):
+    run_job(tmp_path)
+    good = state_of(tmp_path / "home/.academic-writer/courses/term")
+    out, log, term = run_job(tmp_path, watch="echo 'Chrome is signed out: the guest page'; exit 1", coverage_rc=1,
+                             coverage_out="cohen: not visited by the watch")
+    assert out.returncode == 1, out.stderr + log
+    assert last_line(log) == "failed=1 deadlines=failed extras=ok cause=signed-out coverage=signed-out"
+    state = state_of(term)
+    assert state["last_success"] == good["last_success"] and state["read_at"] == good["read_at"]
+    digest = (term / "digest" / "chores.md").read_text()
+    assert "אזהרה" in digest and digest.index("Sign in to Lemida") < digest.index("run-now --deadlines")
+    assert [c["status"] for c in chores_of(term)] == ["open"]
+    run_job(tmp_path)  # signed in again: the line closes itself
+    assert [c["status"] for c in chores_of(term)] == ["done"]
+    assert "אזהרה" not in (term / "digest" / "chores.md").read_text()
+
+
+@live
+@pytest.mark.parametrize("said,cause", [("You've hit your weekly limit", "usage-limit"),
+                                        ("Output blocked by content filtering policy", "refused")])
+def test_watch_failure_causes(tmp_path, said, cause):
+    out, log, _ = run_job(tmp_path, watch=f'echo "{said}"; exit 1', coverage_rc=1, coverage_out="coverage file missing: x")
+    assert out.returncode == 1
+    assert f"cause={cause}" in last_line(log) and f"coverage={cause}" in last_line(log)
+
+
+@live
+def test_simultaneous_and_partial_failures_are_listed_per_stage(tmp_path):
+    out, log, _ = run_job(tmp_path, coverage_rc=1, calendar_rc=1, sync_rc=1, toc_rc=1,
+                          coverage_out="events.complete is not true\nevent 3 listed but has no chore")
+    assert out.returncode == 1
+    for line in ("result coverage=ok", "result notifications=ok", "result events=failed cause=gap", "result handins=ok",
+                 "result calendar=failed", "result transfer=failed", "result extras=failed"):
+        assert line in log, line
+    assert "coverage=gaps:2 toc=no_hint" in last_line(log)
+
+
+@live
+def test_a_server_copy_that_differs_is_a_stale_transfer(tmp_path):
+    out, log, term = run_job(tmp_path, server_copy=False)
+    assert out.returncode == 1 and "result transfer=failed" in log
+    assert "last_success" not in state_of(term)
+    assert "אזהרה" in (term / "digest" / "chores.md").read_text()
+
+
+def test_stages_that_were_never_recorded_are_failures(tmp_path):
+    sys.path.insert(0, str(SOURCES))
+    import nightly
+    res = nightly.evaluate({}, nightly._coverage_gaps(tmp_path / "no-log"))
+    assert res["deadlines"] == "failed" and all(s.get("absent") or not s["ok"] for n, s in res["stages"].items() if n != "extras")
+
+
+def test_interim_result_waits_for_local_writes_unless_one_failed(tmp_path):
+    sys.path.insert(0, str(SOURCES))
+    import nightly
+    stages = {name: [("ok", "", "")] for name in ("authentication", "scan", "coverage", "calendar")}
+    gaps = ({"coverage": 0, "notifications": 0, "events": 0, "handins": 0}, True)
+    assert nightly.evaluate(stages, gaps, interim=True)["deadlines"] == "ok"
+    assert nightly.evaluate(stages, gaps)["deadlines"] == "failed"
+    stages["local-writes"] = [("failed", "other", "")]
+    assert nightly.evaluate(stages, gaps, interim=True)["deadlines"] == "failed"
+
+
+@live
+def test_a_second_invocation_does_nothing(tmp_path):
+    lock = tmp_path / "home/.academic-writer/courses/term/locks"
+    lock.mkdir(parents=True)
+    holder = subprocess.Popen([sys.executable, "-c", "import fcntl,sys,time\nf=open(sys.argv[1],'a')\n"
+                               "fcntl.flock(f, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(60)\n",
+                               str(lock / "nightly.lock")], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        out, log, term = run_job(tmp_path)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert out.returncode == 0 and "another nightly run" in out.stdout
+    assert not (tmp_path / "calls").exists()  # no step ran
+
+
+@live
+def test_retry_redoes_only_what_failed_and_only_once(tmp_path):
+    run_job(tmp_path, sync_rc=1)
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    out, log, term = run_job(tmp_path, "--retry")
+    assert out.returncode == 0, out.stderr + log
+    assert "lemida-coverage-check" not in calls.read_text() and "wispr-scan" not in calls.read_text()
+    assert last_line(log) == "failed=0 deadlines=ok extras=ok cause=none"
+    size = len(log)
+    assert len(run_job(tmp_path, "--retry")[1]) == size  # nothing to retry
+
+
+@live
+def test_retry_leaves_a_signed_out_night_alone_and_deadlines_only_skips_extras(tmp_path):
+    _, log, _ = run_job(tmp_path, watch="echo signed out; exit 1", coverage_rc=1, coverage_out="cohen: not visited by the watch")
+    assert len(run_job(tmp_path, "--retry")[1]) == len(log)
+    (tmp_path / "calls").write_text("")
+    out, log, _ = run_job(tmp_path, "--deadlines-only")
+    assert out.returncode == 0, out.stderr + log
+    assert "wispr-scan" not in (tmp_path / "calls").read_text() and "deadlines=ok" in last_line(log)
+
+
+@live
+def test_housekeeping_keeps_one_open_note_in_its_own_section(tmp_path):
+    term = tmp_path / "home/.academic-writer/courses/term"
+    term.mkdir(parents=True)
+    old = [{"id": f"a{n}", "kind": "manual", "course": "general", "ref": f"toc-audit-2026-12-0{n}", "title": "old",
+            "status": "open", "created": "2026-12-01T00:00:00+02:00", "updated": "2026-12-01T00:00:00+02:00"} for n in (1, 2)]
+    old.append({**old[0], "id": "b1", "ref": "handoff-blocked-x", "title": "keep"})
+    (term / "chores.json").write_text(json.dumps(old))
+    for _ in range(2):
+        run_job(tmp_path, toc_rc=1)
+    stored = chores_of(term)
+    assert len(stored) == 4  # history kept
+    assert sorted(c["ref"] for c in stored if c["status"] == "open") == ["handoff-blocked-x", "toc-audit"]
+    digest = (term / "digest" / "chores.md").read_text()
+    assert digest.index("keep") < digest.index("## תחזוקה") < digest.index("ToC audit failed")
+
+
+@live
+def test_a_run_killed_before_the_server_copy_is_retried(tmp_path):
+    out, _, term = run_job(tmp_path, sync_body="kill -9 $PPID")
+    assert out.returncode != 0
+    assert state_of(term)["last_run"]["finished"] is False and "last_success" not in state_of(term)
+    out, log, _ = run_job(tmp_path, "--retry")
+    assert out.returncode == 0, out.stderr + log
+    assert "(retry)" in log and last_line(log) == "failed=0 deadlines=ok extras=ok cause=none"
+    assert state_of(term)["last_run"]["finished"] is True and state_of(term)["last_success"]
+
+
+@live
+def test_a_run_killed_in_the_scan_is_retried(tmp_path):
+    run_job(tmp_path)
+    term = tmp_path / "home/.academic-writer/courses/term"
+    good = state_of(term)
+    out, _, _ = run_job(tmp_path, watch="kill -9 $PPID")
+    assert out.returncode != 0
+    state = state_of(term)
+    assert state["last_run"]["finished"] is False and state["last_run"]["deadlines"] == "failed"
+    assert state["last_run"]["extras"] == good["last_run"]["extras"]
+    assert state["last_success"] == good["last_success"] and state["read_at"] == good["read_at"]
+    due = subprocess.run([sys.executable, str(SOURCES / "nightly.py"), "retry-due", "--term-dir", str(term)],
+                         capture_output=True, text=True)
+    assert due.returncode == 0 and due.stdout.strip() == "scan"
+    out, log, _ = run_job(tmp_path, "--retry")
+    assert out.returncode == 0, out.stderr + log
+    assert "(retry)" in log and last_line(log) == "failed=0 deadlines=ok extras=ok cause=none"
+    assert state_of(term)["last_run"]["finished"] is True
+
+
+@live
+def test_a_retry_that_meets_a_working_night_leaves_its_record(tmp_path):
+    run_job(tmp_path)
+    term = tmp_path / "home/.academic-writer/courses/term"
+    run_job(tmp_path, watch="kill -9 $PPID")  # leaves the start record, as a run still working has it
+    record = state_of(term)["last_run"]
+    with (term / "locks" / "nightly.lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        out, _, _ = run_job(tmp_path, "--retry")
+    assert out.returncode == 0 and "another nightly run" in out.stdout
+    assert state_of(term)["last_run"] == record
+
+
+@live
+def test_a_preflight_failure_marks_the_last_good_data_stale(tmp_path):
+    _, before, term = run_job(tmp_path)
+    good = state_of(term)
+    out, log, _ = run_job(tmp_path, env_extra={"ACADEMIC_WRITER_REPO": str(tmp_path / "gone")})
+    assert out.returncode == 3, out.stderr + log
+    added = log[len(before):].splitlines()
+    assert len(added) == 1 and "deadlines=failed" in added[0] and "preflight" in added[0]
+    state = state_of(term)
+    assert state["last_run"]["deadlines"] == "failed"
+    assert state["last_success"] == good["last_success"] and state["read_at"] == good["read_at"]
+    assert "אזהרה" in (term / "digest" / "chores.md").read_text()
+
+
+@live
+def test_the_run_lock_stays_with_the_script_and_a_locked_night_is_recorded(tmp_path):
+    # something Claude leaves running must not keep the next night out
+    out, log, term = run_job(tmp_path, watch="sleep 30 >/dev/null 2>&1 &")
+    lock = term / "locks" / "nightly.lock"
+    with lock.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free again, or this raises
+        before = log
+        out, log, _ = run_job(tmp_path)
+    assert out.returncode == 0, out.stderr + log
+    added = log[len(before):].splitlines()
+    assert len(added) == 1 and "another nightly run is working" in added[0]
+    last = state_of(term)["last_run"]
+    assert last["deadlines"] == "failed" and last["reason"] == "locked"
+
+
+@live
+@pytest.mark.parametrize("left,calendar", [(False, "result calendar=ok"), (True, "result calendar=failed cause=usage-limit")])
+def test_a_calendar_step_that_ends_with_an_error_is_judged_by_the_check(tmp_path, left, calendar):
+    seen, scanned = tmp_path / "listed", tmp_path / "scanned"
+    pending = (f"import os\nfirst = not os.path.exists({str(seen)!r})\nopen({str(seen)!r}, 'w').close()\n"
+               f"if first or {left}:\n    print('{{\"id\": \"c1\"}}')\n")
+    watch = f"[ -e '{scanned}' ] && {{ echo \"You've hit your weekly limit\"; exit 1; }}; touch '{scanned}'; {WATCH_OK}"
+    out, log, _ = run_job(tmp_path, watch=watch, calendar_body=pending)
+    assert "-- calendar-sync exit=1" in log and calendar in log, log
+    assert out.returncode == (1 if left else 0), out.stderr + log
+
+
+@live
+@pytest.mark.parametrize("mode", [(), ("--deadlines-only",), ("--retry",)])
+def test_a_second_start_leaves_a_working_run_alone_but_marks_a_stuck_one(tmp_path, mode):
+    run_job(tmp_path)
+    term = tmp_path / "home/.academic-writer/courses/term"
+    run_job(tmp_path, watch="kill -9 $PPID")  # the start record of a run that has not finished
+    status, digest = term / "nightly-status.json", term / "digest" / "chores.md"
+    before = status.read_text(), digest.read_text()
+    with (term / "locks" / "nightly.lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run_job(tmp_path, *mode)
+        assert (status.read_text(), digest.read_text()) == before
+        state = state_of(term)
+        state["last_run"]["at"] = (datetime.now().astimezone() - timedelta(hours=12)).isoformat(timespec="seconds")
+        status.write_text(json.dumps(state))
+        run_job(tmp_path, *mode)
+    assert state_of(term)["last_run"]["reason"] == "locked" and "אזהרה" in digest.read_text()
+
+
+@live
+def test_sign_out_words_in_a_scan_that_ended_well_leave_a_gap_a_gap(tmp_path):
+    out, log, term = run_job(tmp_path, watch="echo 'no course page looked signed out'", coverage_rc=1,
+                             coverage_out="cohen: not visited by the watch")
+    assert out.returncode == 1
+    assert last_line(log) == "failed=1 deadlines=failed extras=ok cause=gap coverage=gaps:1"
+    assert not [c for c in chores_of(term) if c["ref"] == "lemida-signin"]
+
+
+def test_the_sign_in_chore_counts_after_a_scan_that_ended_well():
+    sys.path.insert(0, str(SOURCES))
+    import nightly
+    stages = {"scan": [("ok", "", "")], "coverage": [("failed", "gap", "")]}
+    gaps = ({"coverage": 1, "notifications": 0, "events": 0, "handins": 0}, True)
+    assert nightly.evaluate(stages, gaps, signed_out=True)["cause"] == "signed-out"
+
+
+@pytest.mark.parametrize("line", ["stale report: run_id a is not this run (b)",
+                                  "coverage file dated 'x', expected y (stale report)"])
+def test_a_stale_report_is_not_a_usable_report(tmp_path, line):
+    sys.path.insert(0, str(SOURCES))
+    import nightly
+    log = tmp_path / "coverage.log"
+    log.write_text(line + "\ncohen: not visited by the watch\n")
+    assert nightly._coverage_gaps(log)[1] is False
+
+
+@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
+@pytest.mark.parametrize("gone,code", [(("src/scripts/courses/nightly.py", "tools/toc_audit.py"), 0),
+                                       (("src/scripts/courses/refs.py",), 3), (("src/scripts/courses/courses.py",), 3)])
+def test_extract_only_requires_only_the_files_it_uses(tmp_path, gone, code):
+    out, _, _, _ = run_extract_only(tmp_path, dry=False, jobs=1, without=gone)
+    assert out.returncode == code, out.stdout + out.stderr
+
+
+@pytest.mark.parametrize("mode", ["deadlines", "retry"])
+def test_a_run_without_the_extras_keeps_their_cause(tmp_path, capsys, mode):
+    sys.path.insert(0, str(SOURCES))
+    import nightly
+    term, stages, report = tmp_path / "term", tmp_path / "stages", tmp_path / "coverage"
+    report.write_text("lemida coverage: complete\n")
+    good = "".join(f"{n}\tok\t\t\n" for n in ("authentication", "scan", "coverage", "local-writes", "calendar", "transfer"))
+
+    def run(run_mode, extra="", text=good):
+        stages.write_text(text + extra)
+        args = ["--term-dir", str(term), "--run-id", run_mode, "--mode", run_mode]
+        nightly.main(["start", *args])
+        nightly.main(["result", *args, "--stages", str(stages), "--coverage-log", str(report),
+                      "--since", "2026-12-22T00:00:00+0200"])
+        return capsys.readouterr().out.strip().splitlines()[-1], state_of(term)["last_run"]
+
+    run("full", "extras\tfailed\tusage-limit\t\n")
+    for _ in range(2):
+        line, last = run(mode)
+        assert line == "deadlines=ok extras=failed cause=usage-limit"
+        assert (last["cause"], last["extras_cause"], last["deadlines_cause"]) == ("usage-limit", "usage-limit", "none")
+    line, last = run(mode, text=good.replace("calendar\tok\t", "calendar\tfailed\trefused"))
+    assert line == "deadlines=failed extras=failed cause=refused"
+    assert (last["cause"], last["extras_cause"], last["deadlines_cause"]) == ("refused", "usage-limit", "refused")
+    line, last = run("full")
+    assert line == "deadlines=ok extras=ok cause=none"
+    assert (last["cause"], last["extras_cause"], last["deadlines_cause"]) == ("none", "none", "none")
+
+
+@live
+def test_a_missed_deadlines_run_keeps_the_cause_of_the_extras(tmp_path):
+    _, _, term = run_job(tmp_path, refs_rc=1)
+    run_job(tmp_path, "--deadlines-only", env_extra={"ACADEMIC_WRITER_REPO": str(tmp_path / "gone")})
+    assert state_of(term)["last_run"]["extras_cause"] == "other"
+    _, log, _ = run_job(tmp_path, "--deadlines-only")
+    assert last_line(log) == "failed=0 deadlines=ok extras=failed cause=other"
