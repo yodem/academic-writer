@@ -115,3 +115,16 @@ test('a cut last line in usage.jsonl does not stop the run', async () => {
     assert.match(out.pages[1].notes ?? '', /^needs approval: Gemini, 2 pages, est\. \$0\.01; rerun/);
   } finally { delete process.env.AW_OCR_GEMINI_CAP; }
 });
+
+test('the dollar limit in the middle of a run keeps the pages paid for and does not count the refused page as sent', async () => {
+  // each page reports usage worth about $0.99, so the fourth no longer fits under $3
+  let calls = 0;
+  __setTransport(async () => { calls += 1; return { text: JSON.stringify([{ page_number: 1, text: 'text', is_born_digital: false, confidence: 'high' }]), finishReason: 'STOP', usage: { in: 1_320_000, out: 1 } }; });
+  const out = await ocrDocument({ input: scans('dollars', 6), language: 'en', runId: 'gate-dollars', engine: 'gemini' });
+  assert.equal(calls, 3);
+  assert.deepEqual(out.pages.map((p) => p.text), ['text', 'text', 'text', '', '', '']);
+  assert.equal(countGeminiOcr('gate-dollars'), 3);
+  assert.match(out.pages[3].notes ?? '', /^needs approval: Gemini.*dollar limit.*AW_MAX_USD/);
+  assert.deepEqual(out.summary.needs_approval, [4, 5, 6]);
+  assert.equal(exitCodeFor(out), 4);
+});

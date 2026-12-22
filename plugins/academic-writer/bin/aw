@@ -41628,12 +41628,28 @@ function pipelineFor(step) {
   return "write";
 }
 var CUMULATIVE = ["proofread", "write"];
+function oldRowUsd(row) {
+  const model = row.model.replace(/^gemini\//, "");
+  const usage = { in: row.input_tokens, out: row.output_tokens };
+  try {
+    return usdFor(model, usage);
+  } catch (error) {
+    if (!(error instanceof AwError)) throw error;
+    if (!warned.has(`price:${model}`)) {
+      warned.add(`price:${model}`);
+      process.stderr.write(`warning: no price for ${model} on old ledger rows of run ${row.run_id}; they are counted at the highest listed price
+`);
+    }
+    const listed = Object.keys(prices).filter((k) => !k.startsWith("_"));
+    return Math.max(...listed.map((k) => usdFor(k, usage)));
+  }
+}
 function spentUsd(runId2, pipeline2) {
   const charges = /* @__PURE__ */ new Map();
   for (const c of jsonLines(join2(runDir(runId2), "charges.jsonl"))) if (c.pipeline === pipeline2) charges.set(c.id, c.usd);
   let total = [...charges.values()].reduce((a, b) => a + b, 0);
   for (const row of jsonLines(join2(runDir(runId2), "usage.jsonl"))) {
-    if (row.provider === "gemini" && row.cost_usd === null && pipelineFor(row.step) === pipeline2) total += usdFor(row.model, { in: row.input_tokens, out: row.output_tokens });
+    if (row.provider === "gemini" && row.cost_usd === null && pipelineFor(row.step) === pipeline2) total += oldRowUsd(row);
   }
   return total;
 }
@@ -41809,6 +41825,7 @@ async function callGemini(req) {
       if (error instanceof AwError && error.code === "CAP_REACHED") exit = "CAP_REACHED";
       throw error;
     }
+    req.onSend?.();
     const response = await transport({ ...req, model, thinking_budget, key, maxOutputTokens: route.maxOutputTokens });
     usage = response.usage;
     if (usage.in > 0 && (usage.out > 0 || !response.text)) {
@@ -49227,6 +49244,9 @@ function makeGate(options) {
   checkRunId(options.runId);
   return { used: countGeminiOcr(options.runId), cap, confirm: options.confirmCost === true, held: 0, runId: options.runId, model: options.geminiModel ?? routeFor("ocr").model };
 }
+function limitPage(page_number, limit) {
+  return { page_number, text: "", is_born_digital: false, confidence: "low", notes: `${HELD} not sent, ${limit}` };
+}
 function heldPage(page_number, gate) {
   gate.held += 1;
   return { page_number, text: "", is_born_digital: false, confidence: "low", notes: `${HELD}, __N__ pages, est. $__USD__; rerun with --confirm-cost` };
@@ -49331,13 +49351,24 @@ async function readGemini(scans, options, gate) {
       pages.push(...numbers.map((n) => heldPage(n, gate)));
       continue;
     }
-    reserve(options.runId, numbers);
-    gate.used += numbers.length;
+    if (gate.limit) {
+      pages.push(...numbers.map((n) => limitPage(n, gate.limit)));
+      continue;
+    }
+    const onSend = () => {
+      reserve(options.runId, numbers);
+      gate.used += numbers.length;
+    };
     const parts = batch.map((s2) => ({ inlineData: { mimeType: mimeOf(s2.png), data: readFileSync14(s2.png).toString("base64") } }));
     let result;
     try {
-      result = await callGemini({ step: "ocr", system: prompt3(options.language, options.format, numbers), parts: [...parts, prompt3(options.language, options.format, numbers)], responseSchema: schema2, runId: options.runId, model: options.geminiModel, budget: new Budget(options.runId, budgetFor("write")) });
+      result = await callGemini({ step: "ocr", system: prompt3(options.language, options.format, numbers), parts: [...parts, prompt3(options.language, options.format, numbers)], responseSchema: schema2, runId: options.runId, model: options.geminiModel, budget: new Budget(options.runId, budgetFor("write")), onSend });
     } catch (error) {
+      if (error instanceof AwError && error.code === "CAP_REACHED") {
+        gate.limit = error.message;
+        pages.push(...numbers.map((n) => limitPage(n, gate.limit)));
+        continue;
+      }
       const message = error instanceof Error ? error.message : "";
       const refusal = GEMINI_REFUSAL.exec(message)?.[0];
       if (!refusal) throw error;

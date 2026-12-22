@@ -153,3 +153,27 @@ test('a cut line in a ledger file is named and takes no later charge with it', (
     assert.ok(warned.mock.calls.some((c) => /charges\.jsonl.*unreadable/.test(String(c.arguments[0]))));
   } finally { warned.mock.restore(); }
 });
+
+test('old rows with a prefixed or unpriced model are counted with a notice, not refused; a new request stays blocked', async () => {
+  const warned = mock.method(process.stderr, 'write', () => true);
+  try {
+    const old = (model: string, tokens: number): void => appendLedger({ run_id: 'legacy', step: 'write.draft', provider: 'gemini', model, input_tokens: tokens, output_tokens: tokens, cost_usd: null, latency_ms: 0, exit: 'OK', same_family: false });
+    old('gemini/gemini-3.8-flash', 1000);
+    old('gemini-2.5-flash', 0);
+    old('gemini-2.5-flash', 1000);
+    old('gemini-2.5-pro', 1000);
+    const known = usdFor('gemini-3.8-flash', { in: 1000, out: 1000 });
+    const highest = usdFor('gemini-3.1-pro-preview', { in: 1000, out: 1000 });
+    const spent = known + 2 * highest; // a row with no price counts at the highest listed one
+    const budget = new Budget('legacy', budgetFor('write'));
+    assert.throws(() => budget.reserve(3 - spent + 0.001, 'write.draft'), /CAP_REACHED/);
+    budget.reserve(3 - spent, 'write.draft');
+    const said = warned.mock.calls.map((c) => String(c.arguments[0])).join('');
+    assert.match(said, /no price for gemini-2\.5-flash.*highest listed price/);
+    assert.doesNotMatch(said, /no price for gemini-3\.8-flash/);
+    let sent = 0;
+    __setTransport(async () => { sent += 1; return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
+    await assert.rejects(ask('legacy', { model: 'gemini-2.5-flash' }), /no price for model gemini-2\.5-flash/);
+    assert.equal(sent, 0);
+  } finally { warned.mock.restore(); }
+});
