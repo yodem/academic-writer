@@ -186,3 +186,51 @@ test('a find or verify refused at the dollar limit keeps the paid results, names
     if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
   }
 });
+
+/** One run with a key and a stubbed network, for the tests below. */
+async function withKey(work: () => Promise<void>, maxUsd?: string): Promise<void> {
+  const oldKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'test-key';
+  if (maxUsd) process.env.AW_MAX_USD = maxUsd;
+  try { await work(); } finally {
+    delete process.env.AW_MAX_USD;
+    if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
+  }
+}
+const oneChunk = [{ id: 'c0', index: 0, startLine: 1, endLine: 1, text: 'x' }];
+const found = JSON.stringify({ changes: [{ id: 'f1', line: 1, before: 'x', after: 'y', class: 'typo', meaningRisk: 'low' }] });
+
+test('a paid answer that goes over the token limit is kept and used; only unsent requests are missing', async () => {
+  const out = paths();
+  __stubs({ mustCatch: async () => [], memo: async () => 'Memo' });
+  const sent: string[] = [];
+  __setTransport(async (r) => {
+    sent.push(r.step);
+    return r.step === 'proofread.find' ? { text: found, finishReason: 'STOP', usage: { in: 1, out: 1_100_000 } }
+      : { text: JSON.stringify({ verdicts: [{ id: 'f1', verdict: 'uphold' }] }), finishReason: 'STOP', usage: { in: 1, out: 1 } };
+  });
+  await withKey(async () => {
+    const first = await runProofread({ chunks: oneChunk, runId: 'token-over', out });
+    assert.equal(first.changes.length, 1);
+    assert.match(first.incomplete ?? '', /token limit.*unverified/s);
+    assert.doesNotMatch(first.incomplete ?? '', /not proofread/);
+    assert.deepEqual(sent, ['proofread.find']);
+    const second = await runProofread({ chunks: oneChunk, runId: 'token-over', out });
+    assert.deepEqual(sent, ['proofread.find', 'proofread.verify']);
+    assert.equal(second.changes[0]?.status, 'verified');
+  }, '100');
+});
+
+test('a paid reply that is not valid is not saved, so a rerun asks again', async () => {
+  const out = paths();
+  __stubs({ mustCatch: async () => [], verify: async (changes) => changes.map((change) => ({ id: change.id, verdict: 'uphold' })), memo: async () => 'Memo' });
+  for (const bad of ['{}', '{"changes":[{"id":"f1"}]}']) {
+    __setTransport(async () => ({ text: bad, finishReason: 'STOP', usage: { in: 1, out: 1 } }));
+    await withKey(async () => { await assert.rejects(runProofread({ chunks: oneChunk, runId: 'bad-reply', out }), /ERROR proofread\.find: invalid reply/); });
+  }
+  __setTransport(async () => ({ text: found, finishReason: 'STOP', usage: { in: 1, out: 1 } }));
+  await withKey(async () => {
+    const result = await runProofread({ chunks: oneChunk, runId: 'bad-reply', out });
+    assert.equal(result.changes[0]?.status, 'verified');
+  });
+});

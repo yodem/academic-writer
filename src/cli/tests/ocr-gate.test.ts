@@ -132,3 +132,25 @@ test('the dollar limit in the middle of a run keeps the pages paid for and does 
   assert.equal(exitCodeFor(out), 4);
   mock.timers.reset();
 });
+
+test('a request refused with 4xx gives its page back, so tries with a wrong key do not block the right one', async () => {
+  process.env.AW_OCR_GEMINI_CAP = '1';
+  try {
+    __setTransport(async () => { throw Object.assign(new Error('API key not valid'), { status: 400 }); });
+    for (let i = 0; i < 2; i += 1) await assert.rejects(ocrDocument({ input: scans('wrongkey', 1), language: 'he', runId: 'gate-wrongkey', engine: 'gemini' }), /API key not valid/);
+    assert.equal(countGeminiOcr('gate-wrongkey'), 0);
+    const state = stub();
+    await ocrDocument({ input: scans('wrongkey', 1), language: 'he', runId: 'gate-wrongkey', engine: 'gemini' });
+    assert.equal(state.calls, 1);
+  } finally { delete process.env.AW_OCR_GEMINI_CAP; }
+});
+
+test('a paid page that goes over the token limit is kept', async () => {
+  process.env.AW_MAX_USD = '1000';
+  try {
+    __setTransport(async () => ({ text: JSON.stringify([{ page_number: 1, text: 'text', is_born_digital: false, confidence: 'high' }]), finishReason: 'STOP', usage: { in: 1, out: 5_100_000 } }));
+    const out = await ocrDocument({ input: scans('tokens', 1), language: 'en', runId: 'gate-tokens', engine: 'gemini' });
+    assert.equal(out.pages[0]!.text, 'text');
+    assert.deepEqual(out.summary.limit_reached, []);
+  } finally { delete process.env.AW_MAX_USD; }
+});

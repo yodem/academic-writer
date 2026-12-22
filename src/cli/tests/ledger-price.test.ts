@@ -1,7 +1,8 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendLedger, appendLine, Budget, budgetFor, usdFor } from '../src/ledger.ts';
 import { callGemini, __setTransport } from '../src/gemini.ts';
@@ -229,4 +230,50 @@ test('the ocr phase names every Gemini model that has a price', () => {
   const phase = readFileSync(join(import.meta.dirname, '..', '..', '..', '..', 'skills', 'library', 'phases', 'ocr.md'), 'utf8');
   const flag = phase.split('\n').find((line) => line.includes('**Stronger models'))!;
   for (const model of Object.keys(thresholds.prices).filter((k) => !k.startsWith('_'))) assert.ok(flag.includes(`\`${model}\``), model);
+});
+
+/** A charges lock as another process would leave it, `ageMs` old. */
+function heldLock(runId: string, owner: object, ageMs: number): string {
+  const lock = join(temp, '.academic-helper', 'runs', runId, 'charges.lock');
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, 'owner'), JSON.stringify(owner));
+  const then = new Date(Date.now() - ageMs);
+  utimesSync(lock, then, then);
+  return lock;
+}
+function shortWait(work: () => void): void {
+  const limits = thresholds.reservation as { lockWaitMs: number };
+  const before = limits.lockWaitMs;
+  limits.lockWaitMs = 100;
+  try { work(); } finally { limits.lockWaitMs = before; }
+}
+const reserveOnce = (runId: string) => new Budget(runId, budgetFor('write')).reserve(0.1, 'write.draft');
+
+test('a lock whose owner still works is never taken over, however old', () => {
+  const lock = heldLock('lock-live', { pid: process.ppid, host: hostname(), token: 'live' }, 3_600_000);
+  shortWait(() => assert.throws(() => reserveOnce('lock-live'), /cannot lock/));
+  assert.ok(existsSync(lock));
+});
+
+test('a lock of a process that is gone is taken over at once', () => {
+  const lock = heldLock('lock-dead', { pid: spawnSync(process.execPath, ['-e', '']).pid, host: hostname(), token: 'dead' }, 0);
+  shortWait(() => { reserveOnce('lock-dead'); });
+  assert.equal(existsSync(lock), false);
+});
+
+test('a lock from another host is taken over only after a long time', () => {
+  heldLock('lock-far', { pid: 1, host: `not-${hostname()}`, token: 'far' }, 0);
+  shortWait(() => assert.throws(() => reserveOnce('lock-far'), /cannot lock/));
+  const lock = heldLock('lock-far', { pid: 1, host: `not-${hostname()}`, token: 'far' }, thresholds.reservation.lockForeignStaleMs + 1000);
+  shortWait(() => { reserveOnce('lock-far'); });
+  assert.equal(existsSync(lock), false);
+});
+
+test('releasing a lock that is gone is no error and does not hide the result', () => {
+  const dir = join(temp, '.academic-helper', 'runs', 'lock-gone');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'charges.jsonl'), '{}\n');
+  // the notice about the bad row is written while the lock is held: remove the lock there
+  const warned = mock.method(process.stderr, 'write', () => { rmSync(join(dir, 'charges.lock'), { recursive: true, force: true }); return true; });
+  try { assert.throws(() => new Budget('lock-gone', budgetFor('write')).reserve(4, 'write.draft'), /CAP_REACHED/); } finally { warned.mock.restore(); }
 });
