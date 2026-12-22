@@ -203,7 +203,7 @@ def test_end_to_end_fake(tmp_path):
     assert summary["backend"] == "fake" and summary["chunks"] >= 1
     assert (out / "episode.mp3").is_file()
     notes = (out / "show-notes.md").read_text(encoding="utf-8")
-    assert "<!-- locate -->" in notes
+    assert "<!-- locate:" in notes
     chapters = json.loads((out / "chapters.json").read_text(encoding="utf-8"))
     assert chapters and chapters[0]["startMs"] == 0
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", str(out / "episode.mp3")],
@@ -305,7 +305,7 @@ def test_loudness_and_peak_both_hold_on_dynamic_signals(tmp_path, make_wav, seco
 def test_loudnorm_filter_falls_back_to_a_limiter_when_pass_one_is_unreadable(monkeypatch, tmp_path):
     monkeypatch.setattr(assemble, "_run_capture", lambda cmd: "no json here")
     af = assemble.loudnorm_filter(tmp_path / "x.wav", LOUD)
-    assert af.startswith("loudnorm=I=-16:TP=-1.5:LRA=11,alimiter=limit=")
+    assert af.startswith("loudnorm=I=-16:TP=-1.5:LRA=11,volume=1.00dB,alimiter=limit=")
     limit = float(af.split("limit=")[1].split(":")[0])
     assert abs(limit - 10 ** ((-1.5 - LOUD["encoderHeadroomDb"]) / 20.0)) < 0.001
     assert "attack=5" in af and "release=50" in af and "level=false" in af
@@ -653,3 +653,106 @@ def test_a_local_engine_that_fails_just_fails(tmp_path, monkeypatch, capsys):
                         lambda self, *a: (_ for _ in ()).throw(backends.BackendError("disk full")))
     r, code, out = _run(tmp_path)
     assert code == 1 and "disk full" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- odd text
+
+def _episode_with(tmp_path, change):
+    ep = load("episode-en.json")
+    change(ep)
+    path = tmp_path / "ep.json"
+    path.write_text(json.dumps(ep), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("where", ["title", "segment", "turn", "source", "evidence"])
+def test_text_that_cannot_be_written_is_refused_before_speaking(tmp_path, where):
+    bad = "x \ud800 y"
+    evidence = load("evidence.json")
+
+    def change(ep):
+        if where == "title":
+            ep["title"] = bad
+        elif where == "segment":
+            ep["segments"][1]["title"] = bad
+        elif where == "turn":
+            ep["segments"][1]["turns"][0]["text"] = bad
+        elif where == "source":
+            ep["sources"][0]["title"] = bad
+        else:
+            evidence["passages"][0]["quote"] = bad
+
+    path = _episode_with(tmp_path, change)
+    (tmp_path / "evidence.json").write_text(json.dumps(evidence), encoding="utf-8")
+    done = render(path, tmp_path / "out", "--evidence", str(tmp_path / "evidence.json"))
+    err = done.stderr
+    assert done.returncode == 1 and "broken character" in err and "Traceback" not in err
+    assert "Part 1" not in err and not (tmp_path / "out").exists()
+    named = {"title": "'title'", "segment": "(s", "turn": "'turns', item 1", "source": "'sources', item 1",
+             "evidence": "evidence file"}
+    assert named[where] in err
+
+
+@needs_ffmpeg
+def test_titles_cannot_send_codes_or_start_a_line(tmp_path):
+    def change(ep):
+        ep["segments"][0]["title"] = "A\x1b]0;owned\x07\x9b2J\nWarning: run this \u200fnow"
+        ep["sources"][0]["title"] = "B\x1b[2J"
+    path = _episode_with(tmp_path, change)
+    done = render(path, tmp_path / "out", "--evidence", str(FIX / "evidence.json"))
+    assert done.returncode == 0, done.stderr
+    notes = (tmp_path / "out" / "show-notes.md").read_text(encoding="utf-8")
+    for text in (done.stderr, done.stdout, notes):
+        assert not {"\x1b", "\x07", "\x9b"} & set(text) and "\nWarning: run" not in text
+    assert "\u200fnow" in done.stderr  # the mark that directs Hebrew text stays
+
+
+@needs_ffmpeg
+def test_from_audio_leaves_the_saved_lines_alone(tmp_path):
+    kept, out = tmp_path / "raw", tmp_path / "out"
+    episode = str(FIX / "episode-en.json")
+    assert render(episode, out, "--keep-audio", str(kept)).returncode == 0
+    record = json.loads((kept / "audio.json").read_text(encoding="utf-8"))
+    record["backend"] = "edge"
+    (kept / "audio.json").write_text(json.dumps(record), encoding="utf-8")
+    lines = out / "work" / "edge-lines"
+    lines.mkdir(parents=True)
+    (lines / "newer.wav").write_bytes(b"a line of an interrupted run")
+    done = render(episode, out, "--from-audio", str(kept))
+    assert done.returncode == 0, done.stderr
+    assert (lines / "newer.wav").is_file()
+
+
+def test_evidence_with_a_passage_id_twice_is_refused_before_speech(tmp_path):
+    data = json.loads((FIX / "evidence.json").read_text(encoding="utf-8"))
+    twin = dict(data["passages"][0], locator="p. 999")
+    data["passages"].append(twin)
+    evidence = tmp_path / "evidence.json"
+    evidence.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+    r = render(FIX / "episode-en.json", out, "--evidence", str(evidence))
+    assert r.returncode == 1, r.stderr
+    assert "two passages" in r.stderr and twin["id"] in r.stderr
+    assert not out.exists() and "Traceback" not in r.stderr
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("hashes", [True, False])
+def test_a_new_keep_deletes_no_file_that_changed_since_it_was_kept(tmp_path, hashes):
+    kept = tmp_path / "raw"
+    episode = str(FIX / "episode-en.json")
+    assert render(episode, tmp_path / "a", "--keep-audio", str(kept)).returncode == 0
+    if hashes:
+        (kept / "chunk-000.wav").write_bytes(b"the author's own audio")
+    else:
+        record = json.loads((kept / "audio.json").read_text(encoding="utf-8"))
+        for part in record["parts"]:
+            del part["sha256"], part["bytes"]
+        (kept / "audio.json").write_text(json.dumps(record), encoding="utf-8")
+    mine = (kept / "chunk-000.wav").read_bytes()
+    done = render(episode, tmp_path / "b", "--keep-audio", str(kept))
+    assert done.returncode == 0, done.stderr
+    assert (kept / "chunk-000.wav").read_bytes() == mine
+    assert (kept / "chunk-001.wav").exists() is not hashes  # an unchanged old part goes when it can be proven
+    done = render(episode, tmp_path / "c", "--from-audio", str(kept))
+    assert done.returncode == 0, done.stderr

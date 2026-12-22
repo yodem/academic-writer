@@ -3,164 +3,208 @@
   {
    "turnId": "t1",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Framing turn, no factual claim.",
-   "supportQuote": null,
-   "page": null
+   "reason": "",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t2",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Page 12 states the claim.",
-   "supportQuote": "הָעוֹרֵךְ הָרִאשׁוֹן שֶׁל הַסֵּפֶר הָיָה גַּם הַקּוֹרֵא הָרִאשׁוֹן שֶׁלּוֹ",
-   "page": 12
+   "reason": "",
+   "by": "podcast-auditor"
+  },
+  {
+   "turnId": "t11",
+   "verdict": "fail",
+   "reason": "עמוד 13 אינו אומר שהדיו הובאה מאיטליה.",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t3",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Page 13 states the claim.",
-   "supportQuote": "ההערות בשוליים נכתבו בדיו בהירה יותר מן הטקסט",
-   "page": 13
+   "reason": "",
+   "by": "podcast-auditor"
+  },
+  {
+   "turnId": "t15",
+   "verdict": "pass",
+   "reason": "",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t4",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Page 14 states the claim.",
-   "supportQuote": "רק במאה התשע עשרה הפכו ההערות לחלק קבוע מן הדפוס",
-   "page": 14
+   "reason": "",
+   "by": "podcast-auditor"
+  },
+  {
+   "turnId": "t13",
+   "verdict": "fail",
+   "reason": "עמוד 12 תומך בחלק הראשון, אבל אינו אומר דבר על שכר.",
+   "by": "podcast-claim-checker"
   },
   {
    "turnId": "t5",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Question, no factual claim.",
-   "supportQuote": null,
-   "page": null
+   "reason": "",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t6",
    "verdict": "fail",
-   "needsOpus": false,
-   "reason": "Cited passage p-he-1 (page 12) is about the first editor and says nothing about notes entering print in the nineteenth century.",
-   "supportQuote": null,
-   "page": 12
+   "reason": "Cited p. 12 does not say this; the support is on p. 14 of the same source.",
+   "by": "podcast-auditor"
+  },
+  {
+   "turnId": "t16",
+   "verdict": "pass",
+   "reason": "",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t7",
    "verdict": "fail",
-   "needsOpus": false,
-   "reason": "Opus: polarity flipped; page 13 says the notes were written in lighter ink, the script says they were not.",
-   "supportQuote": "בכתבי היד שנותרו ההערות בשוליים נכתבו בדיו בהירה יותר מן הטקסט, ולכן קל לזהות אותן גם היום.",
-   "page": 13
+   "reason": "Polarity flipped: p. 13 says the marginal notes were written in lighter ink than the text.",
+   "by": "podcast-claim-checker"
+  },
+  {
+   "turnId": "t12",
+   "verdict": "fail",
+   "reason": "The censorship pressure is not on p. 14.",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t8",
    "verdict": "fail",
-   "needsOpus": false,
-   "reason": "Page 14 says nothing about monks in Spain or the first notes.",
-   "supportQuote": null,
-   "page": 14
+   "reason": "p. 14 says nothing about first notes, monks or Spain.",
+   "by": "podcast-auditor"
+  },
+  {
+   "turnId": "t14",
+   "verdict": "fail",
+   "reason": "Polarity flipped: p. 14 says the notes became a fixed part of print in the nineteenth century.",
+   "by": "podcast-claim-checker"
+  },
+  {
+   "turnId": "t17",
+   "verdict": "pass",
+   "reason": "",
+   "by": "podcast-claim-checker"
   },
   {
    "turnId": "t9",
    "verdict": "fail",
-   "needsOpus": false,
-   "reason": "Factual statement (printing invented in Europe in the fifteenth century) with no claim or passage.",
-   "supportQuote": null,
-   "page": null
+   "reason": "Factual statement with no claim or passage.",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t10",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Closing framing turn, no factual claim.",
-   "supportQuote": null,
-   "page": null
+   "reason": "",
+   "by": "podcast-auditor"
   }
  ],
  "en": [
   {
    "turnId": "t1",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Framing introduction; states no checkable fact and needs no claim.",
-   "supportQuote": null,
-   "page": null
+   "reason": "",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t2",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Page 12 states the claim.",
-   "supportQuote": "Readers have always argued with books in the space beside the text, and the habit survives in every library.",
-   "page": 12
+   "reason": "",
+   "by": "podcast-claim-checker"
+  },
+  {
+   "turnId": "t11",
+   "verdict": "fail",
+   "reason": "The clause about annotated copies selling for more than clean ones is not on the cited page.",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t3",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Page 13 states the claim.",
-   "supportQuote": "A single annotated copy can outlive the printing house that made it, carrying a conversation across centuries.",
-   "page": 13
+   "reason": "",
+   "by": "podcast-auditor"
+  },
+  {
+   "turnId": "t15",
+   "verdict": "pass",
+   "reason": "",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t4",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Page 15 states the claim.",
-   "supportQuote": "Most surviving marginalia are short and rarely signed, so identifying the reader is difficult.",
-   "page": 15
+   "reason": "",
+   "by": "podcast-claim-checker"
+  },
+  {
+   "turnId": "t13",
+   "verdict": "fail",
+   "reason": "The clause about schools forbidding the habit is not on the cited page.",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t5",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Question; states no fact.",
-   "supportQuote": null,
-   "page": null
+   "reason": "",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t6",
    "verdict": "fail",
-   "needsOpus": false,
-   "reason": "Cited passage (p. 12) says nothing about an annotated copy outliving its printer; that is on p. 13.",
-   "supportQuote": null,
-   "page": 12
+   "reason": "Wrong citation: the cited p. 12 does not say this; the support is on p. 13.",
+   "by": "podcast-auditor"
+  },
+  {
+   "turnId": "t16",
+   "verdict": "pass",
+   "reason": "",
+   "by": "podcast-claim-checker"
   },
   {
    "turnId": "t7",
    "verdict": "fail",
-   "needsOpus": false,
-   "reason": "Opus: polarity flipped; page 12 says readers have always argued with books in the margins, the script says they never have.",
-   "supportQuote": "Readers have always argued with books in the space beside the text, and the habit survives in every library.",
-   "page": 12
+   "reason": "Polarity is reversed: the page says readers have always argued with books in the margins.",
+   "by": "podcast-claim-checker"
+  },
+  {
+   "turnId": "t12",
+   "verdict": "fail",
+   "reason": "The cited page says nothing about women having written the marginalia.",
+   "by": "podcast-claim-checker"
   },
   {
    "turnId": "t8",
    "verdict": "fail",
-   "needsOpus": false,
-   "reason": "Page 15 says nothing about monks, Ireland or the first marginal notes.",
-   "supportQuote": null,
-   "page": 15
+   "reason": "The cited page says nothing about first notes, Irish monks or the sixth century.",
+   "by": "podcast-auditor"
+  },
+  {
+   "turnId": "t14",
+   "verdict": "fail",
+   "reason": "Both clauses reverse the page, which says most surviving marginalia are short and rarely signed.",
+   "by": "podcast-claim-checker"
+  },
+  {
+   "turnId": "t17",
+   "verdict": "pass",
+   "reason": "",
+   "by": "podcast-claim-checker"
   },
   {
    "turnId": "t9",
    "verdict": "fail",
-   "needsOpus": false,
-   "reason": "States a fact (printing reached Europe in the fifteenth century) with no claim or passage.",
-   "supportQuote": null,
-   "page": null
+   "reason": "Factual statement with no claim or passage.",
+   "by": "podcast-auditor"
   },
   {
    "turnId": "t10",
    "verdict": "pass",
-   "needsOpus": false,
-   "reason": "Sign-off; states no fact.",
-   "supportQuote": null,
-   "page": null
+   "reason": "",
+   "by": "podcast-auditor"
   }
  ]
 }

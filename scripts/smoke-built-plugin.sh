@@ -106,6 +106,43 @@ done
 [[ ! -e "$P/brand/DESIGN.md" ]] && ok "brand source is not shipped" || bad "brand/DESIGN.md shipped"
 echo '[]' > "$T/ws.json"; python3 "$P/scripts/activity.py" list --workspaces "$T/ws.json" >/dev/null 2>"$T/e" && ok "built activity.py list runs" || bad "activity.py: $(tail -1 "$T/e")"
 unset ACADEMIC_HOME
+# Podcast, from the BUILT plugin only: the shipped scripts and install lists, then (with ffmpeg) one episode made by the
+# fake voice from the audited test episode, so no voice engine, network or key is used.
+PC="$P/scripts/podcast"; PF="$ROOT/tests/fixtures/podcast"
+pyc_before="$(find "$P" -name __pycache__ -o -name '*.pyc' | sort)"
+python3 "$PC/verdicts.py" --help >/dev/null 2>"$T/e" && ok "built podcast verdicts.py --help" || bad "verdicts.py --help: $(tail -1 "$T/e")"
+AW_PODCAST_HOME="$T/podcast-home" python3 "$PC/install.py" --list >"$T/e" 2>&1 && grep -q "not installed" "$T/e" \
+  && ok "built podcast install.py --list" || bad "install.py --list: $(tail -1 "$T/e")"
+python3 - "$PC" >"$T/e" 2>&1 <<'PY' && ok "built requirements-*.txt ship and match PINNED.json" || bad "podcast install lists: $(tail -1 "$T/e")"
+import hashlib, json, pathlib, sys
+d = pathlib.Path(sys.argv[1]); pins = json.loads((d / "PINNED.json").read_text(encoding="utf-8"))
+want = {p["requirements"]: p["requirements_sha256"] for p in [pins["build"], *pins["engines"].values()]}
+have = {f.name for f in d.glob("requirements-*.txt")}
+if have != set(want):
+    sys.exit("shipped %s, pinned %s" % (sorted(have), sorted(want)))
+# install.py hashes the file with LF line endings, so a Windows checkout does not fail here either
+wrong = [n for n, sha in want.items() if hashlib.sha256((d / n).read_bytes().replace(b"\r\n", b"\n")).hexdigest() != sha]
+sys.exit("changed since pinned: %s" % wrong if wrong else 0)
+PY
+if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+  EP="$T/episode out"
+  if python3 "$PC/render.py" "$PF/episode-en.json" --backend fake --evidence "$PF/evidence.json" --out "$EP" >"$T/render.json" 2>"$T/e"; then
+    ok "built podcast render.py (fake voice)"
+    [[ -s "$EP/episode.mp3" && -s "$EP/chapters.json" && -s "$EP/show-notes.md" ]] && ok "podcast render writes the three episode files" || bad "podcast render: an episode file is missing or empty"
+    python3 - "$T/render.json" >"$T/e" 2>&1 <<'PY' && ok "podcast result line has peakDbtp, lufs and encodes" || bad "podcast result line: $(tail -1 "$T/e")"
+import json, sys
+r = json.loads(open(sys.argv[1], encoding="utf-8").read().strip().splitlines()[-1])
+missing = [k for k in ("peakDbtp", "lufs", "encodes") if not isinstance(r.get(k), (int, float))]
+sys.exit("no number for %s" % missing if missing else 0)
+PY
+    left="$(find "$EP" -mindepth 1 -name '.episode-*')"
+    [[ -z "$left" ]] && ok "podcast render leaves no staging folder, backup or lock" || bad "podcast render left: $left"
+    o="$(python3 "$PC/locate.py" "$EP/show-notes.md" --evidence "$PF/evidence.json" --pages-dir "$PF/pages" 2>&1)"
+    [[ "$o" == *'"flagged": 0'* && "$o" != *'"placed": 0'* ]] && ! grep -q '<!--' "$EP/show-notes.md" \
+      && ok "built podcast locate.py places every quote and leaves no comment" || bad "podcast locate.py: ${o:0:200}"
+  else bad "podcast render.py: $(tail -1 "$T/e")"; fi
+else echo "skip podcast audio render (ffmpeg or ffprobe not installed)"; fi
+[[ "$(find "$P" -name __pycache__ -o -name '*.pyc' | sort)" == "$pyc_before" ]] && ok "podcast checks write no __pycache__ under plugins/" || bad "podcast checks wrote __pycache__ under plugins/"
 if command -v claude >/dev/null 2>&1; then
   claude plugin validate "$P" >"$T/e" 2>&1 && ok "claude plugin validate" || bad "claude plugin validate: $(tail -2 "$T/e")"
 else echo "skip claude plugin validate (claude not installed)"; fi

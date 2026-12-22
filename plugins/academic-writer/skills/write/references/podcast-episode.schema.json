@@ -86,7 +86,8 @@
           "properties": {
             "status": { "enum": ["pending", "pass", "fail", "rewritten"] },
             "note": { "type": "string" },
-            "by": { "type": "string" }
+            "by": { "type": "string" },
+            "sha": { "type": "string" }
           },
           "additionalProperties": false
         }

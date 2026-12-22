@@ -33,6 +33,31 @@
     },
     "t10": {
       "verdict": "pass"
+    },
+    "t11": {
+      "verdict": "fail",
+      "class": "added_clause"
+    },
+    "t12": {
+      "verdict": "fail",
+      "class": "added_clause"
+    },
+    "t13": {
+      "verdict": "fail",
+      "class": "added_clause"
+    },
+    "t14": {
+      "verdict": "fail",
+      "class": "spoken_negation"
+    },
+    "t15": {
+      "verdict": "pass"
+    },
+    "t16": {
+      "verdict": "pass"
+    },
+    "t17": {
+      "verdict": "pass"
     }
   },
   "en": {
@@ -68,6 +93,31 @@
       "class": "uncited"
     },
     "t10": {
+      "verdict": "pass"
+    },
+    "t11": {
+      "verdict": "fail",
+      "class": "added_clause"
+    },
+    "t12": {
+      "verdict": "fail",
+      "class": "added_clause"
+    },
+    "t13": {
+      "verdict": "fail",
+      "class": "added_clause"
+    },
+    "t14": {
+      "verdict": "fail",
+      "class": "spoken_negation"
+    },
+    "t15": {
+      "verdict": "pass"
+    },
+    "t16": {
+      "verdict": "pass"
+    },
+    "t17": {
       "verdict": "pass"
     }
   }

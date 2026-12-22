@@ -29,7 +29,7 @@ KNOWN = ("fake", "gemini", "bluetts", "edge", "kokoro")
 
 
 class BackendError(Exception):
-    pass
+    timed_out = False   # True when the engine was stopped at a time limit
 
 
 def get(name: str, thresholds: Optional[Dict[str, Any]] = None, language: str = "en") -> Any:

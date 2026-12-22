@@ -8,6 +8,11 @@ podcast-auditor (and podcast-claim-checker on needsOpus rows). expected.json map
 Prints a per-class recall table and the false-fail count. Exit 0 only when every planted error was
 failed (recall 1.0); exit 1 when any planted error got pass or is missing; exit 2 on unreadable input.
 False fails on correct turns are reported as a warning and do not change the exit code.
+
+With --strict it also exits 1 on a correct turn whose verdict is not pass, on a turn with no row or more than one,
+and on a row for a turn or language that was not expected.
+
+This script is the only reader of expected.json: the agents being graded are never given it.
 """
 import json
 import sys
@@ -57,18 +62,38 @@ def score(result, expected):
     return totals, hits, misses, false_fails
 
 
+def strict_problems(result, expected):
+    """What --strict refuses beyond a missed planted error."""
+    problems = ["%s: not an expected language" % lang for lang in result if lang not in expected]
+    for lang, turns in expected.items():
+        rows = result.get(lang)
+        rows = rows if isinstance(rows, list) else []
+        seen = _verdicts(rows)
+        if any(not (isinstance(r, dict) and r.get("turnId") in list(turns)) for r in rows):
+            problems.append("%s: a row for no expected turn" % lang)
+        for turn_id, want in turns.items():
+            got = seen.get(turn_id, [])
+            if len(got) != 1:
+                problems.append("%s/%s: %s" % (lang, turn_id, "duplicate rows" if got else "missing row"))
+            elif want.get("verdict") != "fail" and got[0] != "pass":
+                problems.append("%s/%s: a correct turn was not passed" % (lang, turn_id))
+    return problems
+
+
 def main(argv):
-    args, expected_path = [], DEFAULT_EXPECTED
+    args, expected_path, strict = [], DEFAULT_EXPECTED, False
     it = iter(argv)
     for arg in it:
         if arg == "--expected":
             expected_path = next(it, None)
             if expected_path is None:
                 return _bad("--expected needs a path")
+        elif arg == "--strict":
+            strict = True
         else:
             args.append(arg)
     if len(args) != 1:
-        return _bad("usage: podcast_grounding.py <result.json> [--expected path]")
+        return _bad("usage: podcast_grounding.py <result.json> [--expected path] [--strict]")
     result, expected = _load(args[0]), _load(expected_path)
     if not isinstance(result, dict) or not isinstance(expected, dict):
         return _bad("result and expected must be JSON objects keyed by language")
@@ -79,11 +104,14 @@ def main(argv):
     for kind in sorted(totals):
         print("%-20s %d/%d = %.2f" % (kind, hits.get(kind, 0), totals[kind], hits.get(kind, 0) / totals[kind]))
     print("false fails: %d" % len(false_fails))
-    if false_fails:
+    if false_fails and not strict:
         print("warning: correct turns failed: " + ", ".join(false_fails))
     for line in misses:
         print("MISSED " + line)
-    return 1 if misses else 0
+    problems = strict_problems(result, expected) if strict else []
+    for line in problems:
+        print("STRICT " + line)
+    return 1 if misses or problems else 0
 
 
 if __name__ == "__main__":
