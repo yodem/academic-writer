@@ -113,13 +113,18 @@ def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str
     that engine instead and say so in one plain line. ``fallback`` None means no fallback was asked for;
     "none" means the author wants a stop instead. ``label`` names the chunk in messages."""
     backend.on_progress = progress_printer(getattr(backend, "label", backend.name))
+    told = getattr(backend, "dead", None) is not None  # a rejected key was already reported
     try:
         return _spoken(backend.render_chunk(turns, voices, wav, rate), backend)
     except backends.BackendError as exc:
         reason = str(exc).rstrip(".")
+        bad_key = getattr(exc, "code", "") == "bad_key"
         if not fallback:
             raise RenderError(str(exc))
         where = (" on \"%s\"" % label) if label else ""
+        if fallback == "none" and bad_key:
+            raise RenderError("%s, so nothing was rendered: change the key, or run again with --fallback bluetts, "
+                              "kokoro or edge to use another voice." % reason)
         if fallback == "none":
             raise RenderError("%s failed%s (%s). No other voice was used because the fallback is off. Run again "
                               "with --fallback bluetts, kokoro or edge to let another voice cover the part."
@@ -131,6 +136,10 @@ def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str
             except backends.BackendError:
                 fallbacks[fallback] = None
         entry = fallbacks[fallback]
+        if entry is None and bad_key:
+            raise RenderError("%s, and the fallback voice %s is not installed: change the key, or install that "
+                              "voice with install.py %s (the podcast step asks first)."
+                              % (reason, fallback, fallback))
         if entry is None:
             raise RenderError("%s failed%s (%s), and the fallback voice %s is not installed. Install it with "
                               "install.py %s (the podcast step asks first), or run with --fallback none to stop "
@@ -138,7 +147,10 @@ def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str
                               % (backend.label, where, reason, fallback, fallback))
         fb, fb_voices = entry
         fb.on_progress = progress_printer(fb.label)
-        print("%s failed (%s); using %s for this part." % (backend.label, reason, fb.label), file=sys.stderr)
+        if not bad_key:
+            print("%s failed (%s); using %s for this part." % (backend.label, reason, fb.label), file=sys.stderr)
+        elif not told:
+            print("%s; using %s for the rest." % (reason, fb.label), file=sys.stderr)
         try:
             out = _spoken(fb.render_chunk(turns, fb_voices, wav, rate), fb)
         except backends.BackendError as exc2:

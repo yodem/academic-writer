@@ -6,7 +6,8 @@ WAV and duration helpers. It must never import an engine package.
 
 Worker protocol: ``<venv python> <engine>_worker.py <job.json>``. The job holds ``result`` (a path), ``out``
 (the WAV to write), ``turns`` and engine settings; the worker writes ``{"durationsMs": [...]}`` or
-``{"error": "plain words"}`` to the result path and exits 0 or 1.
+``{"error": "plain words"}`` (and ``"code"``, the class of the error, when the engine names one) to the result
+path and exits 0 or 1.
 """
 from __future__ import annotations
 
@@ -26,7 +27,8 @@ import procs  # noqa: E402
 
 
 class EngineError(Exception):
-    """A voice engine problem in plain words."""
+    """A voice engine problem in plain words; ``code`` names its class when the engine tells them apart."""
+    code = ""
 
 
 # ------------------------------------------------------------------ where engines live
@@ -89,10 +91,11 @@ def google_api_key(env: Optional[Mapping[str, str]] = None) -> str:
 
 def scrub(message: str) -> str:
     """Never let an API key reach a log or a result file."""
-    key = os.environ.get("GOOGLE_API_KEY")
-    if key:
-        message = message.replace(key, "***")
-    return message
+    for name in KEY_VARS:
+        key = (os.environ.get(name) or "").strip()
+        if key:
+            message = message.replace(key, "***")
+    return re.sub(r"([?&]key=)[^&\s'\"]+", r"\1***", message, flags=re.I)
 
 
 def worker_main(fn: Callable[[Dict[str, Any]], List[int]], argv: Optional[Sequence[str]] = None) -> int:
@@ -106,7 +109,11 @@ def worker_main(fn: Callable[[Dict[str, Any]], List[int]], argv: Optional[Sequen
         durations = fn(job)
     except Exception as exc:  # the engine's own errors are many; all become one plain line
         text = scrub(str(exc)).strip()
-        write_result(job, {"error": text.splitlines()[0][:300] if text else exc.__class__.__name__})
+        payload = {"error": text.splitlines()[0][:300] if text else exc.__class__.__name__}
+        code = getattr(exc, "code", None)
+        if isinstance(code, str) and code:  # HTTP errors carry a number here: that is not a class of ours
+            payload["code"] = code
+        write_result(job, payload)
         return 1
     write_result(job, {"durationsMs": [int(d) for d in durations]})
     return 0
@@ -167,10 +174,12 @@ def parse_wav(data: bytes) -> Tuple[int, int, bytes]:
         if cid == b"fmt " and body + 16 <= len(data):
             _fmt, channels, rate, _br, _ba, bits = struct.unpack("<HHIIHH", data[body:body + 16])
         elif cid == b"data":
-            end = min(len(data), body + size)  # a wrong (or 0xFFFFFFFF) size means "to the end"
+            # a wrong size (0xFFFFFFFF, or 0 from a header written before the audio) means "to the end"
+            end = min(len(data), body + size) if size else len(data)
             if bits != 16:
                 raise EngineError("The audio is not 16-bit.")
-            return rate, channels, data[body:end]
+            frames = data[body:end]
+            return rate, channels, frames[:len(frames) - len(frames) % (2 * max(1, channels))]
         pos = body + size + (size & 1)
     raise EngineError("The WAV file has no audio in it.")
 
@@ -341,10 +350,10 @@ class EngineBackend:
             try:
                 result = json.loads(Path(job["result"]).read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                tail = (proc.stderr or "").strip().splitlines()[-1:] or ["no answer from the engine"]
-                result = {"error": tail[0][:300]}
-            if proc.returncode != 0 and "error" not in result:
-                result = {"error": "the engine stopped (exit %d)" % proc.returncode}
+                result = None
+            if result is None or (proc.returncode != 0 and "error" not in result):
+                # it died before it could say why; what it printed is a traceback, not for the author
+                result = {"error": "%s stopped unexpectedly before it finished" % self.label}
         except procs.ProcTimeout as exc:
             raise self._timed_out(exc)
         except OSError as exc:
@@ -361,7 +370,9 @@ class EngineBackend:
     def run_job(self, job: Dict[str, Any], expect: int) -> List[int]:
         result = self._invoke(job)
         if "error" in result:
-            raise self.error(str(result["error"]))
+            err = self.error(scrub(str(result["error"])))
+            err.code = str(result.get("code") or "")
+            raise err
         durations = [int(d) for d in result.get("durationsMs", [])]
         if len(durations) != expect:
             raise self.error("%s returned %d timings for %d turns" % (self.label, len(durations), expect))
