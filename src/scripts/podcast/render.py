@@ -189,6 +189,8 @@ def load_evidence(path: str, episode: Dict[str, Any]) -> Dict[str, Any]:
     for p in data["passages"]:
         if not isinstance(p, dict) or not isinstance(p.get("id"), str):
             raise bad("has a passage with no id")
+        if p["id"] in known:
+            raise bad("gives two passages the id %s: give each passage its own id" % locate.plain(p["id"]))
         known[p["id"]] = p
     for seg in episode["segments"]:
         for turn in seg["turns"]:

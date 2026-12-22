@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from intent import turn_hash  # noqa: E402
-from locate import write_atomically  # noqa: E402
+from locate import plain, write_atomically  # noqa: E402
 
 WRITTEN, REFUSED, CANNOT_RUN, NEEDS_SECOND = 0, 1, 2, 3
 CLAUSE_VERDICTS = ("supported", "not_factual", "failed")
@@ -51,11 +51,15 @@ _RANGE = r"%s(?:\s*(?:[-\u2012\u2013\u2014\u05be]|to(?![a-z])|\u05e2\u05d3)\s*%s
 _AND = r"(?:\s*(?:[,;&]|and(?![a-z])|\u05d5[-\u05be]?))+\s*"
 _PREFIX = r"[\u05d5\u05d1\u05dc\u05de\u05d4\u05e9\u05db\u05d3]{0,3}-?"  # Hebrew "and", "in", "on" and the like
 _NOTE_SAFE = _PREFIX.replace(r"\u05d4", "")  # "he" before the short page word is a footnote, not "the page"
+# may stand between a page word and its number: "original", "printed", "(original)" and the Hebrew for them
+_WHICH = (r"(?:\(?(?:original|printed|\u05d4?(?:\u05de\u05e7\u05d5\u05e8\u05d9(?:\u05d9\u05dd)?|"
+          r"\u05de\u05d5\u05d3\u05e4\u05e1(?:\u05d9\u05dd)?))\)?\s*)?")
 # the numbers after a page word, in English or Hebrew; "chap. 3" is not "p. 3"
-_PAGES = re.compile(r"(?<![^\W\d_])(?:pages?|pgs?\.?|pp?\.?|orig\.|" +
+_PAGES = re.compile(r"(?<![^\W\d_])(?:pages?|pgs?\.?|pp?\.?|orig\.?|" +
                     _PREFIX + r"(?:\u05e2\u05de\u05d5\u05d3(?:\u05d9\u05dd)?|\u05e2\u05de['\u05f3\u2019.]?)|" +
                     _NOTE_SAFE + r"\u05e2['\u05f3\u2019])"
-                    r"\s*(%s(?:%s%s)*)" % (_RANGE, _AND, _RANGE), re.I)
+                    r"\s*" + _WHICH + r"(%s(?:%s%s)*)" % (_RANGE, _AND, _RANGE), re.I)
+_IN_TROVE = r"\s*(?:\u05d1[-\u05be]?|in )trove"  # "page 40 in Trove": Trove's own page number
 # with no page word: one number or range, alone or after a section or folio word
 _BARE = re.compile(r"[\s(\[]*(?:(?:\u00a7|sec(?:tion|\.)?|fol(?:io|\.)?|" + _PREFIX +
                    r"(?:\u05e1\u05e2\u05d9\u05e3|\u05e1\u05d9\u05de\u05df|\u05d3\u05e4\u05d9\u05dd|\u05d3\u05e3))\s*)?"
@@ -102,7 +106,8 @@ def locator_pages(locator: str) -> Optional[List[Tuple[int, int]]]:
     named = list(_PAGES.finditer(locator))
     named = [m for m in named  # "orig. 1923" is the year the work first appeared
              if not (m.group(0).lower().startswith("orig") and _YEAR.match(m.group(1)))]
-    printed = [m for m in named if not re.search(r"trove\W*\Z", locator[:m.start()], re.I)]
+    printed = [m for m in named if not re.search(r"trove\W*\Z", locator[:m.start()], re.I)
+               and not re.compile(_IN_TROVE, re.I).match(locator, m.end())]
     for m in printed or named:  # "p. 12, 3 vols.": a later number with a word of its own may count something else
         if len(re.findall(_RANGE, m.group(1))) > 1 and re.match(r"\s*[^\W\d_]", locator[m.end():]):
             return None
@@ -129,7 +134,13 @@ def load_locators(path: str) -> Dict[str, str]:
     """Passage id -> locator, from the evidence file."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return {str(p["id"]): str(p.get("locator") or "") for p in data["passages"]}
+        locators: Dict[str, str] = {}
+        for p in data["passages"]:
+            if str(p["id"]) in locators:
+                raise CannotRun("The evidence file gives two passages the id %s: give each passage its own id and "
+                                "run this again." % plain(str(p["id"])))
+            locators[str(p["id"])] = str(p.get("locator") or "")
+        return locators
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise CannotRun("The evidence file could not be read.")
 

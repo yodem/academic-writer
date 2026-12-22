@@ -13,6 +13,7 @@ GRADER = ROOT / "evals" / "graders" / "podcast_grounding.py"
 
 sys.path.insert(0, str(PODCAST))
 import intent  # noqa: E402
+import locate  # noqa: E402
 import render  # noqa: E402
 import verdicts  # noqa: E402
 
@@ -671,3 +672,60 @@ def test_freeze_check_lists_a_framing_turn_whose_claims_changed(tmp_path, lang, 
     CHANGES[change](_turns(after)["t3"])
     assert intent.freeze_diff(before, after) == []
     assert intent.reworded(before, after) == ["t3"]
+
+
+# ---- the forms the pipeline itself writes -----------------------------------
+
+PILOT = [  # locators of a real Hebrew pilot: an original-edition page, then chapter and section in words
+    ("\u05e2\u05de\u05f3 \u05de\u05e7\u05d5\u05e8\u05d9 %d, %s" % (page, where), [(page, page)]) for page, where in [
+        (82, "\u05e4\u05e8\u05e7 \u05e8\u05d0\u05e9\u05d5\u05df, \u05e1\u05e2\u05d9\u05e3 \u05d0"),
+        (89, "\u05e4\u05e8\u05e7 \u05e9\u05e0\u05d9"),
+        (97, "\u05e4\u05e8\u05e7 \u05e9\u05e0\u05d9, \u05d4\u05e1\u05e2\u05d9\u05e3 \u05d4\u05d3\u05e4\u05d9\u05e0\u05d9\u05d8\u05d9\u05d1\u05d9 \u05d4\u05e9\u05e0\u05d9"),
+        (108, "\u05d4\u05d5\u05e1\u05e4\u05d4 \u05e8\u05d0\u05e9\u05d5\u05e0\u05d4, \u05d0"),
+        (125, "\u05e0\u05e1\u05e4\u05d7\u05d5\u05ea, \u05d0")]]
+
+FORMS = PILOT + [(form, [pages]) for form, pages in [
+    ("p. 40", (40, 40)), ("pp. 3-4", (3, 4)), ("pp. 3\u20144", (3, 4)), ("page 40", (40, 40)), ("pages 3-4", (3, 4)),
+    ("Printed page 40", (40, 40)), ("Trove page 40", (40, 40)), ("Page 3", (3, 3)), ("1", (1, 1)),
+    ("original page 82", (82, 82)), ("page (original) 82", (82, 82)), ("page original 82", (82, 82)),
+    ("printed pp. 82-83", (82, 83)), ("p. (printed) 82", (82, 82)), ("original p. 82, chapter two", (82, 82)),
+    ("\u05e2\u05de\u05d5\u05d3 40", (40, 40)), ("\u05e2\u05de\u05f3 33", (33, 33)), ("\u05e2\u05de' 33", (33, 33)),
+    ("\u05e2\u05de 33", (33, 33)), ("\u05e2\u05de\u05d5\u05d3\u05d9\u05dd 3-4", (3, 4)),
+    ("\u05e2\u05de\u05d5\u05d3 \u05de\u05e7\u05d5\u05e8\u05d9 40", (40, 40)),
+    ("\u05e2\u05de\u05d5\u05d3\u05d9\u05dd \u05de\u05e7\u05d5\u05e8\u05d9 3-4", (3, 4)),
+    ("\u05e2\u05de\u05d5\u05d3\u05d9\u05dd \u05de\u05e7\u05d5\u05e8\u05d9\u05d9\u05dd 3-4", (3, 4)),
+    ("\u05e2\u05de\u05f3 \u05d4\u05de\u05e7\u05d5\u05e8\u05d9 40", (40, 40)),
+    ("\u05e2\u05de\u05d5\u05d3 \u05de\u05d5\u05d3\u05e4\u05e1 40", (40, 40)),
+    ("\u05e2\u05de\u05d5\u05d3\u05d9\u05dd \u05de\u05d5\u05d3\u05e4\u05e1\u05d9\u05dd 3-4", (3, 4)),
+    ("\u05e2\u05de\u05d5\u05d3 40 \u05d1-Trove", (40, 40)), ("\u05e2\u05de\u05d5\u05d3\u05d9\u05dd 3-4 \u05d1-Trove", (3, 4))]]
+
+
+@pytest.mark.parametrize("locator,pages", FORMS)
+def test_every_form_the_pipeline_writes_is_read(locator, pages):
+    assert verdicts.locator_pages(locator) == pages
+
+
+@pytest.mark.parametrize("locator,pages", [
+    ("Page 12 (orig. 5)", [(12, 12), (5, 5)]), ("Page 12 (orig 5)", [(12, 12), (5, 5)]), ("p. 12 (orig 1923)", [(12, 12)]),
+    ("\u05e2\u05de\u05d5\u05d3 \u05de\u05e7\u05d5\u05e8\u05d9 212, \u05e2\u05de\u05d5\u05d3 40 \u05d1-Trove", [(212, 212)]),
+    ("page 40 in Trove, \u05e4\u05e8\u05e7 \u05e9\u05e0\u05d9", [(40, 40)])])
+def test_a_locator_that_names_two_numberings(locator, pages):
+    assert verdicts.locator_pages(locator) == pages
+
+
+@pytest.mark.parametrize("language", LANGS)
+@pytest.mark.parametrize("locator", ["p. 40", "pp. 3-4", "page 40", "Printed page 40", "printed pp. 3\u20134",
+                                     "Trove page 40", "Trove pages 3-4"])
+def test_the_show_notes_and_the_check_read_the_same_page(language, locator):
+    written = locate.worded_locator(locator, language)
+    assert verdicts.locator_pages(written) == verdicts.locator_pages(locator)
+    assert locate.locator_number(written) == verdicts.locator_pages(written)[0][0]
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_a_passage_id_used_twice_stops_the_check(tmp_path, capsys, lang):
+    ep = _episode(tmp_path, lang)
+    passages = [{"id": "p1", "sourceId": "s", "locator": loc, "quote": "q"} for loc in ("p. 12", "p. 40")]
+    (tmp_path / "evidence.json").write_text(json.dumps({"passages": passages}), encoding="utf-8")
+    err = _refused(ep, capsys, code=verdicts.CANNOT_RUN, audit=_reply(tmp_path, _rows(lang)))
+    assert "p1" in err and "two passages" in err

@@ -721,3 +721,16 @@ def test_from_audio_leaves_the_saved_lines_alone(tmp_path):
     done = render(episode, out, "--from-audio", str(kept))
     assert done.returncode == 0, done.stderr
     assert (lines / "newer.wav").is_file()
+
+
+def test_evidence_with_a_passage_id_twice_is_refused_before_speech(tmp_path):
+    data = json.loads((FIX / "evidence.json").read_text(encoding="utf-8"))
+    twin = dict(data["passages"][0], locator="p. 999")
+    data["passages"].append(twin)
+    evidence = tmp_path / "evidence.json"
+    evidence.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+    r = render(FIX / "episode-en.json", out, "--evidence", str(evidence))
+    assert r.returncode == 1, r.stderr
+    assert "two passages" in r.stderr and twin["id"] in r.stderr
+    assert not out.exists() and "Traceback" not in r.stderr
