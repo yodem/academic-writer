@@ -23058,7 +23058,17 @@ ${entry.text}`;
 
 // src/library/backends.ts
 var limits = thresholds_default.library;
-var NEXT_LINE = /Next: trove items read (\S+) --pages (\d+)-(\d+)(?: --part (\d+))?\s*$/u;
+var NEXT_LINE = /Next: trove items read (\S+) --pages (\S+?)(?: --part (\d+))?\s*$/u;
+var NEXT_MARK = /Next: trove items read\b/u;
+var PAGE_SPEC = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/u;
+function parsePageSpec2(spec) {
+  if (!PAGE_SPEC.test(spec)) return void 0;
+  const ranges = spec.split(",").map((part) => {
+    const [a, b] = part.split("-").map(Number);
+    return { from: a, to: b ?? a };
+  });
+  return ranges.every((range) => range.from <= range.to) ? ranges : void 0;
+}
 var FIRST_BANNER = /^[─—-]{2}\s*Page\s+\d+\s*[─—-]{2}\s*$/mu;
 var MAX_READ_CALLS = 200;
 var PLAIN_ID = /^[A-Za-z0-9_.#:-]+$/u;
@@ -23196,7 +23206,9 @@ var TroveBackend = class {
       seen.add(args2.join(" "));
       let raw = await this.run(args2, timeoutMs);
       const lines = raw.replace(/\s+$/u, "").split("\n");
-      const next = (lines[lines.length - 1] ?? "").match(NEXT_LINE);
+      const lastLine = lines[lines.length - 1] ?? "";
+      const next = lastLine.match(NEXT_LINE);
+      if (!next && NEXT_MARK.test(lastLine)) throw new LibraryError("parse", `ERROR library: could not read the next page range trove named while reading ${book}: ${lastLine.trim()}`);
       if (next) {
         lines.pop();
         raw = `${lines.join("\n")}
@@ -23211,12 +23223,25 @@ var TroveBackend = class {
 ${page.text}`;
         else merged.push({ ...page });
       }
-      if (!next || next[1] !== book) break;
-      const start = Number(next[2]);
-      const end = Math.min(Number(next[3]), lastWanted);
-      if (start > end) break;
-      args2 = ["items", "read", book, "--pages", `${start}-${end}`, ...next[4] ? ["--part", next[4]] : []];
-      if (seen.has(args2.join(" "))) throw new LibraryError("parse", `ERROR library: trove named the same next range twice (${start}-${end}) while reading ${book}; stopped instead of looping`);
+      if (!next) break;
+      if (next[1] !== book) throw new LibraryError("parse", `ERROR library: trove continued with another book (${next[1]}) while reading ${book}; stopped instead of returning a partial read`);
+      const ranges = parsePageSpec2(next[2]);
+      if (!ranges) throw new LibraryError("parse", `ERROR library: could not read the next page range trove named (${next[2]}) while reading ${book}`);
+      const specFirst = ranges[0].from;
+      let nextPages;
+      let firstPage;
+      if (wanted) {
+        const hit = [];
+        for (const range of ranges) for (let page = range.from; page <= Math.min(range.to, lastWanted); page += 1) if (wanted.has(page) && !hit.includes(page)) hit.push(page);
+        if (hit.length === 0) break;
+        nextPages = formatPageRanges(hit);
+        firstPage = Math.min(...hit);
+      } else {
+        nextPages = ranges.map((range) => range.from === range.to ? String(range.from) : `${range.from}-${range.to}`).join(",");
+        firstPage = specFirst;
+      }
+      args2 = ["items", "read", book, "--pages", nextPages, ...next[3] && firstPage === specFirst ? ["--part", next[3]] : []];
+      if (seen.has(args2.join(" "))) throw new LibraryError("parse", `ERROR library: trove named the same next range twice (${nextPages}) while reading ${book}; stopped instead of looping`);
     }
     return { pages: wanted ? merged.filter((page) => wanted.has(page.page)) : merged, raw: raws.join(""), title: first?.header[0], pageCount: first?.pageCount ?? null };
   }
@@ -51258,7 +51283,7 @@ function deriveBudget(calls, wrapper) {
 }
 var SHELL_META = /[$`;|&<>()\\\n\r]/u;
 var BOOK_ID = /^[A-Za-z0-9._#:_-]+$/u;
-var PAGE_SPEC = /^\d{1,6}(?:-\d{1,6})?(?:,\d{1,6}(?:-\d{1,6})?)*$/u;
+var PAGE_SPEC2 = /^\d{1,6}(?:-\d{1,6})?(?:,\d{1,6}(?:-\d{1,6})?)*$/u;
 function unquote(token) {
   const first = token[0];
   return token.length >= 2 && (first === "'" || first === '"') && token.endsWith(first) ? token.slice(1, -1) : token;
@@ -51283,7 +51308,7 @@ function commandProblem(call, wrapper) {
     const value = rest[index + 1];
     if (value === void 0 || seen.has(flag)) return "missing or repeated option value";
     if (flag === "--source" && !BOOK_ID.test(value)) return "book id is not plain";
-    if (flag === "--pages" && !PAGE_SPEC.test(value)) return "page list is not plain";
+    if (flag === "--pages" && !PAGE_SPEC2.test(value)) return "page list is not plain";
     seen.add(flag);
     values.set(flag, value);
     index += 1;
