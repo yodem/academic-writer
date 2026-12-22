@@ -66,6 +66,74 @@ def test_a_page_in_smaller_type_still_continues_the_paragraph():
     assert len(collect.rebuild(pages, layout, "w1")["paragraphs"]) == 1
 
 
+def test_a_skewed_page_does_not_break_paragraphs():
+    rows = ["the scan leans a little to one side and", "every line starts further right than the one",
+            "above it, so that in the end the last lines.", "Seem to be indented although they are not",
+            "at all and they go on like this for a while", "until the page is over and done with.",
+            "A real new paragraph is set in from its", "neighbours and it is still found."]
+    layout = layout_of([(r, {"x0": 60 + 1.6 * i + (10 if r.startswith("A real") else 0)}) for i, r in enumerate(rows)])
+    result = collect.rebuild({1: "\n".join(rows)}, layout, "w1")
+    assert [t.split()[0] for t in texts(result)] == ["the", "A"]
+
+
+def test_no_break_inside_a_sentence():
+    rows = ["causes and effects which aim at the", "great purpose of the whole.",
+            "If nature has this law then the brain,", "and all the rest follow it."]
+    layout = layout_of([(rows[0], {"size": 11.5}), (rows[1], {"size": 10.0}), (rows[2], {"x0": 70, "size": 11.5}),
+                        (rows[3], {"size": 10.0})])
+    result = collect.rebuild({1: "\n".join(rows)}, layout, "w1")
+    assert texts(result) == [" ".join(rows[:2]), " ".join(rows[2:])]
+    blank = collect.rebuild({1: "it goes on and\n\nThen it stops.\n"}, None, "w1")
+    assert [u["para"] for u in blank["uncertain"]] == [blank["paragraphs"][1]["id"]]  # never silent
+
+
+def note(text, y0, x0=60):
+    return (text, {"y0": y0, "x0": x0, "size": 8.0})
+
+
+def test_footnotes_leave_the_body_which_joins_across_them():
+    first = ["the soul was, as far as its", "nature goes, a thing that", "has limits of its own and"]
+    second = ["inner being is concerned, bound.", "So much for that."]
+    pages = {1: "# Printed page 1\n" + "\n".join(first) + "\n*\n\nSee the other letter.\n\n1\n\n"
+                "Probably an old source.\n\n1\n", 2: "# Printed page 2\n" + "\n".join(second) + "\n"}
+    layout = layout_of(first + [note("* See the other letter.", 500), note("1 ", 514),
+                                note("Probably an old source.", 515, 80)], second)
+    result = collect.rebuild(pages, layout, "w1")
+    assert texts(result) == [" ".join(first + second)]
+    assert [(page, text) for _, page, text in result["footnotes"]] == [
+        ("1", "*"), ("1", "See the other letter."), ("1", "1"), ("1", "Probably an old source.")]
+
+
+def test_a_note_run_into_the_last_body_line_is_cut_off():
+    pages = {1: "the first line of the page sets the scene and\nit is a longing for the good, our selfSee the eighth letter.\n", 2: "determination and no more.\n"}
+    layout = layout_of(["the first line of the page sets the scene and", "it is a longing for the good, our self-", note("See the eighth letter.", 500)],
+                       ["determination and no more."])
+    result = collect.rebuild(pages, layout, "w1")
+    assert texts(result)[0].endswith("sets the scene and it is a longing for the good, our self-determination and no more.")
+    assert [text for *_, text in result["footnotes"]] == ["See the eighth letter."]
+    assert result["paragraphs"][0]["repairs"][0]["to"] == "self-"
+
+
+def test_without_pdf_a_possible_footnote_is_asked_about_not_removed():
+    pages = {1: "The body ends here and\n*\n\nSee the other letter.\n"}
+    result = collect.rebuild(pages, None, "w1")
+    assert "See the other letter." in " ".join(texts(result)) and not result["footnotes"]
+    assert any("footnote" in u["why"] for u in result["uncertain"])
+
+
+def test_footnote_marks_go_only_with_evidence():
+    rows = ["This truth is uncommonly important.51", "Such is the origin of a pleasure.11",
+            "It needs no support any further.*", "A star on its own stays.* here"]
+    marked = layout_of([(rows[0], {"sups": [["important.", "51"]]}), (rows[1], {"sups": [["pleasure.", "11"]]}),
+                        rows[2], note("See the other letter.", 500)])
+    result = collect.rebuild({1: "\n".join(rows[:3]) + "\nSee the other letter.\n"}, marked, "w1")
+    assert " ".join(texts(result)) == ("This truth is uncommonly important. Such is the origin of a pleasure. "
+                                       "It needs no support any further.")
+    assert len(result["paragraphs"][0]["repairs"]) == 3
+    bare = collect.rebuild({1: rows[3]}, layout_of([rows[3]]), "w1")
+    assert texts(bare) == [rows[3]]
+
+
 def test_without_pdf_every_possible_break_is_listed():
     pages = {7: "# Printed page 3\nthe first paragraph goes on and on and on\nand it ends right at the margin here.\n"
                 "It may or may not be a new paragraph here\nshort.\nThis one follows a short line of text too.\n"}

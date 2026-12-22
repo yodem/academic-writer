@@ -37,6 +37,8 @@ BARE_NUMBER = re.compile(r"\[?\s*\d{1,4}\s*\]?")
 ENDS = re.compile(r"[.!?…][\"”'’)\]]*$")
 OPENS = re.compile(r"[\"“'(\[–—-]*\s*[A-Zא-ת0-9]")
 LINE_HYPHEN = re.compile(r"\w-$")
+NOTE_MARK = re.compile(r"[*†‡^]{1,3}|\d{1,2}|[a-z]")  # a footnote's mark on a line of its own
+RAISED_MARK = re.compile(r"(\S*[.,;:!?\"”'’)])([*†‡^]{1,3})(?!\w)")  # one the PDF sets at full size
 
 # Break certainty before a line.
 YES, NO, ASK_SPLIT, ASK_JOIN = "yes", "no", "ask-split", "ask-join"
@@ -136,7 +138,7 @@ def read_pdf_layout(path: Path) -> list:
                     for span in spans:
                         mark = span["text"].strip()
                         words = before.split()
-                        if (span["size"] < 0.8 * size and len(mark) == 1 and words and not before[-1].isspace()
+                        if (span["size"] < 0.8 * size and (len(mark) == 1 or (len(mark) == 2 and mark.isdigit())) and words and not before[-1].isspace()
                                 and words[-1][-1] in ".,;:!?\"”’)"):
                             sups.append([words[-1], mark])
                         before += span["text"]
@@ -155,6 +157,22 @@ def _spellings(lines: List[dict]) -> List[List[str]]:
             out[i].append(_key(first["text"] + word))
             out[i + 1].append(_key(rest))
     return [[key for key in keys if key] for keys in out]
+
+
+def _note_block(lines: List[dict]) -> set:
+    """The lines of the small type at the foot of a PDF page."""
+    if not lines:
+        return set()
+    body = sorted(l["size"] for l in lines)[3 * len(lines) // 4]
+    block: set = set()
+    for i in sorted(range(len(lines)), key=lambda n: -lines[n]["y0"]):
+        line = lines[i]
+        if line["size"] < 0.55 * body or (line["size"] > 0.85 * body and BARE_NUMBER.fullmatch(line["text"].strip())):
+            continue  # a download stamp or the page number
+        if line["size"] > 0.85 * body:
+            break
+        block.add(i)
+    return block
 
 
 class Layout:
@@ -188,13 +206,46 @@ class Layout:
                 line["pdf"] = best
                 self.used.add(best[0])
 
+    def take_notes(self, lines: List[dict]) -> List[dict]:
+        """Remove from the end of a Trove page the notes the PDF has at that page's foot, and return them."""
+        blocks = {n: _note_block(self.pages[n]["lines"]) for n in {l["pdf"][0] for l in lines if "pdf" in l}}
+        text = "".join(_key(self.pages[n]["lines"][i]["text"]) for n, block in sorted(blocks.items())
+                       for i in sorted(block))
+        count, proven = 0, False
+        for line in reversed(lines):
+            key, at = _key(line["text"]), line.get("pdf")
+            found = bool(at and at[1] in blocks[at[0]]) or (len(key) >= 3 and key in text)
+            if not found and not (text and NOTE_MARK.fullmatch(line["text"])):
+                break
+            count, proven = count + 1, proven or found
+        taken = lines[len(lines) - count:] if proven else []
+        del lines[len(lines) - len(taken):]
+        return self._cut_note(lines, blocks) + taken
+
+    def _cut_note(self, lines: List[dict], blocks: Dict[int, set]) -> List[dict]:
+        """A note the page text ran into its last body line, losing that line's hyphen."""
+        for number, block in blocks.items():
+            for i in block:
+                note = self.pages[number]["lines"][i]["text"]
+                if lines and len(_key(note)) >= 8 and lines[-1]["text"].endswith(note) and lines[-1]["text"] != note:
+                    last, body = lines[-1], lines[-1]["text"][:-len(note)].rstrip()
+                    word = body.split()[-1]
+                    if any(l["text"].endswith(word + "-") for l in self.pages[number]["lines"]):
+                        body, last["restored"] = body + "-", word
+                    last["text"] = body
+                    return [dict(last, text=note)]
+        return []
+
     def place(self, at: Tuple[int, int]) -> dict:
         lines = self.pages[at[0]]["lines"]
         line = lines[at[1]]
-        left = statistics.median(l["x0"] for l in lines)
-        right = statistics.median(l["x1"] for l in lines)
-        start = right - line["x1"] if self.rtl else line["x0"] - left
-        end = line["x0"] - left if self.rtl else right - line["x1"]
+        near = lines[max(0, at[1] - 3):at[1] + 4]  # a skewed scan drifts, so the margin is the neighbours'
+        if self.rtl:
+            start = max(l["x1"] for l in near) - line["x1"]
+            end = line["x0"] - statistics.median(l["x0"] for l in lines)
+        else:
+            start = line["x0"] - min(l["x0"] for l in near)
+            end = statistics.median(l["x1"] for l in lines) - line["x1"]
         gaps = [b["y0"] - a["y0"] for a, b in zip(lines, lines[1:]) if b["y0"] > a["y0"]]
         gap = at[1] > 0 and bool(gaps) and line["y0"] - lines[at[1] - 1]["y0"] > 1.5 * statistics.median(gaps)
         body = statistics.median(l["size"] for l in lines)  # type size differs from one scanned page to the next
@@ -224,8 +275,15 @@ class Layout:
         return out
 
     def footnotes(self) -> List[Tuple[str, str]]:
-        return [(word + mark, word) for n in sorted(self.used) for l in self.pages[n]["lines"]
-                for word, mark in l.get("sups", [])]
+        out = []
+        for number in sorted(self.used):
+            lines = self.pages[number]["lines"]
+            block = _note_block(lines)
+            for i, line in enumerate(lines):
+                out += [(word + mark, word) for word, mark in line.get("sups", [])]
+                if block and i not in block:  # the page has notes, so a mark after a word points at one
+                    out += [(word + mark, word) for word, mark in RAISED_MARK.findall(line["text"])]
+        return out
 
 
 def _repair(text: str, fixes: List[tuple]) -> Tuple[str, list]:
@@ -249,23 +307,28 @@ def _anchor(work: str, line: dict) -> str:
     return f"{work}|{line['book']}|{line['text']}"
 
 
-def _break_before(previous: dict, line: dict, short: float) -> str:
-    if line["book"] - previous["book"] > 1:
-        return YES
+def _break_before(previous: dict, line: dict, short: float, ended: bool) -> str:
+    """ended: the text so far closes a sentence. Where it does not, only a heading breaks without asking."""
     a, b = previous["page"], line["page"]
-    if a and b and a.isdigit() and b.isdigit() and int(b) - int(a) not in (0, 1):
+    jump = a and b and a.isdigit() and b.isdigit() and int(b) - int(a) not in (0, 1)
+    if line["text"].startswith("#") or previous["text"].startswith("#"):
         return YES
-    if line["blank"] or line["text"].startswith("#") or previous["text"].startswith("#"):
-        return YES
+    if line["book"] - previous["book"] > 1 or jump or line["blank"]:
+        heading = (previous.get("place") or {}).get("centred") or (line.get("place") or {}).get("centred")
+        return YES if ended or heading else ASK_JOIN
     here, there = line.get("place"), previous.get("place")
     if here and there:
         if here["centred"] and there["centred"]:
             return NO
-        if here["indented"] or there["centred"] or abs(here["size"] - there["size"]) > 0.5 \
+        if here["centred"] or there["centred"]:
+            return YES
+        if not ended:
+            return NO
+        if here["indented"] or abs(here["size"] - there["size"]) > 0.75 \
                 or (here["gap"] and here["page"] == there["page"]):  # a page's first line sits under its running head
             return YES
         return NO
-    if not (ENDS.search(previous["text"]) and OPENS.match(line["text"])):
+    if not (ended and OPENS.match(line["text"])):
         return NO
     return ASK_JOIN if len(previous["text"]) < short else ASK_SPLIT
 
@@ -277,6 +340,7 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
     heads = _running_heads(layout, pages)
     found = Layout(layout, rtl) if layout else None
     removed: List[tuple] = []
+    footnotes: List[tuple] = []
     lines: List[dict] = []
     for number in sorted(pages):
         segments = _segments(pages[number], removed, number)
@@ -299,6 +363,7 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
             for line in flat:
                 if "pdf" in line:
                     line["place"] = found.place(line["pdf"])
+            footnotes += [(number, line["page"], line["text"]) for line in found.take_notes(flat)]
         lines += flat
 
     fixes: List[tuple] = []
@@ -309,7 +374,8 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
     short = deck.thresholds()["shortLineRatio"] * statistics.median([len(l["text"]) for l in lines] or [0])
     groups: List[List[dict]] = []
     for i, line in enumerate(lines):
-        kind = YES if i == 0 else _break_before(lines[i - 1], line, short)
+        kind = YES if i == 0 else _break_before(lines[i - 1], line, short,
+                                                bool(ENDS.search(_repair(lines[i - 1]["text"], fixes)[0])))
         anchor = _anchor(work, line)
         if i and anchor in answers.get("split", []):
             kind = YES
@@ -327,6 +393,8 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
         count[first["book"]] = count.get(first["book"], 0) + 1
         ident = f"{work}-{first['book']}-{count[first['book']]}"
         text, repairs = _repair(_join(group), fixes)
+        repairs += [{"from": l["restored"], "to": l["restored"] + "-", "why": "line-end hyphen, seen in the PDF"}
+                    for l in group if "restored" in l]
         numbers = [l["page"] for l in group]
         page = None
         if all(n and re.fullmatch(r"[0-9]+|[ivxlc]+", n) for n in numbers):
@@ -343,6 +411,9 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
         if first["kind"] == ASK_JOIN:
             uncertain.append({"para": ident, "why": "a short line ends before it; join it to the one above?"})
             anchors[ident] = _anchor(work, first)
+        if any("place" not in l and (NOTE_MARK.fullmatch(l["text"]) or l["text"].startswith(("* ", "** ")))
+               for l in group):
+            uncertain.append({"para": ident, "why": "a footnote may be inside this paragraph; check it"})
         for at, line in enumerate(group):
             if line["kind"] == ASK_SPLIT:
                 before = _repair(_join(group[:at]), fixes)[0]
@@ -351,7 +422,8 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
                     uncertain.append({"para": ident, "sentence": sentence,
                                       "why": "a line ends before this sentence; new paragraph?"})
                     anchors[f"{ident}:{sentence}"] = _anchor(work, line)
-    return {"paragraphs": paragraphs, "uncertain": uncertain, "anchors": anchors, "removed": removed}
+    return {"paragraphs": paragraphs, "uncertain": uncertain, "anchors": anchors, "removed": removed,
+            "footnotes": footnotes}
 
 
 # --- lecture ---------------------------------------------------------------------------------------
@@ -661,6 +733,8 @@ def gather(folder: Path, slug: str, number: int, project: Path, runner: Callable
             "removedLines": [{"page": n, "line": text} for result in built for n, text in result["removed"]],
             "outliers": [p["id"] for p in paragraphs
                          if not limits["paragraphMinWords"] <= len(p["text"].split()) <= limits["paragraphMaxWords"]],
+            "removedFootnotes": [{"bookPage": n, "page": page, "line": text}
+                                 for result in built for n, page, text in result["footnotes"]],
             "warnings": warnings}
 
 
