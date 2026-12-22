@@ -1,5 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmdirSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { dataDir, projectDir } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
@@ -105,21 +106,52 @@ function spentUsd(runId: string, pipeline: Pipeline): number {
   }
   return total;
 }
+type Owner = { pid: number; host: string; token: string };
+function lockOwner(lock: string): Owner | undefined {
+  try {
+    const owner = JSON.parse(readFileSync(join(lock, 'owner'), 'utf8')) as Partial<Owner> | null;
+    if (Number.isInteger(owner?.pid) && owner!.pid! > 0 && typeof owner!.host === 'string' && /^[\w-]+$/.test(String(owner!.token))) return owner as Owner;
+  } catch { /* no owner to read */ }
+  return undefined;
+}
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+}
+/** Move a lock whose owner is gone out of the way; on another host, or with no owner written, only a very old one.
+ * The new name belongs to that owner and the folder is never empty, so a second taker cannot rename a newer lock onto it. */
+function takeOverLock(lock: string): void {
+  try {
+    const owner = lockOwner(lock);
+    const age = Date.now() - statSync(lock).mtimeMs;
+    // the lock is never held across an await, so one with this process id was left by an earlier process
+    const gone = owner?.host === hostname() ? owner.pid === process.pid || !alive(owner.pid) : age > thresholds.reservation.lockForeignStaleMs;
+    if (!gone) return;
+    const aside = `${lock}.stale-${owner?.token ?? Math.trunc(statSync(lock).mtimeMs)}`;
+    renameSync(lock, aside);
+    if (!owner) writeFileSync(join(aside, 'taken'), '');
+  } catch { /* released or taken meanwhile */ }
+}
 /** One writer at a time per run, across processes too. */
 function withRunLock<T>(runId: string, work: () => T): T {
   const lock = join(runDir(runId), 'charges.lock');
   mkdirSync(runDir(runId), { recursive: true });
-  const deadline = Date.now() + 10_000;
+  const token = randomUUID();
+  const deadline = Date.now() + thresholds.reservation.lockWaitMs;
   for (;;) {
     try { mkdirSync(lock); break; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      // the lock is held for milliseconds; an old one was left by a killed process
-      try { if (Date.now() - statSync(lock).mtimeMs > 5_000) rmdirSync(lock); } catch { /* released meanwhile */ }
+      takeOverLock(lock);
       if (Date.now() > deadline) throw new AwError('ERROR', 'budget', `cannot lock the charges of run ${runId}: remove ${lock}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
   }
-  try { return work(); } finally { rmdirSync(lock); }
+  try {
+    writeFileSync(join(lock, 'owner'), JSON.stringify({ pid: process.pid, host: hostname(), token }));
+    return work();
+  } finally {
+    // only our own lock; a failure here must not hide what the work returned or threw
+    try { if (lockOwner(lock)?.token === token) rmSync(lock, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for the next taker */ }
+  }
 }
 
 export type Reservation = { usd: number; settle(actualUsd: number): void };
@@ -145,6 +177,7 @@ export class Budget {
       if (persisted) appendLine(join(runDir(this.runId), 'charges.jsonl'), { id, pipeline, usd: amount });
     };
     const take = (): void => {
+      this.checkTokens(step);
       const cap = this.capUsd();
       const spent = persisted ? spentUsd(this.runId, pipeline) : [...this.held.values()].reduce((a, b) => a + b, 0);
       if (cap !== undefined && spent + usd > cap + 1e-9) {
@@ -155,11 +188,16 @@ export class Budget {
     if (persisted) withRunLock(this.runId, take); else take();
     return { usd, settle: (actualUsd: number) => { if (persisted) withRunLock(this.runId, () => record(actualUsd)); else record(actualUsd); } };
   }
+  /** Refuse a request before it is sent once the answers so far are over the token limit. */
+  checkTokens(step: string): void {
+    if (this.tokens > this.caps.maxTokens) throw new AwError('CAP_REACHED', step, `token limit of ${this.caps.maxTokens} exceeded for ${this.runId}`);
+  }
+  /** Count an answer that arrived. It throws over a limit, but the answer is paid: the caller still uses it. */
   charge(usage: Usage, costUsd = 0, step: string = 'write.draft'): void {
     this.tokens += usage.in + usage.out;
     this.usd += costUsd;
     const cap = this.capUsd();
-    if (this.tokens > this.caps.maxTokens) throw new AwError('CAP_REACHED', step, `token limit of ${this.caps.maxTokens} exceeded for ${this.runId}`);
+    this.checkTokens(step);
     if (cap !== undefined && this.usd > cap + 1e-9) throw new AwError('CAP_REACHED', step, `dollar limit of $${cap} exceeded for ${this.runId}; set AW_MAX_USD=<dollars> to raise it`);
   }
 }

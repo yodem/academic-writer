@@ -41,8 +41,13 @@ export function countGeminiOcr(runId: string): number {
   if (!existsSync(file)) return 0;
   return readFileSync(file, 'utf8').split('\n').filter(Boolean).reduce((n, l) => { try { return n + Number((JSON.parse(l) as { pages?: number }).pages ?? 1); } catch { return n + 1; } }, 0);
 }
-/** Record the pages of one Gemini request before it is sent. */
-function reserve(runId: string, pages: number[]): void { mkdirSync(dirname(reserveFile(runId)), { recursive: true }); appendLine(reserveFile(runId), { ts: new Date().toISOString(), pid: process.pid, pages: pages.length, page_numbers: pages }); }
+/** Record the pages of one Gemini request before it is sent. The returned function takes them back with a negative row. */
+function reserve(runId: string, pages: number[]): () => void {
+  mkdirSync(dirname(reserveFile(runId)), { recursive: true });
+  const row = (count: number): void => appendLine(reserveFile(runId), { ts: new Date().toISOString(), pid: process.pid, pages: count, page_numbers: pages });
+  row(pages.length);
+  return () => row(-pages.length);
+}
 /** One cost gate for every Gemini OCR path: cumulative per run id (ledger rows plus calls made now), lifted by --confirm-cost. */
 export type Gate = { used: number; cap: number; confirm: boolean; held: number; runId: string; model: string; /** Why the dollar limit stopped Gemini; no further page is sent. */ limit?: string };
 /** A run id names a folder under .academic-helper/runs: no path separators, no '..', not absolute. */
@@ -168,8 +173,12 @@ async function readGemini(scans: Scan[], options: OcrOptions, gate: Gate): Promi
     const numbers = batch.map((s) => s.page_number);
     if (!gate.confirm && gate.used + numbers.length > gate.cap) { pages.push(...numbers.map((n) => heldPage(n, gate))); continue; }
     if (gate.limit) { pages.push(...numbers.map((n) => limitPage(n, gate.limit!))); continue; }
-    // persisted right before the request: a run killed mid-call still counts these pages, a refused one does not
-    const onSend = (): void => { reserve(options.runId, numbers); gate.used += numbers.length; };
+    // persisted right before the request: a run killed mid-call still counts these pages, a refused one gives them back
+    const onSend = (): (() => void) => {
+      const release = reserve(options.runId, numbers);
+      gate.used += numbers.length;
+      return () => { release(); gate.used -= numbers.length; };
+    };
     const parts: ImagePart[] = batch.map((s) => ({ inlineData: { mimeType: mimeOf(s.png), data: readFileSync(s.png).toString('base64') } }));
     let result: Awaited<ReturnType<typeof callGemini>>;
     try {

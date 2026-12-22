@@ -206,8 +206,6 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
       for (const src of previous.sources ?? []) if (!sources.some((x) => x.id === src.id)) sources.push(src);
     } catch { /* unreadable previous file: overwrite */ }
   }
-  // a source that an earlier cut build missed and this one did not ask for is still missing
-  for (const id of previous?.incomplete?.missing ?? []) if (!fetched.some((f) => f.id === id)) missing.push(id);
   const output: BuildResult = { sources, passages };
   if (missing.length) {
     const note = `The evidence is incomplete: no passages were extracted from ${missing.join(', ')}${limit ? ` (${limit})` : ''}. Run the command again to extract them; the sources already done are not sent again.`;

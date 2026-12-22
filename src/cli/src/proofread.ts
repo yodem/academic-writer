@@ -42,16 +42,28 @@ export type RunProofreadOptions = { article?: string; chunks?: number | Chunk[];
 export type ProofreadResult = { changes: Change[]; memo: string; proofed: string; report: string; /** What the dollar limit left undone. */ incomplete?: string };
 
 /** The replies already paid for, on disk until a run of this output folder is complete: a rerun of the same request does not pay again. */
-type Paid = <T>(request: unknown, call: () => Promise<T>) => Promise<T>;
+type Paid = <T>(request: unknown, call: () => Promise<T>, valid: (value: T) => boolean) => Promise<T>;
 function paidReplies(path: string): Paid {
   const replies = new Map(jsonLines<{ key: string; value: unknown }>(path).map((row) => [row.key, row.value]));
-  return async <T>(request: unknown, call: () => Promise<T>): Promise<T> => {
+  return async <T>(request: unknown, call: () => Promise<T>, valid: (value: T) => boolean): Promise<T> => {
     const key = createHash('sha256').update(JSON.stringify(request)).digest('hex');
-    if (replies.has(key)) return replies.get(key) as T;
+    // a reply that is not valid is neither saved nor replayed
+    if (replies.has(key) && valid(replies.get(key) as T)) return replies.get(key) as T;
     const value = await call();
-    appendLine(path, { key, value });
+    if (valid(value)) appendLine(path, { key, value });
     return value;
   };
+}
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+function validFind(value: unknown): boolean {
+  return isRecord(value) && Array.isArray(value.changes) && value.changes.every((c: unknown) => isRecord(c)
+    && typeof c.id === 'string' && Number.isInteger(c.line) && typeof c.before === 'string' && (c.after === null || typeof c.after === 'string')
+    && typeof c.class === 'string' && ['low', 'medium', 'high'].includes(c.meaningRisk as string));
+}
+function validVerdicts(value: unknown, changes: Change[]): boolean {
+  if (!isRecord(value) || !Array.isArray(value.verdicts)) return false;
+  const answers = new Map(value.verdicts.filter(isRecord).map((v) => [v.id, v.verdict]));
+  return changes.every((change) => ['uphold', 'refute'].includes(answers.get(change.id) as string));
 }
 const atLimit = (error: unknown): error is AwError => error instanceof AwError && error.code === 'CAP_REACHED';
 
@@ -82,7 +94,11 @@ async function mapLimit<T, R>(items: T[], limit: number, operation: (item: T) =>
   return results;
 }
 async function find(chunk: Chunk, options: RunProofreadOptions, budget: Budget, hspell: Change[], paid: Paid): Promise<Change[]> {
-  const ask = async (system: string, parts: string[]): Promise<unknown> => await paid([system, parts], async () => (await callGemini({ step: 'proofread.find', system, parts, responseSchema: findSchema, runId: options.runId, budget })).json);
+  const ask = async (system: string, parts: string[]): Promise<unknown> => {
+    const reply = await paid([system, parts], async () => (await callGemini({ step: 'proofread.find', system, parts, responseSchema: findSchema, runId: options.runId, budget })).json, validFind);
+    if (!validFind(reply)) throw new AwError('ERROR', 'proofread.find', `invalid reply for chunk ${chunk.index}; it was not saved, so running the command again asks for it again`);
+    return reply;
+  };
   const raw = stubs.find ? await stubs.find(chunk) : await ask(prompt('proofread-find.md'), [`Chunk ${chunk.index}; absolute lines ${chunk.startLine}-${chunk.endLine}\n${options.voiceRules ?? ''}\n${options.venueProfile ? `Venue profile ${options.venue} (opt-in; citation-form suggestions only):\n${options.venueProfile}\n` : ''}Dictionary candidates (propose the correct spelling, or return none if a legitimate name/term):\n${JSON.stringify(hspell)}\n${chunk.text}`]) as { changes: Change[] };
   let candidates = Array.isArray(raw) ? raw : raw.changes;
   const kept: Change[] = [];
@@ -185,8 +201,8 @@ async function proofreadRun(options: RunProofreadOptions): Promise<ProofreadResu
     const getVerdicts = (): Promise<Map<string, Verdict['verdict']>> => {
       verdictPromise ??= (async () => {
         const request = `${prompt('proofread-verify.md')}\nChunk:\n${chunk.text}\nChanges:\n${JSON.stringify(changes)}`;
-        const result = stubs.verify ? await stubs.verify(changes) : await paid(request, async () => (await judge({ step: 'proofread.verify', prompt: request, schema: verifySchema, runId: options.runId, finderProvider: 'gemini', budget })).json) as { verdicts: Verdict[] };
-        const verdicts = Array.isArray(result) ? result : result.verdicts;
+        const result = stubs.verify ? await stubs.verify(changes) : await paid(request, async () => (await judge({ step: 'proofread.verify', prompt: request, schema: verifySchema, runId: options.runId, finderProvider: 'gemini', budget })).json, (value) => validVerdicts(value, changes)) as { verdicts: Verdict[] };
+        const verdicts = Array.isArray(result) ? result : result?.verdicts ?? [];
         const map = new Map(verdicts.map((value) => [value.id, value.verdict]));
         if (changes.some((change) => !map.has(change.id))) throw new Error(`ERROR proofread.verify: missing verdict in ${chunk.id}`);
         return map;
@@ -212,7 +228,7 @@ async function proofreadRun(options: RunProofreadOptions): Promise<ProofreadResu
     memo = options.only && options.only !== 'editorial' ? '' : stubs.memo ? await stubs.memo() : await (async () => {
       const system = prompt('proofread-memo.md');
       const parts = [`Global editorial checks (always apply):\n${editorialChecks}\n\nOptional additive venue profile${options.venue ? ` (${options.venue})` : ''}:\n${venueProfile || 'None available.'}\n\nArticle:\n${content}`];
-      return await paid([system, parts], async () => (await callGemini({ step: 'proofread.memo', system, parts, runId: options.runId, budget })).text);
+      return await paid([system, parts], async () => (await callGemini({ step: 'proofread.memo', system, parts, runId: options.runId, budget })).text, (value) => typeof value === 'string' && value.trim() !== '');
     })();
   } catch (error) {
     // The changes are already paid for: at the limit only the memo is missing, and the files say so.

@@ -326,3 +326,30 @@ test('at the dollar limit the paid extractions are kept and a rerun does not pay
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a paid extraction over the token limit is kept, and a source no longer asked for leaves missing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'aw-evidence-over-'));
+  setPathArguments(['--data-dir', root, '--project-dir', root]);
+  const oldKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'test-key';
+  __stubs({ fetchCk: async (id) => `The text of ${id} is here.` });
+  __setTransport(async (r) => {
+    const id = /Source (cap\d):/.exec(String(r.parts[1]))![1]!;
+    return { text: JSON.stringify({ passages: [{ id: 'p', sourceId: id, locator: '1', quote: `text of ${id}`, gloss: '', relevance: 1 }] }), finishReason: 'STOP', usage: { in: 1, out: 5_100_000 } };
+  });
+  try {
+    process.env.AW_MAX_USD = '1000';
+    const over = await buildEvidence({ sources: ['cap1'], runId: 'over' });
+    assert.equal(over.passages.length, 1);
+    assert.equal(over.incomplete, undefined);
+    process.env.AW_MAX_USD = '0';
+    const cut = await buildEvidence({ sources: ['cap2', 'cap3'], runId: 'over' });
+    assert.deepEqual([...cut.incomplete!.missing].sort(), ['cap2', 'cap3']);
+    const fewer = await buildEvidence({ sources: ['cap2'], runId: 'over' });
+    assert.deepEqual(fewer.incomplete!.missing, ['cap2']);
+  } finally {
+    delete process.env.AW_MAX_USD;
+    if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
