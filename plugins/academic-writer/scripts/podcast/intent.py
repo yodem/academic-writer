@@ -11,13 +11,16 @@ titles and mustUse is the chosen source ids, each once. The outline is a JSON li
 object with a "segments" list; a segment is a title string or an object with a "title".
 
 freeze-check compares two episode files and exits 1 when any claim turn (kind "claim") was added, removed
-or changed in its text or claims. Framing and question turns may change freely.
-Claim turns are matched on (segment id, turn id); a repeated key in either file is refused. Exit codes: 0 fine,
-1 a claim turn changed, was added or was removed, or a duplicate id (freeze-check), 2 bad arguments or unreadable input.
+or changed in its text or claims, or when any turn kept from the first file has another speaker or stands in
+another order. The wording of framing and question turns may change; those that are new, or changed in text, kind
+or claims, are listed to be fact-checked again. Turns are matched on (segment id, turn id); a repeated key in either file is refused.
+Exit codes: 0 fine, 1 something frozen changed or a duplicate id (freeze-check), 2 bad arguments or unreadable
+input.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -37,6 +40,12 @@ def _load(path: str) -> Any:
             return json.load(fh)
     except (OSError, ValueError) as exc:
         raise InputError("Cannot read %s: %s" % (path, exc))
+
+
+def turn_hash(turn: Dict[str, Any]) -> str:
+    """A short sha256 of what a fact check covers: the turn's text, speaker, kind and claims."""
+    covered = [turn.get(key) for key in ("text", "speaker", "kind", "claims")]
+    return hashlib.sha256(json.dumps(covered, sort_keys=True).encode("ascii")).hexdigest()[:16]
 
 
 def segment_titles(outline: Any) -> List[str]:
@@ -82,26 +91,37 @@ def claim_turns(episode: Any, label: str = "episode") -> Dict[Tuple[str, str], D
     return out
 
 
-def _all_keys(episode: Any, label: str) -> None:
-    seen = set()
+def _all_turns(episode: Any, label: str) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """Every turn in spoken order, keyed on (segment id, turn id)."""
+    seen: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for seg in (episode.get("segments") or []) if isinstance(episode, dict) else []:
         for turn in seg.get("turns") or []:
             key = (str(seg.get("id")), str(turn.get("id")))
             if key in seen:
                 raise DuplicateIdError("the %s file has two turns with the same segment and turn id: %s/%s"
                                  % (label, key[0], key[1]))
-            seen.add(key)
+            seen[key] = turn
+    return seen
 
 
 def freeze_diff(before: Any, after: Any) -> List[str]:
-    _all_keys(before, "before")
-    _all_keys(after, "after")
+    old, new = _all_turns(before, "before"), _all_turns(after, "after")
     a, b = claim_turns(before, "before"), claim_turns(after, "after")
     name = "%s/%s"
     problems = ["claim turn %s was removed or is no longer a claim" % (name % k) for k in a if k not in b]
     problems += ["claim turn %s was added" % (name % k) for k in b if k not in a]
     problems += ["claim turn %s changed" % (name % k) for k in a if k in b and a[k] != b[k]]
+    problems += ["turn %s has another speaker" % (name % k) for k in old
+                 if k in new and old[k].get("speaker") != new[k].get("speaker")]
+    if [k for k in old if k in new] != [k for k in new if k in old]:
+        problems.append("the turns are in another order")
     return problems
+
+
+def reworded(before: Any, after: Any) -> List[str]:
+    """Ids of turns that are new or changed in what was checked: their earlier audit no longer covers them."""
+    old, new = _all_turns(before, "before"), _all_turns(after, "after")
+    return [k[1] for k, turn in new.items() if k not in old or turn_hash(old[k]) != turn_hash(turn)]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -128,7 +148,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 fh.write("\n")
             print("wrote %s" % args.out)
             return 0
-        problems = freeze_diff(_load(args.before), _load(args.after))
+        before, after = _load(args.before), _load(args.after)
+        problems = freeze_diff(before, after)
     except InputError as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 2
@@ -140,6 +161,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("FROZEN: " + line, file=sys.stderr)
         return 1
     print("claim turns unchanged")
+    again = reworded(before, after)
+    if again:
+        print("check again: %s" % ", ".join(again))
     return 0
 
 

@@ -92,13 +92,17 @@ export class Library implements ShadowRunner {
     // A whole-book read has its own, longer timeout; a caller that fixed the timeout (the shadow worker) keeps it for everything.
     const readAllEnv = Number(env.AW_LIBRARY_READALL_TIMEOUT_MS);
     const readAllMs = options.readAllTimeoutMs ?? (Number.isFinite(readAllEnv) && readAllEnv > 0 ? readAllEnv : undefined) ?? options.timeoutMs ?? this.override ?? limits.timeoutMs.readAll;
+    const totalEnv = Number(env.AW_LIBRARY_TOTAL_TIMEOUT_MS);
+    this.totalOverride = Number.isFinite(totalEnv) && totalEnv > 0 ? totalEnv : undefined;
     this.trove = this.makeTrove(timeoutMs, readAllMs);
     this.pageindex = this.makePageIndex(timeoutMs, readAllMs);
   }
 
   /** AW_LIBRARY_TIMEOUT_MS replaces every timeout (test and troubleshooting seam; the defaults live in thresholds.json). */
   private readonly override: number | undefined;
-  private makeTrove(timeoutMs: number, readAllTimeoutMs?: number): TroveBackend { return new TroveBackend({ command: this.config.troveCommand, env: allowedEnv(this.env, 'trove'), timeoutMs, readAllTimeoutMs, cwd: this.project, scope: this.scope }); }
+  /** AW_LIBRARY_TOTAL_TIMEOUT_MS replaces the limit on all calls of one Trove read (test and troubleshooting seam). */
+  private readonly totalOverride: number | undefined;
+  private makeTrove(timeoutMs: number, readAllTimeoutMs?: number): TroveBackend { return new TroveBackend({ command: this.config.troveCommand, env: allowedEnv(this.env, 'trove'), timeoutMs, readAllTimeoutMs, readTotalMs: this.totalOverride, readAllTotalMs: this.totalOverride, cwd: this.project, scope: this.scope }); }
   private makePageIndex(timeoutMs: number, readAllTimeoutMs?: number): PageIndexBackend { return new PageIndexBackend({ command: this.config.pageindexCommand, env: allowedEnv(this.env, 'pageindex'), timeoutMs, readAllTimeoutMs, cwd: this.project, scope: this.scope }); }
 
   private get shelf(): Shelf {

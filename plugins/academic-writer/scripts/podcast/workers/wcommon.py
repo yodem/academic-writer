@@ -6,15 +6,18 @@ WAV and duration helpers. It must never import an engine package.
 
 Worker protocol: ``<venv python> <engine>_worker.py <job.json>``. The job holds ``result`` (a path), ``out``
 (the WAV to write), ``turns`` and engine settings; the worker writes ``{"durationsMs": [...]}`` or
-``{"error": "plain words"}`` to the result path and exits 0 or 1.
+``{"error": "plain words"}`` (and ``"code"``, the class of the error, when the engine names one) to the result
+path and exits 0 or 1.
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
+import random
 import re
 import struct
-import subprocess
 import sys
 import wave
 from pathlib import Path
@@ -22,10 +25,13 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 WORKERS_DIR = Path(__file__).resolve().parent
 PODCAST_DIR = WORKERS_DIR.parent
+sys.path.insert(0, str(WORKERS_DIR))
+import procs  # noqa: E402
 
 
 class EngineError(Exception):
-    """A voice engine problem in plain words."""
+    """A voice engine problem in plain words; ``code`` names its class when the engine tells them apart."""
+    code = ""
 
 
 # ------------------------------------------------------------------ where engines live
@@ -71,7 +77,7 @@ def write_result(job: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
         json.dump(payload, fh, ensure_ascii=False)
 
 
-KEY_VARS = ("GOOGLE_API_KEY", "GEMINI_API_KEY")
+KEY_VARS = procs.KEY_VARS
 
 
 def google_api_key(env: Optional[Mapping[str, str]] = None) -> str:
@@ -79,7 +85,7 @@ def google_api_key(env: Optional[Mapping[str, str]] = None) -> str:
     session-env hook exports the plugin's own setting under that name), else the author's GEMINI_API_KEY
     (src/cli/src/library/install.ts). Trimmed; "" when there is none. No file is read."""
     env = os.environ if env is None else env
-    for name in KEY_VARS:
+    for name in KEY_VARS[:2]:  # the other names are only kept out of children and messages
         value = (env.get(name) or "").strip()
         if value:
             return value
@@ -88,10 +94,11 @@ def google_api_key(env: Optional[Mapping[str, str]] = None) -> str:
 
 def scrub(message: str) -> str:
     """Never let an API key reach a log or a result file."""
-    key = os.environ.get("GOOGLE_API_KEY")
-    if key:
-        message = message.replace(key, "***")
-    return message
+    for name in KEY_VARS:
+        key = (os.environ.get(name) or "").strip()
+        if key:
+            message = message.replace(key, "***")
+    return re.sub(r"([?&]key=)[^&\s'\"]+", r"\1***", message, flags=re.I)
 
 
 def worker_main(fn: Callable[[Dict[str, Any]], List[int]], argv: Optional[Sequence[str]] = None) -> int:
@@ -105,10 +112,26 @@ def worker_main(fn: Callable[[Dict[str, Any]], List[int]], argv: Optional[Sequen
         durations = fn(job)
     except Exception as exc:  # the engine's own errors are many; all become one plain line
         text = scrub(str(exc)).strip()
-        write_result(job, {"error": text.splitlines()[0][:300] if text else exc.__class__.__name__})
+        payload = {"error": text.splitlines()[0][:300] if text else exc.__class__.__name__}
+        code = getattr(exc, "code", None)
+        if isinstance(code, str) and code:  # HTTP errors carry a number here: that is not a class of ours
+            payload["code"] = code
+        write_result(job, payload)
         return 1
     write_result(job, {"durationsMs": [int(d) for d in durations]})
     return 0
+
+
+def report(job: Mapping[str, Any], done: int, total: int) -> None:
+    """Tell the parent how far the worker is (``done`` of ``total`` lines): one appended line, which also shows
+    that the worker is alive. Nothing happens for a job with no progress file."""
+    if job.get("progress"):
+        with contextlib.suppress(OSError), open(job["progress"], "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"done": done, "total": total}) + "\n")
+
+
+def words(turn: Mapping[str, Any]) -> int:
+    return len(str(turn.get("text", "")).split())
 
 
 # ------------------------------------------------------------------ pronunciation list
@@ -154,10 +177,12 @@ def parse_wav(data: bytes) -> Tuple[int, int, bytes]:
         if cid == b"fmt " and body + 16 <= len(data):
             _fmt, channels, rate, _br, _ba, bits = struct.unpack("<HHIIHH", data[body:body + 16])
         elif cid == b"data":
-            end = min(len(data), body + size)  # a wrong (or 0xFFFFFFFF) size means "to the end"
+            # a wrong size (0xFFFFFFFF, or 0 from a header written before the audio) means "to the end"
+            end = min(len(data), body + size) if size else len(data)
             if bits != 16:
                 raise EngineError("The audio is not 16-bit.")
-            return rate, channels, data[body:end]
+            frames = data[body:end]
+            return rate, channels, frames[:len(frames) - len(frames) % (2 * max(1, channels))]
         pos = body + size + (size & 1)
     raise EngineError("The WAV file has no audio in it.")
 
@@ -193,19 +218,71 @@ def split_ms(total_ms: int, texts: Sequence[str]) -> List[int]:
     return out
 
 
+def retry_waits(attempts: int, first_s: float, max_s: Optional[float]) -> List[float]:
+    """The longest wait after each failed try: ``first_s``, doubled each time up to ``max_s``. With no ``max_s``
+    every wait is ``first_s``."""
+    count = max(1, int(attempts)) - 1
+    if max_s is None:
+        return [first_s] * count
+    return [min(max_s, first_s * 2 ** i) for i in range(count)]
+
+
 def with_retries(fn: Callable[[], Any], attempts: int, wait_s: float,
-                 sleep: Callable[[float], None]) -> Any:
-    """Call fn up to ``attempts`` times, sleeping wait_s between tries; raise the last error."""
+                 sleep: Callable[[float], None], max_s: Optional[float] = None, jitter: float = 0.0,
+                 rand: Callable[[], float] = random.random) -> Any:
+    """Call fn up to ``attempts`` times, sleeping between tries (see ``retry_waits``); raise the last error.
+    Each wait is shortened by a random part of up to ``jitter`` of it."""
+    waits = retry_waits(attempts, wait_s, max_s)
     last: Optional[BaseException] = None
-    for i in range(max(1, int(attempts))):
+    for i in range(len(waits) + 1):
         try:
             return fn()
         except Exception as exc:
             last = exc
-            if i + 1 < attempts:
-                sleep(wait_s)
+            if i < len(waits):
+                sleep(waits[i] * (1 - jitter * rand()))
     assert last is not None
     raise last
+
+
+# ------------------------------------------------------------------ finished lines (Edge)
+
+LINE_FORMAT = 1  # raise it when a saved line would no longer sound the same as a newly spoken one
+LINE_FILE = re.compile(r"[0-9a-f]{64}(\.wav|\.\d+\.part)\Z")  # a saved or half-saved line, by line_key
+
+
+def line_key(text: str, voice: str, rate: int) -> str:
+    """Names a finished line by everything that changes its sound. Edge is asked for no rate, pitch or volume."""
+    what = json.dumps([LINE_FORMAT, text, voice, int(rate)], ensure_ascii=False)
+    return hashlib.sha256(what.encode("utf-8")).hexdigest()
+
+
+def load_line(folder: str, key: str, rate: int) -> Optional[bytes]:
+    """The saved audio of a line, or None when there is none that is whole, mono, 16-bit and at ``rate``."""
+    try:
+        with wave.open(os.path.join(folder, key + ".wav"), "rb") as w:
+            frames = w.getnframes()
+            if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, int(rate)) or not frames:
+                return None
+            data = w.readframes(frames)
+    except (OSError, EOFError, wave.Error):
+        return None
+    return data if len(data) == frames * 2 else None
+
+
+def save_line(folder: str, key: str, pcm: bytes, rate: int) -> None:
+    """Keep a finished line: written under another name, then renamed, so a half-written file is never read.
+    A line that cannot be saved is only spoken again next time."""
+    if not pcm:
+        return
+    part = os.path.join(folder, "%s.%d.part" % (key, os.getpid()))
+    try:
+        os.makedirs(folder, exist_ok=True)
+        write_wav(part, pcm, rate)
+        os.replace(part, os.path.join(folder, key + ".wav"))
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(part)
 
 
 # ------------------------------------------------------------------ the Backend base class
@@ -231,6 +308,9 @@ class EngineBackend:
     fallback: Optional[str] = None   # backend name render.py may switch to when a chunk fails
     worker = ""             # file name under workers/
     error: type = RuntimeError   # the backends package's BackendError, set by each engine module
+    needs_key = False            # True only for Gemini: its worker keeps the API key
+    cache_dir: Optional[Path] = None  # set by render.py: where finished lines are kept (only Edge uses it)
+    on_progress: Optional[Callable[[Optional[Dict[str, Any]], float], None]] = None  # set by render.py
 
     def __init__(self, thresholds: Dict[str, Any], language: str) -> None:
         self.thresholds = thresholds
@@ -256,7 +336,7 @@ class EngineBackend:
     def announce(self) -> None:
         if self.cloud and not self._announced:
             self._announced = True
-            print("This sends the episode text to %s." % self.service, file=sys.stderr)
+            procs.tell("This sends the episode text to %s." % self.service)
 
     # -- the worker
     def installed(self) -> bool:
@@ -265,6 +345,32 @@ class EngineBackend:
     def preflight(self) -> None:
         """Called by render.py before any chunk is rendered: raise ``self.error`` in plain words when this engine
         cannot run for a reason that is known up front (a missing key). The default has nothing to check."""
+
+    # -- time limits
+    def timeouts(self) -> Dict[str, Any]:
+        return procs.limits(self.thresholds)
+
+    def seconds_per_word(self) -> float:
+        return float(self.timeouts()["localSecondsPerWord"])
+
+    def limits(self, turns: Sequence[Mapping[str, Any]]) -> Dict[str, float]:
+        """The runner's limits for one call: these engines report each line, so they have a no-progress limit,
+        and the total grows with the words to speak."""
+        t = self.timeouts()
+        per_word = self.seconds_per_word()
+        counts = [words(turn) for turn in turns] or [0]
+        return {"total_s": t["startSeconds"] + t["voiceBaseSeconds"] + sum(counts) * per_word,
+                "stall_s": t["stallSeconds"] + max(counts) * per_word,
+                "start_s": t["startSeconds"]}
+
+    def _timed_out(self, exc: "procs.ProcTimeout") -> Exception:
+        if exc.kind == "stalled":
+            text = "%s stopped making progress for %s, so it was stopped" % (self.label, procs.duration(exc.seconds))
+        else:
+            text = "%s was still speaking after %s, so it was stopped" % (self.label, procs.duration(exc.seconds))
+        err = self.error(text)
+        err.timed_out = True
+        return err
 
     def child_env(self, env: Dict[str, str]) -> Dict[str, str]:
         """The worker's environment: a copy of ours with no API key in it. An engine that needs a key adds it."""
@@ -285,27 +391,34 @@ class EngineBackend:
         out = str(job["out"])
         job_path = out + ".job.json"
         job["result"] = out + ".result.json"
+        limits = self.limits(job.get("turns") or [])
+        if limits.get("stall_s"):
+            job["progress"] = out + ".progress"
         Path(job_path).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
         env = dict(os.environ)
         env["HF_HOME"] = str(home / "hf")
         env["PYTHONIOENCODING"] = "utf-8"
         env = self.child_env(env)
         try:
-            proc = subprocess.run([str(py), str(WORKERS_DIR / self.worker), job_path], env=env,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            proc = procs.run([str(py), str(WORKERS_DIR / self.worker), job_path], env=env, keys=self.needs_key,
+                             progress_file=job.get("progress"), on_progress=self.on_progress,
+                             settings=self.timeouts(), **limits)
             try:
                 result = json.loads(Path(job["result"]).read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                tail = (proc.stderr or "").strip().splitlines()[-1:] or ["no answer from the engine"]
-                result = {"error": tail[0][:300]}
-            if proc.returncode != 0 and "error" not in result:
-                result = {"error": "the engine stopped (exit %d)" % proc.returncode}
+                result = None
+            if result is None or (proc.returncode != 0 and "error" not in result):
+                # it died before it could say why; what it printed is a traceback, not for the author
+                result = {"error": "%s stopped unexpectedly before it finished" % self.label}
+        except procs.ProcTimeout as exc:
+            raise self._timed_out(exc)
         except OSError as exc:
             raise self.error("could not start %s: %s" % (self.label, exc))
         finally:
-            for p in (job_path, job["result"]):
+            for p in (job_path, job["result"], job.get("progress")):
                 try:
-                    os.remove(p)
+                    if p:
+                        os.remove(p)
                 except OSError:
                     pass
         return result
@@ -313,7 +426,9 @@ class EngineBackend:
     def run_job(self, job: Dict[str, Any], expect: int) -> List[int]:
         result = self._invoke(job)
         if "error" in result:
-            raise self.error(str(result["error"]))
+            err = self.error(scrub(str(result["error"])))
+            err.code = str(result.get("code") or "")
+            raise err
         durations = [int(d) for d in result.get("durationsMs", [])]
         if len(durations) != expect:
             raise self.error("%s returned %d timings for %d turns" % (self.label, len(durations), expect))

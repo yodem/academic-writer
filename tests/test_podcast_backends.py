@@ -279,7 +279,7 @@ def test_invoke_runs_the_engine_venv_python_with_its_own_cache_folder(tmp_path, 
         Path(job["result"]).write_text(json.dumps({"durationsMs": [3, 4]}), encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(wcommon.subprocess, "run", fake_run)
+    monkeypatch.setattr(wcommon.procs, "run", fake_run)
     b = make("gemini")
     assert b.render_chunk(TURNS, b.voices(EPISODE), str(tmp_path / "o.wav"), 24000) == [3, 4]
     assert seen["cmd"][0] == str(wcommon.venv_python(home / "gemini" / "venv"))
@@ -427,7 +427,7 @@ def _run_with_env(monkeypatch, tmp_path, engine):
         Path(job["result"]).write_text(json.dumps({"durationsMs": [3, 4]}), encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(wcommon.subprocess, "run", fake_run)
+    monkeypatch.setattr(wcommon.procs, "run", fake_run)
     b = make(engine)
     b.render_chunk(TURNS, b.voices(EPISODE), str(tmp_path / "o.wav"), 24000)
     return seen["env"]

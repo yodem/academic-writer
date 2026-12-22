@@ -1,12 +1,13 @@
 """Gemini speech backend (cloud). One multi-speaker request per chunk, run by workers/gemini_worker.py.
 
 Gemini returns one audio for the whole chunk, so per-turn durations are an estimate: the chunk's length
-split by word count (see the worker). One retry on failure; then render.py may hand the chunk to the fallback
-engine it resolved (flag, profile, thresholds podcast.fallback), if that engine is installed.
+split by word count (see the worker). One retry on failure (none after a timeout); then render.py may hand the chunk to the fallback
+engine it resolved (flag, profile, thresholds podcast.fallback), if that engine is installed. A rejected key
+is not retried, and Gemini is not called again in that run.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from . import BackendError
 from workers import wcommon
@@ -20,6 +21,18 @@ class Backend(wcommon.EngineBackend):
     service = "Google (Gemini)"
     worker = "gemini_worker.py"
     error = BackendError
+    needs_key = True
+    dead: Optional[Exception] = None  # the rejected-key error, once Google has refused the key
+
+    def limits(self, turns: List[Dict[str, Any]]) -> Dict[str, float]:
+        """One request, silent while healthy: only a total limit."""
+        return {"total_s": self.timeouts()["geminiSeconds"]}
+
+    def _timed_out(self, exc: Any) -> Exception:
+        err = BackendError("Gemini did not answer within %s, so it was stopped"
+                           % wcommon.procs.duration(exc.seconds))
+        err.timed_out = True
+        return err
 
     def preflight(self) -> None:
         if not wcommon.google_api_key():
@@ -34,6 +47,8 @@ class Backend(wcommon.EngineBackend):
 
     def render_chunk(self, turns: List[Dict[str, Any]], voices: Dict[str, str],
                      out_wav_path: str, sample_rate: int) -> List[int]:
+        if self.dead:
+            raise self.dead
         self.announce()
         names = [self._names.get(spk, spk) for spk in sorted(voices)]
         style = (self.cfg.get("style") or {}).get(self.language, "")
@@ -52,5 +67,10 @@ class Backend(wcommon.EngineBackend):
             try:
                 return self.run_job(dict(job), len(turns))
             except BackendError as exc:
+                if getattr(exc, "code", "") == "bad_key":  # the same key would be refused again, for every part
+                    self.dead = exc
+                    raise
+                if exc.timed_out:  # a second try would double a long wait: let the fallback take over
+                    raise
                 last = exc
         raise last

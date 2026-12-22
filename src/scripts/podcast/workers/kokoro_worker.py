@@ -26,6 +26,8 @@ def synthesize(job: Dict[str, Any]) -> List[int]:
     pcm = bytearray()
     durations: List[int] = []
     rate = 24000
+    total = len(job["turns"])
+    wcommon.report(job, 0, total)  # the model has loaded
     for t in job["turns"]:
         if not t["text"].strip():  # nothing speakable left after cleaning: a short silence keeps the timing aligned
             data = b"\x00\x00" * (rate * SILENCE_MS // 1000)
@@ -35,6 +37,7 @@ def synthesize(job: Dict[str, Any]) -> List[int]:
             data = to_pcm16(samples)
         pcm += data
         durations.append(wcommon.pcm_ms(data, int(rate)))
+        wcommon.report(job, len(durations), total)
     wcommon.write_wav(job["out"], bytes(pcm), int(rate))
     return durations
 

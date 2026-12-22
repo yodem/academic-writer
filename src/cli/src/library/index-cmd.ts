@@ -5,7 +5,7 @@ import type { LedgerRow } from '../ledger.ts';
 import { PLAIN_ID, TroveBackend } from './backends.ts';
 import { loadLibraryConfig, type LibraryConfig, type PageindexSource } from './config.ts';
 import { appendUsage } from './eval/files.ts';
-import { runCommand } from './exec.ts';
+import { killOnSignal, runCommand } from './exec.ts';
 import { childEnv, geminiKeyFrom } from './install.ts';
 import { redact } from './redact.ts';
 import { LibraryError } from './types.ts';
@@ -61,7 +61,8 @@ export function runCapture(command: string[], args: string[], options: { timeout
     const posix = process.platform !== 'win32';
     const child = spawn(file, [...prefix, ...args], { stdio: ['ignore', 'pipe', 'pipe'], env: options.env, cwd: options.cwd, detached: posix, windowsHide: true });
     const kill = (): void => { try { if (posix && child.pid) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } } };
-    const done = (value: Captured): void => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
+    const release = killOnSignal(kill);
+    const done = (value: Captured): void => { if (settled) return; settled = true; release(); clearTimeout(timer); resolve(value); };
     const timer = setTimeout(() => { kill(); child.stdout?.destroy(); child.stderr?.destroy(); done({ code: null, stdout, stderr, timedOut: true, spawnError: null }); }, options.timeoutMs);
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
       bytes += Buffer.byteLength(chunk);

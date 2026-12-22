@@ -57,8 +57,9 @@ def test_quotes_placed_including_niqqud_page(tmp_path):
     out = run_locate(notes, FIX / "evidence.json", FIX / "pages")
     assert out.returncode == 0, out.stderr
     text = notes.read_text(encoding="utf-8")
-    assert "<!-- locate -->" not in text
-    assert "  Trove: src-he-1, page 12" in text  # the page has niqqud, the evidence quote does not
+    assert "<!--" not in text
+    title = load("episode-he.json")["sources"][0]["title"]
+    assert "  - Trove: %s, \u05e2\u05de\u05d5\u05d3 12\n" % title in text  # the page has niqqud, the evidence quote does not
     summary = json.loads(out.stdout)
     assert summary["placed"] >= 1 and summary["flagged"] == 0
 
@@ -115,7 +116,7 @@ def test_hebrew_preserved_outside_placeholders(tmp_path):
     after = notes.read_text(encoding="utf-8").splitlines()
     assert len(before) == len(after)
     for b, a in zip(before, after):
-        if b.strip() != "<!-- locate -->":
+        if "<!-- locate:" not in b:
             assert a.encode("utf-8") == b.encode("utf-8")
 
 
@@ -155,7 +156,7 @@ def test_aw_is_asked_for_pages_as_an_argument_list_never_for_all(monkeypatch):
         seen.append(cmd)
         return Done()
 
-    monkeypatch.setattr(locate.subprocess, "run", fake_run)
+    monkeypatch.setattr(locate.procs, "run", fake_run)
     args = locate.argparse.Namespace(pages_dir=None, aw=None, run=None, project_dir="a b", data_dir=None)
     src = locate.AwPages("src1", args)
     src.ensure([3])

@@ -3,6 +3,13 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+### Changed
+- **The podcast show notes have a new layout.** They list, segment by segment, each quoted passage with its source title, then the sources. Each quote gets "Trove: title, page N" under it, and no internal ids are shown. Notes made earlier can still have their pages filled in.
+- **The podcast fact check judges every part of every line.** The plugin checks the checker's answers before it records them: a line passes only when its factual parts rest on the page the line cites. An answer that is incomplete is asked for again. If the optional polish pass changes a line, that line is checked again.
+- **Every segment and every line in a podcast episode needs its own id.** An episode file that repeats one is now refused before any audio is made, and the message names it. The whole file is checked at this point, so other mistakes in it are also reported before anything is spoken.
+- **Some voices can no longer be installed on some computers, and the plugin says so before it downloads anything.** On a Mac with an Intel processor, Gemini, BlueTTS and Kokoro cannot be installed; Edge can. BlueTTS and Kokoro need macOS 14 or newer. BlueTTS cannot be installed with a Python made for ARM processors on Windows. Installing Kokoro now needs Python 3.12 or 3.13. A voice you already installed stays as it is until you install it again.
+- **Voice engines install from fixed, verified lists.** Each downloaded package and file is checked against a recorded fingerprint. The new install is built beside the old one and replaces it only when complete, so a failed or stopped install leaves the old voice working.
+- **A library read from Trove now has a total time limit.** A page read gives up after 3 minutes and a whole-book read after 20 minutes, with a message and no partial result. This applies to every `aw library` read, not only podcasts. Stopping `aw` also stops the Trove program it started.
 ### Added
 - **A new `anki` phase: `/academic-writer:courses anki <course> --lesson <n>`.** It turns one lesson's lecture and required readings into checked Hebrew Anki cards. You see how many cards each paragraph and topic would get, and nothing is written before your yes.
 - **Each card shows the paragraph it asks about.** Code copies it from the source, with the printed page when the scan has one. A card that fails its check is not loaded.
@@ -13,6 +20,14 @@ All notable changes to the academic-writer plugin are documented here.
 - **A gap check runs before any card is written.** A second reader checks every claim that a point is already covered and every sentence no card uses, then reads the whole text for what is missing.
 - **Review returns the corrected wording.** It runs on Opus, and corrected cards are read once more. Saving a lesson again updates its cards instead of copying them.
 - **It learns from your changes.** Cards you edit, delete, suspend or keep failing, and the reasons points were missed, become proposed rules. Only the rules you accept are used, and reading Anki never changes it.
+- **A long podcast render shows its progress and can be stopped cleanly.** It says which part it is on. A voice, an audio step or a download that hangs is stopped by a time limit, and stopping the render also stops the voice engine.
+- **Render again without speaking again.** `--keep-audio` keeps the spoken parts, and `--from-audio` makes the episode from them, as long as the words, speakers and language are unchanged.
+- **An Edge render that stops partway continues where it left off.** Run the same command again and only the missing lines are sent to Microsoft.
+### Fixed
+- **A podcast render that fails or is stopped keeps your last finished episode.** The audio, chapters and show notes are replaced together, only when all three are ready. If one of them is open in another program, the message says so.
+- **Gemini problems are explained in plain words** (key not accepted, usage limit, no audio returned, no connection), and a rejected key is tried only once.
+- **The loudness and peak of the finished MP3 are now measured.** If it peaks too high or its loudness is off, it is encoded again, and the plugin warns you if it still misses the target.
+- **Tested on Linux only.** The automated checks run no podcast tests on Windows and none at all on macOS, so stopping a render, replacing the episode files and installing a voice have not been tried on either.
 
 ## [0.25.0] — 2026-12-21
 ### Added

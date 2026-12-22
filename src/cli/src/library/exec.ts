@@ -1,9 +1,31 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { constants as osConstants } from 'node:os';
 import { LibraryError } from './types.ts';
 
 export type RunOptions = { timeoutMs: number; maxBuffer: number; env?: NodeJS.ProcessEnv; cwd?: string; scope?: CommandScope };
 
 const STDERR_KEEP = 8192;
+
+// Commands run in their own process group, so a signal that stops aw does not reach them: aw passes it on.
+// The handlers exist only while a command is running.
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+const running = new Set<() => void>();
+
+function onStop(signal: NodeJS.Signals): void {
+  for (const kill of running) kill();
+  // Another handler for this signal (the library eval run) cleans up and exits in its own time.
+  if (process.listenerCount(signal) === 1) process.exit(128 + osConstants.signals[signal]);
+}
+
+/** Have `kill` called if aw is told to stop. The returned function, called when the command has ended, takes it off again. */
+export function killOnSignal(kill: () => void): () => void {
+  // First in line: a `once` handler added earlier removes itself before it runs, and would then look absent.
+  if (running.size === 0) for (const signal of STOP_SIGNALS) process.prependListener(signal, onStop);
+  running.add(kill);
+  return () => {
+    if (running.delete(kill) && running.size === 0) for (const signal of STOP_SIGNALS) process.removeListener(signal, onStop);
+  };
+}
 
 /**
  * A group of commands that live and die together: the shadow worker runs everything for one lookup in one
@@ -47,10 +69,12 @@ export function runCommand(command: string[], args: string[], options: RunOption
     const killTree = (): void => {
       try { if (posix && child.pid) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
     };
+    const release = killOnSignal(killTree);
     const finish = (fn: () => void): void => {
       if (settled) return;
       settled = true;
       options.scope?.remove(child);
+      release();
       clearTimeout(timer);
       fn();
     };

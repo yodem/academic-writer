@@ -34,12 +34,15 @@ def synthesize(job: Dict[str, Any]) -> List[int]:
     pcm = bytearray()
     durations: List[int] = []
     rate = 0
+    total = len(job["turns"])
+    wcommon.report(job, 0, total)  # the model has loaded
     for t in job["turns"]:
         samples, rate = tts.synthesize(t["text"], lang=job["language"], style=styles[job["voices"][t["speaker"]]],
                                        seed=int(job["seed"]))
         chunk = to_pcm16(samples)
         pcm += chunk
         durations.append(wcommon.pcm_ms(chunk, int(rate)))
+        wcommon.report(job, len(durations), total)
     wcommon.write_wav(job["out"], bytes(pcm), int(rate))
     return durations
 
