@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendLedger, Budget, budgetFor, usdFor } from '../src/ledger.ts';
+import { appendLedger, appendLine, Budget, budgetFor, usdFor } from '../src/ledger.ts';
 import { callGemini, __setTransport } from '../src/gemini.ts';
 import { setPathArguments } from '../src/paths.ts';
 import { routeFor, stepIds } from '../src/routing.ts';
@@ -19,6 +19,12 @@ const ask = (runId: string, extra: object = {}) => callGemini({ step: 'write.dra
 const reply = (usage: { in: number; out: number }, finishReason = 'STOP') => async () => ({ text: 'x', finishReason, usage });
 /** Leave exactly `usd` of the write limit unspent. */
 const leave = (runId: string, usd: number): void => { new Budget(runId, budgetFor('write')).reserve(budgetFor('write').maxUsd - usd, 'write.draft'); };
+
+/** For a test whose sums hold at one tariff: the price date is fixed, so the next price row does not break it. */
+const atPrice = (day: string, work: () => Promise<void>) => async (): Promise<void> => {
+  mock.timers.enable({ apis: ['Date'], now: Date.parse(`${day}T00:00:00Z`) });
+  try { await work(); } finally { mock.timers.reset(); }
+};
 
 test('the price changes on 2027-01-01', () => {
   const million = { in: 1_000_000, out: 1_000_000 };
@@ -78,16 +84,16 @@ test('a truncated reply is refused and its usage is still charged', async () => 
   assert.equal(rows('cut')[0]!.cost_usd, usdFor('gemini-3.8-flash', { in: 10, out: 16384 }));
 });
 
-test('concurrent requests cannot both take the last money: they go one after another', async () => {
+test('concurrent requests cannot both take the last money: they go one after another', atPrice('2026-12-22', async () => {
   let open = 0;
   let most = 0;
   __setTransport(async () => { open += 1; most = Math.max(most, open); await new Promise((r) => setTimeout(r, 10)); open -= 1; return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
   leave('both', 0.1);
   await Promise.all([ask('both'), ask('both'), ask('both'), ask('both')]);
   assert.equal(most, 1);
-});
+}));
 
-test('when the requests in flight keep the money, the waiting ones are refused and not sent', async () => {
+test('when the requests in flight keep the money, the waiting ones are refused and not sent', atPrice('2026-12-22', async () => {
   let sent = 0;
   __setTransport(async () => { sent += 1; await new Promise((r) => setTimeout(r, 10)); return { text: 'x', finishReason: 'STOP', usage: { in: 0, out: 0 } }; });
   leave('kept', 0.1);
@@ -95,7 +101,7 @@ test('when the requests in flight keep the money, the waiting ones are refused a
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
   assert.equal(sent, 1);
   assert.ok(rows('kept').some((r) => r.exit === 'CAP_REACHED' && r.cost_usd === 0));
-});
+}));
 
 test('large Hebrew sources in parallel pass at the 2027 price', async () => {
   mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-02T00:00:00Z') });
@@ -176,4 +182,42 @@ test('old rows with a prefixed or unpriced model are counted with a notice, not 
     await assert.rejects(ask('legacy', { model: 'gemini-2.5-flash' }), /no price for model gemini-2\.5-flash/);
     assert.equal(sent, 0);
   } finally { warned.mock.restore(); }
+});
+
+test('a request the API refused with 4xx costs nothing; a timeout, network error or 5xx keeps its reservation', async () => {
+  const fail = (status?: number) => async (): Promise<never> => { throw Object.assign(new Error(`failed ${status ?? 'network'}`), status ? { status } : {}); };
+  for (const status of [400, 401, 403, 429]) {
+    __setTransport(fail(status));
+    await assert.rejects(ask('refused'), new RegExp(`failed ${status}`));
+  }
+  assert.deepEqual(rows('refused').map((r) => r.cost_usd), [0, 0, 0, 0]);
+  assert.doesNotThrow(() => new Budget('refused', budgetFor('write')).reserve(budgetFor('write').maxUsd, 'write.draft'));
+  for (const status of [undefined, 408, 499, 500, 503]) {
+    __setTransport(fail(status));
+    await assert.rejects(ask(`unknown-${status}`), /failed/);
+    assert.ok(rows(`unknown-${status}`)[0]!.cost_usd > 0.03, String(status));
+  }
+});
+
+test('a broken row in a ledger file never switches the limit off', () => {
+  const warned = mock.method(process.stderr, 'write', () => true);
+  try {
+    const dir = join(temp, '.academic-helper', 'runs', 'broken');
+    mkdirSync(dir, { recursive: true });
+    const good = { id: 'a', pipeline: 'write', usd: 2 };
+    const bad = [null, 7, {}, { ...good, usd: 'x' }, { ...good, usd: null }, { ...good, usd: -100 }, { ...good, id: 'b', usd: -100 }, { id: 'c', pipeline: 'write' }, { id: 5, pipeline: 'write', usd: 1 }, { id: 'd', pipeline: 'nope', usd: 1 }];
+    writeFileSync(join(dir, 'charges.jsonl'), [good, ...bad].map((row) => JSON.stringify(row)).join('\n') + '\n{"id":"a","pipeline":"write","usd":1e999}\n');
+    for (const tokens of ['many', -1_000_000_000]) appendLine(join(dir, 'usage.jsonl'), { run_id: 'broken', step: 'write.draft', provider: 'gemini', model: 'gemini-3.8-flash', input_tokens: tokens, output_tokens: 0, cost_usd: null });
+    appendLine(join(dir, 'usage.jsonl'), null);
+    const budget = new Budget('broken', budgetFor('write'));
+    assert.throws(() => budget.reserve(1.01, 'write.draft'), /CAP_REACHED.*\$2\.0000 already spent/);
+    budget.reserve(1, 'write.draft');
+    assert.ok(warned.mock.calls.some((c) => /charges\.jsonl.*left out/.test(String(c.arguments[0]))));
+  } finally { warned.mock.restore(); }
+});
+
+test('the ocr phase names every Gemini model that has a price', () => {
+  const phase = readFileSync(join(import.meta.dirname, '..', '..', '..', '..', 'skills', 'library', 'phases', 'ocr.md'), 'utf8');
+  const flag = phase.split('\n').find((line) => line.includes('**Stronger models'))!;
+  for (const model of Object.keys(thresholds.prices).filter((k) => !k.startsWith('_'))) assert.ok(flag.includes(`\`${model}\``), model);
 });

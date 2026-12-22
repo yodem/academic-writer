@@ -72,13 +72,31 @@ function oldRowUsd(row: LedgerRow): number {
 }
 
 type Charge = { id: string; pipeline: Pipeline; usd: number };
+const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+function isCharge(row: unknown): row is Charge {
+  const c = row as Partial<Charge> | null;
+  return typeof c?.id === 'string' && Object.hasOwn(thresholds.budget, String(c.pipeline)) && isAmount(c.usd);
+}
+function leftOut(path: string): void {
+  if (warned.has(`row:${path}`)) return;
+  warned.add(`row:${path}`);
+  process.stderr.write(`warning: ${path} has a row that is not a valid charge, left out; the spent or set aside amount of this run may be higher than counted\n`);
+}
 /** What a run has spent or set aside: the last charge of each request, plus Gemini ledger rows that carry no cost (written before costs were recorded, or by a rolled-back version). */
 function spentUsd(runId: string, pipeline: Pipeline): number {
   const charges = new Map<string, number>();
-  for (const c of jsonLines<Charge>(join(runDir(runId), 'charges.jsonl'))) if (c.pipeline === pipeline) charges.set(c.id, c.usd);
+  const chargesPath = join(runDir(runId), 'charges.jsonl');
+  // A row that is not a whole charge is left out: adding it could make the total no number, or lower, and no limit would hold.
+  for (const c of jsonLines<unknown>(chargesPath)) {
+    if (!isCharge(c)) leftOut(chargesPath);
+    else if (c.pipeline === pipeline) charges.set(c.id, c.usd);
+  }
   let total = [...charges.values()].reduce((a, b) => a + b, 0);
-  for (const row of jsonLines<LedgerRow>(join(runDir(runId), 'usage.jsonl'))) {
-    if (row.provider === 'gemini' && row.cost_usd === null && pipelineFor(row.step) === pipeline) total += oldRowUsd(row);
+  const usagePath = join(runDir(runId), 'usage.jsonl');
+  for (const row of jsonLines<LedgerRow | null>(usagePath)) {
+    if (row?.provider !== 'gemini' || row.cost_usd !== null || pipelineFor(row.step) !== pipeline) continue;
+    if (isAmount(row.input_tokens) && isAmount(row.output_tokens)) total += oldRowUsd(row);
+    else leftOut(usagePath);
   }
   return total;
 }

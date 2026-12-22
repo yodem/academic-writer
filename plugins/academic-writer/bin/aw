@@ -41644,12 +41644,30 @@ function oldRowUsd(row) {
     return Math.max(...listed.map((k) => usdFor(k, usage)));
   }
 }
+var isAmount = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+function isCharge(row) {
+  const c = row;
+  return typeof c?.id === "string" && Object.hasOwn(thresholds_default.budget, String(c.pipeline)) && isAmount(c.usd);
+}
+function leftOut(path2) {
+  if (warned.has(`row:${path2}`)) return;
+  warned.add(`row:${path2}`);
+  process.stderr.write(`warning: ${path2} has a row that is not a valid charge, left out; the spent or set aside amount of this run may be higher than counted
+`);
+}
 function spentUsd(runId2, pipeline2) {
   const charges = /* @__PURE__ */ new Map();
-  for (const c of jsonLines(join2(runDir(runId2), "charges.jsonl"))) if (c.pipeline === pipeline2) charges.set(c.id, c.usd);
+  const chargesPath = join2(runDir(runId2), "charges.jsonl");
+  for (const c of jsonLines(chargesPath)) {
+    if (!isCharge(c)) leftOut(chargesPath);
+    else if (c.pipeline === pipeline2) charges.set(c.id, c.usd);
+  }
   let total = [...charges.values()].reduce((a, b) => a + b, 0);
-  for (const row of jsonLines(join2(runDir(runId2), "usage.jsonl"))) {
-    if (row.provider === "gemini" && row.cost_usd === null && pipelineFor(row.step) === pipeline2) total += oldRowUsd(row);
+  const usagePath = join2(runDir(runId2), "usage.jsonl");
+  for (const row of jsonLines(usagePath)) {
+    if (row?.provider !== "gemini" || row.cost_usd !== null || pipelineFor(row.step) !== pipeline2) continue;
+    if (isAmount(row.input_tokens) && isAmount(row.output_tokens)) total += oldRowUsd(row);
+    else leftOut(usagePath);
   }
   return total;
 }
@@ -41803,6 +41821,10 @@ ${pipelineFor(step)}`;
     }
   }
 }
+function refusedUnbilled(error) {
+  const status = error?.status;
+  return typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 499;
+}
 async function callGemini(req) {
   const start = Date.now();
   const route = routeFor(req.step);
@@ -41826,7 +41848,16 @@ async function callGemini(req) {
       throw error;
     }
     req.onSend?.();
-    const response = await transport({ ...req, model, thinking_budget, key, maxOutputTokens: route.maxOutputTokens });
+    let response;
+    try {
+      response = await transport({ ...req, model, thinking_budget, key, maxOutputTokens: route.maxOutputTokens });
+    } catch (error) {
+      if (refusedUnbilled(error)) {
+        cost = 0;
+        reservation.settle(0);
+      }
+      throw error;
+    }
     usage = response.usage;
     if (usage.in > 0 && (usage.out > 0 || !response.text)) {
       cost = usdFor(model, usage);
@@ -42256,7 +42287,9 @@ ${JSON.stringify(changes)}`, schema: verifySchema, runId: options.runId, finderP
   const editorialChecksPath = join4(root, "skills", "write", "references", "editorial-checks.md");
   const editorialChecks = article && existsSync4(editorialChecksPath) ? readFileSync4(editorialChecksPath, "utf8") : "";
   stepStart("memo");
-  const memo = options.only && options.only !== "editorial" ? "" : stubs.memo ? await stubs.memo() : (await callGemini({ step: "proofread.memo", system: prompt("proofread-memo.md"), parts: [`Global editorial checks (always apply):
+  let memo;
+  try {
+    memo = options.only && options.only !== "editorial" ? "" : stubs.memo ? await stubs.memo() : (await callGemini({ step: "proofread.memo", system: prompt("proofread-memo.md"), parts: [`Global editorial checks (always apply):
 ${editorialChecks}
 
 Optional additive venue profile${options.venue ? ` (${options.venue})` : ""}:
@@ -42264,6 +42297,12 @@ ${venueProfile || "None available."}
 
 Article:
 ${content}`], runId: options.runId, budget })).text;
+  } catch (error) {
+    if (!(error instanceof AwError && error.code === "CAP_REACHED")) throw error;
+    memo = `The editorial memo was not written: ${error.message}`;
+    process.stderr.write(`warning: ${memo}
+`);
+  }
   stepEnd("memo");
   stepStart("apply");
   let proofed = content;

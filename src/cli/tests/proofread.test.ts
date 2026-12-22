@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runProofread, __stubs } from '../src/proofread.js';
+import { __setTransport } from '../src/gemini.js';
 import { setPathArguments } from '../src/paths.js';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -125,4 +126,28 @@ test('a convention suggestion is never applied, even when its risk comes back lo
   assert.equal(change?.meaningRisk, 'medium');
   assert.notEqual(change?.applied, true);
   assert.equal(verified, 0);
+});
+
+test('a memo refused at the dollar limit still writes the paid results, with a note', async () => {
+  const oldKey = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'test-key';
+  process.env.AW_MAX_USD = '0';
+  let sent = 0;
+  __setTransport(async () => { sent += 1; return { text: 'memo', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
+  __stubs({
+    find: async (chunk) => [{ id: 'f', line: chunk.startLine, before: 'x', after: 'y', class: 'typo', meaningRisk: 'low' }],
+    verify: async (changes) => changes.map((change) => ({ id: change.id, verdict: 'uphold' })),
+    mustCatch: async () => [],
+  });
+  const out = paths();
+  try {
+    const result = await runProofread({ chunks: [{ id: 'c0', index: 0, startLine: 1, endLine: 1, text: 'x' }], runId: 'memo-cap', out });
+    assert.equal(sent, 0);
+    assert.equal(result.changes[0]?.status, 'verified');
+    assert.match(readFileSync(join(out, 'changes.json'), 'utf8'), /"changes"/);
+    for (const file of ['memo.md', 'report.md']) assert.match(readFileSync(join(out, file), 'utf8'), /memo was not written.*dollar limit.*AW_MAX_USD/i, file);
+  } finally {
+    delete process.env.AW_MAX_USD;
+    if (oldKey === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = oldKey;
+  }
 });
