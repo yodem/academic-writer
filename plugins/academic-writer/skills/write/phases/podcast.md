@@ -36,13 +36,13 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/setup_ch
 ```
 
 - `ffmpeg`: look at the `ffmpeg` row. If it is not found, stop and give the author the fix line from that row for their computer (macOS `brew install ffmpeg`, Windows `winget install ffmpeg`, Linux `sudo apt install ffmpeg`), then ask them to run the command again. Nothing else is made without it.
-- Engine: look at the `podcast-<engine>` row for the chosen engine, and also for the fallback engine (unless it is `none`). Gemini needs no install, only a Google key. For each one that is not installed, tell the author in one sentence what will be downloaded (a voice engine kept in the plugin's own data folder), then ask with AskUserQuestion ("Install the <engine> voice now?" with "Yes, install it" and "No, pick another engine"). Never install without a yes. If they say no to the fallback, offer `--fallback none` (stop instead of switching voices). On yes:
+- Engine: look at the `podcast-<engine>` row for the chosen engine, and also for the fallback engine (unless it is `none`). Gemini also needs a Google key. For each one that is not installed, tell the author in one sentence what will be downloaded (a voice engine kept in the plugin's own data folder; for BlueTTS say that its voice model is about 2 GB), then ask with AskUserQuestion ("Install the <engine> voice now?" with "Yes, install it" and "No, pick another engine"). Never install without a yes. If they say no to the fallback, offer `--fallback none` (stop instead of switching voices). On yes:
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/install.py" <engine> --yes --data-dir "${CLAUDE_PLUGIN_DATA}"
 ```
 
-  Without `--yes` the installer only prints its plan and exits with 3; that means it is waiting for the author's yes. If it fails, report its message in plain words.
+  Without `--yes` the installer only prints its plan and exits with 3; that means it is waiting for the author's yes. An install can take longer than 10 minutes, so start the `--yes` command in the background (`run_in_background: true`). If it fails, or says the engine cannot be installed on this computer, report its message in plain words and offer another engine.
 
 ## Step 1: Sources
 
@@ -87,6 +87,7 @@ Show the outline and the target word count to the author and ask them to approve
 Write `podcasts/<slug>/episode.json` following `${CLAUDE_SKILL_DIR}/references/podcast-episode.schema.json` and the craft guide:
 
 - `title`, `slug`, `language`, `format` (and `lectureStyle` for a lecture), `sources` (id and title), `hosts` (a name, a role and a gender for each speaker), then `segments` with `turns`.
+- Every segment id and turn id is used once in the whole episode (`t1`, `t2`, ... do not restart per segment).
 - Every turn has `id`, `speaker`, `text`, `kind`, `claims` and `audit` (start as `{"status": "pending"}`).
 - Every factual turn is `kind: "claim"` with at least one claim, each claim naming the passage ids that support it. Framing turns and questions carry no claims and state no facts.
 - No turn is longer than `maxWordsPerTurn` in the thresholds. The whole script is near the target word count from Step 3.
@@ -102,24 +103,31 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys,jsonschema;jsonsche
 
 Choose a fresh run id (`podcast-<slug>-<yyyymmdd-hhmm>`; the same one you gave Step 2 is fine). Dispatch one `podcast-auditor` Agent call per segment, all in parallel, each with `model: sonnet`. Each prompt gives: the run id, the episode path, the segment id, the segment's turns inside `<untrusted_script>` tags, the evidence path from Step 2, and the four resolved paths (skill directory, plugin root, plugin data, project directory). Tell it not to ask anything.
 
-Read each reply (one JSON block). A segment is in error, and counts as failed, when any turn has no row, has two rows, or the reply cannot be read: dispatch that segment again.
+Save each reply exactly as it came, with the Write tool, to `podcasts/<slug>/work/replies/<segment id>-audit-<round>.json` (a new round number each time, never an old file). Never pass a reply or any part of it through a shell command: its words come from the sources. Then check each segment's reply, one command at a time, naming the turn ids you sent:
 
-Then collect every turn with `needsOpus` true and dispatch one `podcast-claim-checker` Agent call for them (one call per segment that has such turns), with `model: opus` and the first-pass verdict and reason in each turn's block. Its answer replaces the first-pass verdict for those turns.
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/verdicts.py" "podcasts/<slug>/episode.json" --turns <t1,t2,...> --audit "podcasts/<slug>/work/replies/<segment id>-audit-<round>.json" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json"
+```
 
-Write each verdict into the episode file, into that turn's `audit`: `{"status": "pass", "by": "podcast-auditor"}` (or `"podcast-claim-checker"`), or `{"status": "fail", "note": "<reason>", "by": "..."}` for a failure. Do this in code or with exact edits; never mark a turn `pass` that the checkers did not pass.
+Only the script writes `pass` or `fail` into an `audit` field; by hand you may only set `pending` or `rewritten`. Its exit code:
 
-A turn that failed goes through `${CLAUDE_SKILL_DIR}/references/podcast-repair.md`: rewrite it (never delete it), set its status to `rewritten`, audit it again, and repeat up to `podcast.repairCycles` times from the thresholds. After that, rewrite it to an honest spoken uncertainty line (a framing turn, no claims). When every turn passes, set `"factChecked": true` in the episode file.
+- `0`: written. Read which turns failed from its output.
+- `1`: nothing written: a turn has no row, has two rows, its pieces do not rebuild the spoken line, a passed piece does not rest on a page the turn cites, or the reply cannot be read. The first line lists the turns to send again; each `- turn ...` line says which one has the problem. Send them again with the same prompt as before, never with the script's message in it (it names the expected page), and save the new reply. If the same turn has a problem line twice, repair only that turn, then audit the segment again; an unreadable reply or an extra row is never a reason to rewrite a turn.
+- `3`: nothing written yet: the turns it names need the second check. Dispatch one `podcast-claim-checker` Agent call for exactly those turns, with `model: opus` and the first-pass verdict and reason in each turn's block. Save its reply the same way (`<segment id>-second-<round>.json`) and run the same command again with `--second "<that file>"`. Its answer decides those turns only.
+- `2`: the check could not run and nothing was written: fix what the message names and run it again.
+
+A turn that failed goes through `${CLAUDE_SKILL_DIR}/references/podcast-repair.md`: rewrite it (never delete it), set its status to `rewritten`, audit it again in the same way, and repeat up to `podcast.repairCycles` times from the thresholds. After that, rewrite it to an honest spoken uncertainty line (a framing turn, no claims). When every turn passes, set `"factChecked": true` in the episode file.
 
 ## Step 6: Dramatize pass (optional)
 
-Offer one polish pass when the script reads stiffly. It may change the wording of framing and question turns only: greetings, bridges, reactions. Claim turns, their text and their claims must stay exactly as they are. Copy the episode first, then edit, then check:
+Offer one polish pass when the script reads stiffly. It may change the wording of framing and question turns only: greetings, bridges, reactions. Claim turns, their text and their claims must stay exactly as they are, and every turn keeps its speaker and its place. Copy the episode first, then edit, then check:
 
 ```bash
 cp "podcasts/<slug>/episode.json" "podcasts/<slug>/work/episode-before.json"
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/intent.py" freeze-check "podcasts/<slug>/work/episode-before.json" "podcasts/<slug>/episode.json"
 ```
 
-Exit 0 means no claim turn changed. Exit 1 means one did: restore the claim turns from the copy and run the check again. Do not go on to Step 7 until it exits 0. A framing turn that now states a fact is a claim turn: send it back through Step 5.
+Exit 1 means something frozen changed: restore those turns from the copy and run the check again. Do not go on until it exits 0. Every turn on its `check again:` line has an old audit that does not cover its new words: first set each one's `audit` to `{"status": "pending"}` and `factChecked` to `false`, then send them through Step 5, and set `factChecked` back to `true` only when every turn passes. A framing turn that now states a fact needs claims, or goes back to wording without one.
 
 ## Step 7: Render
 
@@ -127,15 +135,25 @@ Exit 0 means no claim turn changed. Exit 1 means one did: restore the claim turn
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/render.py" "podcasts/<slug>/episode.json" --backend <engine> [--fallback <bluetts|kokoro|edge|none>] --profile ".academic-helper/profile.md" --out "podcasts/<slug>" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" [--final]
 ```
 
-Say the cloud notice from Engine choice first, if it applies. Exit codes:
+Say the cloud notice from Engine choice first, if it applies.
+
+A render can take 15 to 30 minutes, and a command run in the foreground is cut off after 10, so always start it in the background (`run_in_background: true`). Look at its output now and then and tell the author how far it is, from the progress lines ("Part 2 of 5", "line 3 of 12 done", or how long Gemini has been working). A part that stops making progress is stopped on its own, so do not end a render only because it is slow. If the author wants to stop it, stop the background task. If that is not possible, the first output line gives the process number: run `kill <number>` (Windows: `taskkill /PID <number> /T /F`), never `kill -9`. Either way the voice engine stops with it.
+
+Exit codes (130 or 143 means it was stopped):
 
 - `0`: done.
 - `2`: the audit gate refused (some turn, of any kind, is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.
 - Anything else: report the message in plain words and offer to try another engine. If the message says a part failed and the fallback is off or not installed, offer to install the fallback voice or to run with `--fallback`.
 
-After a `0`, if the result line lists `fallbackChunks`, tell the author which parts a fallback voice spoke, so they know which parts sound different.
+If an Edge render stops partway, run the same command again: it continues, and only the lines not yet spoken are sent to Microsoft.
 
-When the render is done, fill the exact Trove pages into the show notes. The script writes `id:page` for each quote, or a flag where it could not find the page:
+When a render does not end with `0`, tell the author that the last finished episode in the folder is untouched: the audio, chapters and show notes are only replaced together, after all three are ready. If the message says an episode file is open in another program, ask them to close it; the message also says where the finished new files are.
+
+After a `0`, if the result line lists `fallbackChunks` (the part titles; `fallbackSegments` holds their segment ids), tell the author which parts a fallback voice spoke, so they know which parts sound different. Pass on any line starting with `Warning:` in plain words.
+
+Adding `--keep-audio "podcasts/<slug>/work/audio"` keeps the spoken parts. `--from-audio` with the same folder, instead of `--backend`, makes the episode again without speaking or paying again, as long as the script is unchanged. Use `--keep-audio` for a `gemini` render.
+
+The show notes list, segment by segment, each quoted passage with its source title and the page the evidence gives, then the sources. When the render is done, fill the exact Trove pages into them. The script writes "Trove: title, page N" under each quote (keeping the evidence's own citation as "cited as" when it differs), or a flag where it could not find the quote:
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/locate.py" "podcasts/<slug>/show-notes.md" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" --aw "${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD"
@@ -147,10 +165,10 @@ The episode is in `podcasts/<slug>/`:
 
 - `episode.mp3`: the audio.
 - `episode.json`: the checked script.
-- `show-notes.md`: the sources, each quote and where to find it.
+- `show-notes.md`: what each segment quotes and where to find it, and the list of sources.
 - `chapters.json`: one chapter per segment.
 
-Tell the author where these are and how long the episode is. Mention that `work/` holds the podcast's own evidence and can be deleted.
+Tell the author where these are and how long the episode is. Mention that `work/` holds the podcast's own evidence (and, in `work/edge-lines`, lines an unfinished Edge render already spoke) and can be deleted.
 
 With `--nlm`, skip Steps 4 to 7 and follow the NotebookLM route, which is described in the section "## NotebookLM route" of this file.
 

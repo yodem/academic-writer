@@ -1,12 +1,23 @@
 {
-  "_comment": "What install.py pins for the podcast voice engines. Each engine gets its own venv under the podcast home. packages are exact pins; a null sha256 means the file was not verified at pin time and install.py says so. requires_python is the interpreter the engine's own packages need.",
+  "_comment": "What install.py pins for the podcast voice engines. Each engine gets its own venv under the podcast home, installed with pip --require-hashes from its requirements file; build holds the build tools installed first. requirements_sha256 is the sha256 of the file with LF line endings, checked before pip runs. A lock is made with uv pip compile --universal --generate-hashes for the lowest Python in requires_python (the command is in its header). Every downloaded file has a pinned sha256. cannot_run names the machines an engine has no packages for.",
   "schema": 1,
+  "build": {
+    "requirements": "requirements-build.txt",
+    "requirements_sha256": "168ecb4bd1d6d571e9cdcce7cee8dfe8d6d11b8352affee07ca334f3ff9a7ff1"
+  },
   "engines": {
     "gemini": {
       "label": "Gemini",
       "cloud": true,
       "requires_python": ">=3.11",
-      "packages": ["google-genai==3.12.0"],
+      "packages": [
+        "google-genai==3.12.0"
+      ],
+      "requirements": "requirements-gemini.txt",
+      "requirements_sha256": "36c3b28df9a6207b2bede0df08bd7b2b7436e49fe8416f4bd1b02689c93c9664",
+      "cannot_run": {
+        "intel_mac": true
+      },
       "license": "Google Gemini API terms; the episode text is sent to Google"
     },
     "bluetts": {
@@ -27,6 +38,13 @@
         "espeakng-loader==0.2.4",
         "polyg2p==0.1.0"
       ],
+      "requirements": "requirements-bluetts.txt",
+      "requirements_sha256": "4161a34afa993aa38f67e5eb9c2d7c62a5eb3479292652e8af5a282573d32b7b",
+      "cannot_run": {
+        "intel_mac": true,
+        "macos_before": "14.0",
+        "windows_arm": true
+      },
       "repo": "https://github.com/maxmelichov/BlueTTS",
       "commit": "261a785c1080dacf0c264208b6c2bbfa5009278d",
       "tarball_url": "https://codeload.github.com/maxmelichov/BlueTTS/tar.gz/261a785c1080dacf0c264208b6c2bbfa5009278d",
@@ -34,7 +52,87 @@
       "model": {
         "repo": "notmax123/BlueV3-onnx",
         "revision": "e9fbcd90b01e0f265c176ce00533bb14fc329944",
-        "allow_patterns": ["onnx/*", "voices/*", "frontend/*"]
+        "allow_patterns": [
+          "onnx/*",
+          "voices/*",
+          "frontend/*"
+        ],
+        "files": [
+          {"path": "frontend/FRONTEND.md", "size": 5282, "sha256": "9b7fa11952a8e22dfbf48407942f93262b11a30de107965f6e9e3d6586718d5f"},
+          {"path": "frontend/polyg2p-0.1.0-cp39-abi3-macosx_10_12_x86_64.whl", "size": 2820403, "sha256": "1f6add2a4acc40cdae1e4236d7176b7f852b0fe2043301f5ffee897b20ef2a6a"},
+          {"path": "frontend/polyg2p-0.1.0-cp39-abi3-macosx_11_0_arm64.whl", "size": 2810470, "sha256": "5e51041ea8724383444fa007b596cadacddde973e78b7aeba3096cbc3db8a7df"},
+          {"path": "frontend/polyg2p-0.1.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", "size": 2835577, "sha256": "8b57d453510aa4f9cc448e84b1628a71a2c971318e178a9c9e2b9f8e471074fe"},
+          {"path": "frontend/polyg2p-0.1.0-cp39-abi3-manylinux_2_34_x86_64.whl", "size": 2933452, "sha256": "c32261120e83ed4d84cef433ae8bbb4cdab40e6e835eeea6483a0423c5193e37"},
+          {"path": "frontend/polyg2p-0.1.0-cp39-abi3-win_amd64.whl", "size": 2771785, "sha256": "377b6feae89cd5219789fba6a5f7b4ab8b981e1c3d07473a33c62f1bea665add"},
+          {"path": "frontend/polyg2p-portable-arm64.patch", "size": 1727, "sha256": "06d4b26b48aba43960997d5baee4b98e53155c75a689908b1c2a38652beffa8a"},
+          {"path": "frontend/polyg2p_data/LICENSE", "size": 11357, "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"},
+          {"path": "frontend/polyg2p_data/NOTICE", "size": 2734, "sha256": "1a5544c762f18316b934e03db8ced24931f752f5332aa70c3bb15ca1ba92a114"},
+          {"path": "frontend/polyg2p_data/de.lex", "size": 17815772, "sha256": "eeb7df564ef1bc894bf7cc39f0f054f5c516d38c2119922ac69ff8c31681594c"},
+          {"path": "frontend/polyg2p_data/en-large.g2p", "size": 4880559, "sha256": "a119ddaabc98ceb2696f2d9af52cfc0733388286d489b175c43129365ea15c4b"},
+          {"path": "frontend/polyg2p_data/en.g2p", "size": 1780155, "sha256": "2f638c5358a2a90075a575024d747931d1d92160e18ce0f9ed7176894a366808"},
+          {"path": "frontend/polyg2p_data/en.lex", "size": 2759393, "sha256": "713aaed9ce1891e111eab2d213df560f043947b9268c6411b26a8c756ea99d32"},
+          {"path": "frontend/polyg2p_data/it.lex", "size": 516990, "sha256": "9f7e3363abe1beaeb6eab1d5393388d9f91b877491ade9841f47a27a871554f7"},
+          {"path": "frontend/polyg2p_data/ru_accents.lex", "size": 5529194, "sha256": "505e3235f41a61fb54af70fb0a426f6ae68bb75e4d422841f4063a08865c8b07"},
+          {"path": "frontend/polyg2p_data/ru_homographs.lex", "size": 82364, "sha256": "27a3bb226121130717c7e44fb21a25b826e1e5b77900f0a151bdf560bbaaa9e0"},
+          {"path": "frontend/polyg2p_data/ru_suffix.lex", "size": 399562, "sha256": "139cf5af5174d9408b27c428be5b341aaeeac144f3dd23bed0ab740a2b871ea6"},
+          {"path": "frontend/polyg2p_data/ru_yo.lex", "size": 2163336, "sha256": "16dbb14ea719a5f8562f64a41873e701c6163737cb03af55efa038c07b112165"},
+          {"path": "frontend/polyg2p_data/ru_yo_homographs.lex", "size": 19043, "sha256": "057cddf02713732706127274c796a6f418ad7096679ac532f7c31cf7c9266064"},
+          {"path": "frontend/polyg2p_data_nolex/LICENSE", "size": 11357, "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"},
+          {"path": "frontend/polyg2p_data_nolex/NOTICE", "size": 2734, "sha256": "1a5544c762f18316b934e03db8ced24931f752f5332aa70c3bb15ca1ba92a114"},
+          {"path": "frontend/polyg2p_data_nolex/en-large.g2p", "size": 4880559, "sha256": "a119ddaabc98ceb2696f2d9af52cfc0733388286d489b175c43129365ea15c4b"},
+          {"path": "frontend/polyg2p_data_nolex/en.g2p", "size": 1780155, "sha256": "2f638c5358a2a90075a575024d747931d1d92160e18ce0f9ed7176894a366808"},
+          {"path": "frontend/polyg2p_data_nolex/en.lex", "size": 2759393, "sha256": "713aaed9ce1891e111eab2d213df560f043947b9268c6411b26a8c756ea99d32"},
+          {"path": "frontend/polyg2p_data_nolex/ru_accents.lex", "size": 5529194, "sha256": "505e3235f41a61fb54af70fb0a426f6ae68bb75e4d422841f4063a08865c8b07"},
+          {"path": "frontend/polyg2p_data_nolex/ru_homographs.lex", "size": 82364, "sha256": "27a3bb226121130717c7e44fb21a25b826e1e5b77900f0a151bdf560bbaaa9e0"},
+          {"path": "frontend/polyg2p_data_nolex/ru_suffix.lex", "size": 399562, "sha256": "139cf5af5174d9408b27c428be5b341aaeeac144f3dd23bed0ab740a2b871ea6"},
+          {"path": "frontend/polyg2p_data_nolex/ru_yo.lex", "size": 2163336, "sha256": "16dbb14ea719a5f8562f64a41873e701c6163737cb03af55efa038c07b112165"},
+          {"path": "frontend/polyg2p_data_nolex/ru_yo_homographs.lex", "size": 19043, "sha256": "057cddf02713732706127274c796a6f418ad7096679ac532f7c31cf7c9266064"},
+          {"path": "frontend/renikud/LICENSE", "size": 11357, "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"},
+          {"path": "frontend/renikud/README.md", "size": 1020, "sha256": "b5cea83f777253d943a58c6fd64a923a647ce656eca0c1b9bf09b4dfe50eca6b"},
+          {"path": "frontend/renikud/model.onnx", "size": 1231264355, "sha256": "618d2489b7afb51307a7c4ce4198e1bc2415e90393eff2772148705fda985a50"},
+          {"path": "frontend/requirements-frontend.txt", "size": 250, "sha256": "341800656d07770f36af5101f5364b366ce2a996f02adb1614ecec86d5759e7a"},
+          {"path": "frontend/yi/NOTICE", "size": 667, "sha256": "8b9789591ecd18b9da2d25ad41da082650cb882b15af4b17ffdd9627c97e7893"},
+          {"path": "frontend/yi/data/lexicons/audio_endorsed_lk.py", "size": 7115, "sha256": "81d51ff10c78ce544f305b179bfce74710b75c6d85b10b2c28068596ca718754"},
+          {"path": "frontend/yi/data/lexicons/audio_pe_lk.py", "size": 5182, "sha256": "c83f47426f836effb325ffe09aa1ba51c74da4bdbf382b632218bf0590df8224"},
+          {"path": "frontend/yi/data/lexicons/audio_vowel_lk.py", "size": 7437, "sha256": "96b687bf116a7c1291a90ead1d3459d06b62e9fff0b29176d55ea6aa265b14c4"},
+          {"path": "frontend/yi/data/lexicons/gold_lexicon.py", "size": 67086, "sha256": "cc1864eb1a7834210aaae3acc7704063fccd03272d9e545786a73c75fe2585f1"},
+          {"path": "frontend/yi/data/lexicons/homograph_lk.py", "size": 37418, "sha256": "7a2aae13f4557ddeabd1364c0eb2726fdf4570034405107b5877bef962103473"},
+          {"path": "frontend/yi/data/lexicons/model_pointed_lk.py", "size": 1284712, "sha256": "86da2ef28669ad26fd44b897e30e903cb34977503deb8cdc8ce02d4c5c1487d4"},
+          {"path": "frontend/yi/data/lexicons/sefaria_pointed_lk.py", "size": 637793, "sha256": "be101f4abbdfb6dfc2baa002110d5bf4a04441948cbb2edc55efe30077a86be4"},
+          {"path": "frontend/yi/data/lexicons/stress_overrides.py", "size": 365, "sha256": "a3b9a167f3ee30a853419af82fefc65e34ceb0a2672aec63206255631539147d"},
+          {"path": "frontend/yi/onnx_renikud_yi/labels.json", "size": 323, "sha256": "6fb7858109b20091d547cc8945b1c3310f3aba9eadfd02183bd620052541269c"},
+          {"path": "frontend/yi/onnx_renikud_yi/model.onnx", "size": 307323280, "sha256": "db167e5b85d6e753734ca2c14a68659558017833da1d789d58062a40921e7fcc"},
+          {"path": "frontend/yi/yi_align.py", "size": 5261, "sha256": "c0bb677589e697d1d2325e969522d41e5a6204cfff8b478657ef40c153b5c003"},
+          {"path": "frontend/yi/yiddish_g2p.py", "size": 85823, "sha256": "c99616f0f2604d689f4b97c5769446af58185bb5d48524ed21ace19014bfac30"},
+          {"path": "frontend/yi/yiddish_labels.py", "size": 3009, "sha256": "aea19b7fd9ca69ff5f53cb030b02c3af191405277581d4e897b05188ec992cf0"},
+          {"path": "frontend/yi/yiddish_renikud.py", "size": 9951, "sha256": "6840badea781d9e8937fad569e73431e7e206527f9dcfe5d0ad0fad5d6d8d441"},
+          {"path": "onnx/duration_predictor_style.onnx", "size": 1524267, "sha256": "46197a2c10f06e151adc6dd109082889e6aaf903c46ce25d798eebaa7b07e313"},
+          {"path": "onnx/export_check.json", "size": 10435, "sha256": "f2ba11119e3a57b2c5ddf37b155e27f279e79ae3a01f85d3625097b3dbd87db7"},
+          {"path": "onnx/reference_encoder.onnx", "size": 135735177, "sha256": "11c0ddffa7187dd01aebf2099e2da8d32d2176bcddfd4b3b42c1f55f7cc32812"},
+          {"path": "onnx/stats.npz", "size": 1920, "sha256": "22a0352b4e4bb60dd4c4a45788006150a097fb5cfc84313093a95ed43ecbffe9"},
+          {"path": "onnx/text_encoder.onnx", "size": 27951369, "sha256": "9dd84651a48048dce980d9d54c11fd3c04170602fb4f9e66957c08eeee2e55ba"},
+          {"path": "onnx/tts.json", "size": 8654, "sha256": "38c65e35451577954dd94eaf7fc619b8231cc37b3328ffb95556fa821983ef48"},
+          {"path": "onnx/uncond.npz", "size": 104174, "sha256": "54995402c6c88d93d54fbd8b48096dd675dff8c8d3e6112cede33f4d90047a71"},
+          {"path": "onnx/vector_estimator.int8.onnx", "size": 66080072, "sha256": "0f9ac63e1e501a1b4996d508b2c3b1aeb5d4ff4b4e91aa5e46fdbe9dc967f61e"},
+          {"path": "onnx/vector_estimator.onnx", "size": 256556761, "sha256": "2f0e4af007f166afdc020331b863b1ea6b93c29258ae3b649f81234c1d7ad7c1"},
+          {"path": "onnx/vocab.json", "size": 3382, "sha256": "9cf96e595f62ea8a36d3be6724b06fb821614c2938d0724852d1a25feff5bad5"},
+          {"path": "onnx/vocoder.onnx", "size": 101428551, "sha256": "054a700e9ef17d43de203212dca335fa2cd000cd9ca7701df49fcc544b49ccbe"},
+          {"path": "voices/adam.json", "size": 288306, "sha256": "6b296fe8cb515aca19c5e6accdfc755fe9450867cdd2c4a223414b8e7a734d03"},
+          {"path": "voices/ariel.json", "size": 288782, "sha256": "ac793ec51a7c4cf9fe4980fe254cbdb04f42ac2fbf37007b6e714a9348b9d6f2"},
+          {"path": "voices/daniel.json", "size": 288934, "sha256": "4114b4183caa2f6336f575d380b877ea23015adc92f8d5184c9fef1b031c143a"},
+          {"path": "voices/david.json", "size": 288731, "sha256": "07a2f81ac84142602c1c90dcea254af5c8497c4f116f71b2aaa403764c795945"},
+          {"path": "voices/emma.json", "size": 288500, "sha256": "e547c10547a306d3b81448c56e49a6ab03fababce23f15dc121eee19f4a1e9c4"},
+          {"path": "voices/ethan.json", "size": 288722, "sha256": "441e9ed43f163784d435353fe8baca5fb90a978450542eb993d6e656ceef3ab0"},
+          {"path": "voices/jonathan.json", "size": 288527, "sha256": "90f38ae4f18f585419c2705ed5ce0099a4e591258f75d5e872536318ff16bcd9"},
+          {"path": "voices/lily.json", "size": 288400, "sha256": "8e3d320955ff8faf9ee5363111f9883ad476dd60d9919137d2851dd8c1ecefc1"},
+          {"path": "voices/maya.json", "size": 288319, "sha256": "e0e1ab7de876c6097b2c3e378ed4add4aef2744d98a7755c38e684f2d3760c41"},
+          {"path": "voices/michael.json", "size": 288321, "sha256": "6ddf319b702b438cc500bee7b85be47cc42d1259282b91428679636e37b2cd91"},
+          {"path": "voices/noa.json", "size": 287992, "sha256": "34fea6e7746dc16399640604c8de87564bd759659ee91c536c1d30a3e9bab49d"},
+          {"path": "voices/sara.json", "size": 288412, "sha256": "373ff9b480cc74961c0df98f9c7cfad9feff000b5ab08237d0e22844546c97a4"},
+          {"path": "voices/shira.json", "size": 288188, "sha256": "b42d26f1cb8d6ae58b0df074eba753442b56291aaf8d6e5ad2ac45ab66efcd53"},
+          {"path": "voices/tamar.json", "size": 288221, "sha256": "2ee2bcce78444da3f29417812695ae54d075b95fafaaa05eab40bb1e7ed19766"},
+          {"path": "voices/yael.json", "size": 288284, "sha256": "d8019210bc57798ae03448ecf71e58538d23a69c0c120f7989fa851fc99d1d5a"}
+        ]
       },
       "license": "Code and weights MIT. The stock voices are derived from LibriTTS-R (CC BY 4.0): credit them when you publish an episode made with BlueTTS."
     },
@@ -42,14 +140,31 @@
       "label": "Edge",
       "cloud": true,
       "requires_python": ">=3.9",
-      "packages": ["edge-tts==7.4.2"],
+      "packages": [
+        "edge-tts==7.4.2"
+      ],
+      "requirements": "requirements-edge.txt",
+      "requirements_sha256": "7af7c5ea4a546854c117e5b32b71f782cac5b27027eb963406ca583caeaf6f32",
+      "cannot_run": {},
       "license": "LGPL-3.0 package; it uses Microsoft's unofficial read-aloud service, which can change or stop without notice, and the episode text is sent to Microsoft"
     },
     "kokoro": {
       "label": "Kokoro",
       "cloud": false,
-      "requires_python": ">=3.10,<3.14",
-      "packages": ["kokoro-onnx==0.6.1", "numpy==2.5.5", "onnxruntime==1.32.0", "phonemizer==3.6.0", "espeakng-loader==0.2.4"],
+      "requires_python": ">=3.12,<3.14",
+      "packages": [
+        "kokoro-onnx==0.6.1",
+        "numpy==2.5.5",
+        "onnxruntime==1.32.0",
+        "phonemizer==3.6.0",
+        "espeakng-loader==0.2.4"
+      ],
+      "requirements": "requirements-kokoro.txt",
+      "requirements_sha256": "777ea91e631c111813939c644e2636df0be3db5eb921704e1701ae1969748a78",
+      "cannot_run": {
+        "intel_mac": true,
+        "macos_before": "14.0"
+      },
       "files": [
         {
           "name": "kokoro-v1.0.onnx",

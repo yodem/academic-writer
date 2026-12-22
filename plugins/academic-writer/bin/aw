@@ -22631,6 +22631,8 @@ var thresholds_default = {
     timeoutMs: {
       primary: 6e4,
       readAll: 3e5,
+      readTotal: 18e4,
+      readAllTotal: 12e5,
       check: 15e3,
       shadow: 45e3,
       verdictSettle: 3e3
@@ -22721,10 +22723,32 @@ var thresholds_default = {
       perSourceShare: 3,
       _comment: "aw library eval (blind comparison of Trove and PageIndex): runTimeoutMs bounds one locate run, minClaimWords is the shortest sentence taken as a claim, maxAnswerPages the most pages one answer may name, perSourceShare the most sampled claims per cited source. maxClaims is the most claims sampled from an article, minPairs the fewest judged pairs before a verdict is shown, maxTurns, maxBudgetUsdPerRun, maxPagesPerRead and maxReads bound one locate run, parallel the runs at once, locateModel the model that locates a quote, expectedUsdPerRun the figure quoted to the researcher before running."
     },
-    _comment: "aw library: one adapter in front of the Trove and PageIndex routes. timeoutMs.primary bounds each page-range lookup on the answering route, timeoutMs.readAll bounds a whole-book read (evidence builds, read all, get; a book of about 1,000 pages over a remote command) and timeoutMs.check each call of status --check. maxBufferBytes caps one command's output (a whole book). maxRequestPages caps one requested page list. maxPageNumber is the highest page number a request may name. pageindex.readChunkPages is pilib's per-call read cap, used only when pilib has no read --json; chunkConcurrency runs those chunks in parallel; metaScanMax is the most shelf books looked up one by one to find a Trove id (more than that needs an explicit shelf map). Retrieval ledger and shadow: timeoutMs.shadow bounds the quiet second lookup (the detached worker) and timeoutMs.verdictSettle is how long aw library verdict waits for a still-running shadow before it records shadow_pending. shadow.ops are the lookups that get a shadow; shadow.maxConcurrent caps live workers per project (more are skipped as busy); shadow.readAllMaxPages is the most pages one read may have and still be shadowed; shadow.lockStaleMs drops a worker slot nobody released and shadow.reapGraceMs is how long a slot must be idle before a dead holder's slot is taken over; shadow.pollMs is the file poll step. spool.maxBytes caps one spooled page set and spool.ttlHours deletes spool files. ledger.maxRowBytes, maxErrorChars and maxAgreePages keep each retrieval.jsonl row small. agree.jaccardMin is the word overlap at which two routes count as returning the same page; supports.tokenCoverageMin is the share of the auditor quote's words that must appear in the shadow page text, and minQuoteTokens the shortest quote that is tested. report.minLookups is the fewest lookups per route before the report stops calling its rates rough."
+    _comment: "aw library: one adapter in front of the Trove and PageIndex routes. timeoutMs.primary bounds each page-range lookup on the answering route, timeoutMs.readAll bounds a whole-book read (evidence builds, read all, get; a book of about 1,000 pages over a remote command) and timeoutMs.check each call of status --check. Trove cuts a long read into several calls: timeoutMs.readTotal bounds all the calls of one page read together and timeoutMs.readAllTotal all the calls of one whole-book read (a long book takes a few dozen calls); the last call gets only the time that is left. maxBufferBytes caps one command's output (a whole book). maxRequestPages caps one requested page list. maxPageNumber is the highest page number a request may name. pageindex.readChunkPages is pilib's per-call read cap, used only when pilib has no read --json; chunkConcurrency runs those chunks in parallel; metaScanMax is the most shelf books looked up one by one to find a Trove id (more than that needs an explicit shelf map). Retrieval ledger and shadow: timeoutMs.shadow bounds the quiet second lookup (the detached worker) and timeoutMs.verdictSettle is how long aw library verdict waits for a still-running shadow before it records shadow_pending. shadow.ops are the lookups that get a shadow; shadow.maxConcurrent caps live workers per project (more are skipped as busy); shadow.readAllMaxPages is the most pages one read may have and still be shadowed; shadow.lockStaleMs drops a worker slot nobody released and shadow.reapGraceMs is how long a slot must be idle before a dead holder's slot is taken over; shadow.pollMs is the file poll step. spool.maxBytes caps one spooled page set and spool.ttlHours deletes spool files. ledger.maxRowBytes, maxErrorChars and maxAgreePages keep each retrieval.jsonl row small. agree.jaccardMin is the word overlap at which two routes count as returning the same page; supports.tokenCoverageMin is the share of the auditor quote's words that must appear in the shadow page text, and minQuoteTokens the shortest quote that is tested. report.minLookups is the fewest lookups per route before the report stops calling its rates rough."
   },
   podcast: {
-    _comment: "Podcast phase of write: wpm is spoken words per minute by engine and language (used to size scripts and check episode length), pauseMs the silence inserted between turns and segments, defaultMinutes the target episode length when the author gives none, maxWordsPerTurn the longest single turn, geminiChunkMinutes the longest stretch sent to one Gemini request, repairCycles the most rewrite rounds for a failed claim, lengthTolerance the allowed share the audio may differ from the target length, loudness the EBU R128 targets (integrated, true peak, range) and encoderHeadroomDb, how far below the true-peak target the limiter holds the peak so the MP3 encoder cannot push it over, mp3Bitrate and sampleRate the output encoding, fallback the local voice engine by language that speaks a part Gemini fails on (the author can override it in the profile or with --fallback).",
+    _comment: "Podcast phase of write: wpm is spoken words per minute by engine and language (used to size scripts and check episode length), pauseMs the silence inserted between turns and segments, defaultMinutes the target episode length when the author gives none, maxWordsPerTurn the longest single turn, geminiChunkMinutes the longest stretch sent to one Gemini request, repairCycles the most rewrite rounds for a failed claim, lengthTolerance the allowed share the audio may differ from the target length, loudness the EBU R128 targets (integrated, true peak, range), encoderHeadroomDb how far below the true-peak target the limiter first holds the peak so the MP3 encoder cannot push it over, peakMarginDb how much extra it is lowered, on top of the measured overshoot, when the finished MP3 still peaks over the target, maxEncodes the most times one episode is encoded while trying, and toleranceLU how far the finished loudness may be from the target before it is corrected or reported, mp3Bitrate and sampleRate the output encoding, fallback the local voice engine by language that speaks a part Gemini fails on (the author can override it in the profile or with --fallback). timeouts are the time limits of every program the podcast starts, in seconds. pollSeconds is how often a running program is looked at, graceSeconds how long it gets to stop after the first stop signal before it is killed, progressSeconds how often a long part prints a progress line, heartbeatSeconds how often a voice worker says it is still alive while it waits to retry. A local voice or Edge must report its first progress within startSeconds (loading a model is slow) and then at least every stallSeconds plus the time allowed for the longest line. Its total limit is startSeconds plus voiceBaseSeconds plus localSecondsPerWord (BlueTTS, Kokoro) or edgeSecondsPerWord for every word, several times the slowest pilot speed, and Edge adds edgeAttemptSeconds and the longest retry wait for every extra try of every line. geminiSeconds bounds one Gemini request (no retry after it, the fallback takes over). ffmpegSeconds bounds one ffmpeg call, plus ffmpegSecondsPerAudioSecond for each second of audio it works on. awMarginSeconds is added to library.timeoutMs.readTotal to make the limit on one aw page read, so aw's own limit passes first (the margin covers one more Trove title lookup, limited by library.timeoutMs.primary, and starting aw), probeSeconds asking a Python its version, venvSeconds creating an engine folder, pipSeconds installing its packages, modelSeconds the BlueTTS model download, downloadSeconds one file download and socketSeconds a download that receives nothing. pipSeconds bounds each of the two pip runs of an install (build tools, then the engine), and modelSeconds is shared by all model files.",
+    timeouts: {
+      pollSeconds: 0.1,
+      graceSeconds: 5,
+      progressSeconds: 20,
+      heartbeatSeconds: 15,
+      startSeconds: 1200,
+      stallSeconds: 600,
+      voiceBaseSeconds: 600,
+      localSecondsPerWord: 3,
+      edgeSecondsPerWord: 4,
+      edgeAttemptSeconds: 30,
+      geminiSeconds: 900,
+      ffmpegSeconds: 600,
+      ffmpegSecondsPerAudioSecond: 1,
+      awMarginSeconds: 120,
+      probeSeconds: 20,
+      venvSeconds: 600,
+      pipSeconds: 1800,
+      modelSeconds: 3600,
+      downloadSeconds: 900,
+      socketSeconds: 60
+    },
     wpm: {
       gemini: { he: 132, en: 160 },
       bluetts: { he: 121, en: 160 },
@@ -22738,12 +22762,12 @@ var thresholds_default = {
     geminiChunkMinutes: 8,
     repairCycles: 3,
     lengthTolerance: 0.15,
-    loudness: { I: -16, TP: -1.5, LRA: 11, encoderHeadroomDb: 1 },
+    loudness: { I: -16, TP: -1.5, LRA: 11, encoderHeadroomDb: 1, peakMarginDb: 0.3, maxEncodes: 3, toleranceLU: 1 },
     mp3Bitrate: "64k",
     sampleRate: 24e3,
     fallback: { he: "bluetts", en: "kokoro" },
     engines: {
-      _comment: "Voice engines behind the speech backends. voices is host gender to voice name (edge by language first); gemini model is the multi-speaker speech model, style the one direction channel it has per language, retries the extra Gemini attempts before the local fallback; edge attempts is tries per turn, retrySeconds the wait between them; bluetts seed fixes the voice between runs.",
+      _comment: "Voice engines behind the speech backends. voices is host gender to voice name (edge by language first); gemini model is the multi-speaker speech model, style the one direction channel it has per language, retries the extra Gemini attempts before the local fallback; edge attempts is tries per turn, retrySeconds the wait after the first failed try, doubled after each further one up to retryMaxSeconds, and retryJitterShare the largest part of a wait that is taken off at random; bluetts seed fixes the voice between runs.",
       gemini: {
         model: "gemini-3.8-flash-tts",
         voices: { female: "Kore", male: "Charon" },
@@ -22760,7 +22784,9 @@ var thresholds_default = {
           en: { female: "en-US-AvaNeural", male: "en-US-AndrewNeural" }
         },
         attempts: 8,
-        retrySeconds: 30
+        retrySeconds: 30,
+        retryMaxSeconds: 60,
+        retryJitterShare: 0.25
       },
       kokoro: {
         voices: { female: "af_heart", male: "am_michael" },
@@ -22772,6 +22798,7 @@ var thresholds_default = {
 
 // src/library/exec.ts
 import { spawn } from "node:child_process";
+import { constants as osConstants } from "node:os";
 
 // src/library/types.ts
 var LibraryError = class extends Error {
@@ -22790,6 +22817,19 @@ function errorMessage(error) {
 
 // src/library/exec.ts
 var STDERR_KEEP = 8192;
+var STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+var running = /* @__PURE__ */ new Set();
+function onStop(signal) {
+  for (const kill of running) kill();
+  if (process.listenerCount(signal) === 1) process.exit(128 + osConstants.signals[signal]);
+}
+function killOnSignal(kill) {
+  if (running.size === 0) for (const signal of STOP_SIGNALS) process.prependListener(signal, onStop);
+  running.add(kill);
+  return () => {
+    if (running.delete(kill) && running.size === 0) for (const signal of STOP_SIGNALS) process.removeListener(signal, onStop);
+  };
+}
 var CommandScope = class {
   stopped = false;
   children = /* @__PURE__ */ new Set();
@@ -22842,10 +22882,12 @@ function runCommand(command3, args2, options) {
         }
       }
     };
+    const release = killOnSignal(killTree);
     const finish = (fn) => {
       if (settled) return;
       settled = true;
       options.scope?.remove(child);
+      release();
       clearTimeout(timer);
       fn();
     };
@@ -23071,6 +23113,11 @@ function parsePageSpec2(spec) {
 }
 var FIRST_BANNER = /^[─—-]{2}\s*Page\s+\d+\s*[─—-]{2}\s*$/mu;
 var MAX_READ_CALLS = 200;
+function spokenTime(ms2) {
+  const seconds = Math.max(1, Math.round(ms2 / 1e3));
+  const [count2, unit] = seconds >= 120 ? [Math.round(seconds / 60), "minute"] : [seconds, "second"];
+  return `${count2} ${unit}${count2 === 1 ? "" : "s"}`;
+}
 var PLAIN_ID = /^[A-Za-z0-9_.#:-]+$/u;
 function isPlainId(id) {
   return PLAIN_ID.test(id);
@@ -23194,6 +23241,12 @@ var TroveBackend = class {
    */
   async read(book, pages) {
     const timeoutMs = pages === "all" ? this.options.readAllTimeoutMs ?? this.options.timeoutMs : this.options.timeoutMs;
+    const totalMs = pages === "all" ? this.options.readAllTotalMs ?? Math.max(limits.timeoutMs.readAllTotal, timeoutMs) : this.options.readTotalMs ?? Math.max(limits.timeoutMs.readTotal, timeoutMs);
+    const started = performance.now();
+    const tooLong = (calls) => new LibraryError(
+      "timeout",
+      `ERROR library: reading ${book} from Trove took too long: gave up after ${spokenTime(performance.now() - started)} and ${calls} trove call${calls === 1 ? "" : "s"}, so nothing is returned rather than only part of it`
+    );
     const wanted = pages === "all" ? void 0 : new Set(pages);
     const lastWanted = pages === "all" ? Infinity : Math.max(...pages);
     let args2 = pages === "all" ? ["items", "read", `${book}:all`] : ["items", "read", book, "--pages", formatPageRanges(pages)];
@@ -23204,7 +23257,15 @@ var TroveBackend = class {
     for (let call = 0; ; call += 1) {
       if (call >= MAX_READ_CALLS) throw new LibraryError("too_large", `ERROR library: reading ${book} needed more than ${MAX_READ_CALLS} trove calls`);
       seen.add(args2.join(" "));
-      let raw = await this.run(args2, timeoutMs);
+      const left = totalMs - (performance.now() - started);
+      if (left <= 0) throw tooLong(call);
+      let raw;
+      try {
+        raw = await this.run(args2, Math.min(timeoutMs, Math.ceil(left)));
+      } catch (error) {
+        if (left < timeoutMs && error instanceof LibraryError && error.code === "timeout") throw tooLong(call + 1);
+        throw error;
+      }
       const lines = raw.replace(/\s+$/u, "").split("\n");
       const lastLine = lines[lines.length - 1] ?? "";
       const next = lastLine.match(NEXT_LINE);
@@ -47612,6 +47673,8 @@ var Library = class _Library {
     const timeoutMs = options.timeoutMs ?? this.override ?? limits4.timeoutMs.primary;
     const readAllEnv = Number(env.AW_LIBRARY_READALL_TIMEOUT_MS);
     const readAllMs = options.readAllTimeoutMs ?? (Number.isFinite(readAllEnv) && readAllEnv > 0 ? readAllEnv : void 0) ?? options.timeoutMs ?? this.override ?? limits4.timeoutMs.readAll;
+    const totalEnv = Number(env.AW_LIBRARY_TOTAL_TIMEOUT_MS);
+    this.totalOverride = Number.isFinite(totalEnv) && totalEnv > 0 ? totalEnv : void 0;
     this.trove = this.makeTrove(timeoutMs, readAllMs);
     this.pageindex = this.makePageIndex(timeoutMs, readAllMs);
   }
@@ -47626,8 +47689,10 @@ var Library = class _Library {
   scope;
   /** AW_LIBRARY_TIMEOUT_MS replaces every timeout (test and troubleshooting seam; the defaults live in thresholds.json). */
   override;
+  /** AW_LIBRARY_TOTAL_TIMEOUT_MS replaces the limit on all calls of one Trove read (test and troubleshooting seam). */
+  totalOverride;
   makeTrove(timeoutMs, readAllTimeoutMs) {
-    return new TroveBackend({ command: this.config.troveCommand, env: allowedEnv(this.env, "trove"), timeoutMs, readAllTimeoutMs, cwd: this.project, scope: this.scope });
+    return new TroveBackend({ command: this.config.troveCommand, env: allowedEnv(this.env, "trove"), timeoutMs, readAllTimeoutMs, readTotalMs: this.totalOverride, readAllTotalMs: this.totalOverride, cwd: this.project, scope: this.scope });
   }
   makePageIndex(timeoutMs, readAllTimeoutMs) {
     return new PageIndexBackend({ command: this.config.pageindexCommand, env: allowedEnv(this.env, "pageindex"), timeoutMs, readAllTimeoutMs, cwd: this.project, scope: this.scope });
@@ -50182,9 +50247,11 @@ function runCapture(command3, args2, options) {
         }
       }
     };
+    const release = killOnSignal(kill);
     const done = (value) => {
       if (settled) return;
       settled = true;
+      release();
       clearTimeout(timer);
       resolve13(value);
     };
@@ -50847,7 +50914,7 @@ import { existsSync as existsSync15 } from "node:fs";
 import { randomBytes as randomBytes5 } from "node:crypto";
 import { mkdir as mkdir6, mkdtemp, readFile as readFile6, realpath as realpath3, rm as rm5, writeFile as writeFile4 } from "node:fs/promises";
 import { existsSync as existsSync14 } from "node:fs";
-import { constants as osConstants, tmpdir as tmpdir2 } from "node:os";
+import { constants as osConstants2, tmpdir as tmpdir2 } from "node:os";
 import { join as join19 } from "node:path";
 
 // src/library/eval/agent.ts
@@ -51593,7 +51660,7 @@ async function runAll(options) {
     if (interrupted) return;
     interrupted = true;
     fatal = new LibraryError("exit", `ERROR library eval run: interrupted by ${signal}`);
-    void group.reapAll().finally(() => process.exit(128 + (osConstants.signals[signal] ?? 15)));
+    void group.reapAll().finally(() => process.exit(128 + (osConstants2.signals[signal] ?? 15)));
   };
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
