@@ -39,7 +39,7 @@ def written(number):
 
 
 def run(card, pack=None, translate=False, lecturers=()):
-    return check.check_card(card, load("course.json"), pack or load("pack.json"), translate, lecturers)
+    return check.check_card(card, load("course.json"), {1: pack or load("pack.json")}, translate, lecturers)
 
 
 def paragraph(pack, ident):
@@ -155,7 +155,7 @@ def test_failures(change, expected):
 def test_excluded_type_fails():
     course = load("course.json")
     course["typeOverrides"] = {"exclude": ["claim"]}
-    problems, _ = check.check_card(written(2), course, load("pack.json"))
+    problems, _ = check.check_card(written(2), course, {1: load("pack.json")})
     assert any("excluded" in p for p in problems)
 
 
@@ -213,7 +213,7 @@ def test_garbles_and_double_questions_only_warn():
     course["lessons"][0]["nameCorrections"].append({"wrong": 'רש"י', "right": "רשי"})
     card = written(8)
     card["question"] = "מה אמר רש״י, ומדוע?"
-    problems, warnings = check.check_card(card, course, load("pack.json"))
+    problems, warnings = check.check_card(card, course, {1: load("pack.json")})
     assert problems == []
     assert any("garble" in w for w in warnings) and any("two questions" in w for w in warnings)
     pack = load("pack.json")
@@ -284,3 +284,67 @@ def test_missing_pack_is_an_error(folder, capsys):
     _, registry = folder
     assert check.main(["run", SLUG, "--lesson", "2", *registry]) == 2
     assert "pack" in capsys.readouterr().err
+
+
+def two_lessons():
+    course = load("course.json")
+    course["lessons"].append(dict(copy.deepcopy(course["lessons"][0]), number=2))
+    return course, {1: load("pack.json"), 2: load("check/pack-2.json")}
+
+
+def course_overview():
+    card = written(9)
+    card["lesson"] = 0
+    card["sources"] = [{"lesson": 1, "para": "p16", "sentences": [1]}, {"lesson": 2, "para": "p16", "sentences": [2]}]
+    return card
+
+
+def test_course_overview_quotes_each_named_lesson():
+    course, packs = two_lessons()
+    card = course_overview()  # the same paragraph id in two lessons is two sources
+    assert check.check_card(card, course, packs) == ([], [])
+    assert [s["text"] for s in card["sources"]] == [paragraph(packs[n], "p16")["text"] for n in (1, 2)]
+    assert card["sources"][1]["cite"] == "תלמור, על השיטפון, עמ' 31"
+    card["thinker"] = "תלמור"
+    assert deck.validate(card, "cards", "card") == []
+
+
+@pytest.mark.parametrize("change, expected", [
+    (lambda c: c.update(layer="text"), "must be an overview"),
+    (lambda c: c["sources"][0].pop("lesson"), "names no lesson"),
+    (lambda c: c["sources"][1].update(lesson=3), "no pack for lesson 3"),
+    (lambda c: c["sources"][1].update(lesson=1), "two paragraphs"),
+    (lambda c: c.update(type="riddle"), "riddle"),
+])
+def test_course_overview_failures(change, expected):
+    course, packs = two_lessons()
+    card = course_overview()
+    change(card)
+    if expected == "two paragraphs":
+        card["sources"][1]["sentences"] = [2]
+    problems, _ = check.check_card(card, course, packs)
+    assert any(expected in p for p in problems), problems
+
+
+def test_a_lesson_card_cites_its_own_lesson_only():
+    course, packs = two_lessons()
+    card = written(2)
+    card["sources"][0]["lesson"] = 2
+    assert any("another lesson" in p for p in check.check_card(card, course, packs)[0])
+    card["sources"][0]["lesson"] = 1
+    assert check.check_card(card, course, packs)[0] == []
+
+
+def test_run_lesson_0_fails_only_the_card_with_a_missing_pack(folder, capsys):
+    found, registry = folder
+    course, packs = two_lessons()
+    deck.save(found, "course", course)
+    deck.save(found, "pack", packs[2], lesson=2)
+    good, bad = course_overview(), course_overview()
+    bad["id"] = SLUG + "-0000000000ff"
+    bad["sources"][1]["lesson"] = 3
+    deck.save_cards(found, SLUG, [bad, good, written(2)])
+    code, report = cli(capsys, "run", SLUG, "--lesson", "0", *registry)
+    assert code == 1 and report["checked"] == 2 and report["failed"] == 1
+    assert report["cards"][good["id"]]["pass"] and not report["cards"][bad["id"]]["pass"]
+    assert "codeCheck" not in deck.load_cards(found)[2]

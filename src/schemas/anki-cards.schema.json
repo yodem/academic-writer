@@ -167,6 +167,11 @@
           },
           "minItems": 1
         },
+        "thinker": {
+          "type": "string",
+          "minLength": 1,
+          "description": "set on a whole-argument overview of one thinker; absent on a course overview"
+        },
         "codeCheck": {
           "$ref": "#/$defs/result"
         },
@@ -187,6 +192,11 @@
           "type": "string",
           "minLength": 1,
           "description": "paragraph or lecture topic id in the pack"
+        },
+        "lesson": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "the pack the paragraph is in; default is the card's own lesson"
         },
         "sentences": {
           "type": "array",

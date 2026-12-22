@@ -1,6 +1,7 @@
 """Quote builder and code check of the anki cards.
 
 check.py run <course> --lesson <n> [--translate]   copy each card's quote from the pack and record codeCheck
+                                                   (0: the course-wide overviews, whose sources name a lesson)
 check.py verdicts <course> <file or ->              record the checker's verdicts
 
 The writer names a paragraph and sentence numbers; text, key, cite and lang are written here only. A verdict is
@@ -82,33 +83,56 @@ def _code_wrote(card: Dict[str, Any]) -> bool:
     return not same and any(TYPED in problem for problem in last.get("problems", []))
 
 
-def check_card(card: Dict[str, Any], course_map: Dict[str, Any], pack: Dict[str, Any], translate: bool = False,
-               lecturers: Sequence[str] = ()) -> Tuple[List[str], List[str]]:
-    """Write the quote keys into the card's sources and return (failures, warnings for the checker)."""
-    number = pack["lesson"]
-    lesson = deck.lesson_of(course_map, number)
-    domain = deck.load_domain(lesson.get("domain") or course_map["domain"])
-    index = deck.pack_index(pack)
-    works = {p["id"]: work for work in pack["works"] for p in work["paragraphs"]}
+def check_card(card: Dict[str, Any], course_map: Dict[str, Any], packs: Dict[int, Dict[str, Any]],
+               translate: bool = False, lecturers: Sequence[str] = ()) -> Tuple[List[str], List[str]]:
+    """Write the quote keys into the card's sources and return (failures, warnings for the checker).
+
+    packs is by lesson number. A card of lesson 0 is a course-wide overview: each source names its lesson."""
+    number = card["lesson"]
+    own = deck.lesson_of(course_map, number) if number else {}
+    domain = deck.load_domain(own.get("domain") or course_map["domain"])
+    if number:
+        allowed = deck.lesson_types(course_map, number)
+    else:
+        excluded = course_map.get("typeOverrides", {}).get("exclude", [])
+        allowed = {key: value for key, value in deck.types(domain).items() if key not in excluded}
     rebuild = _code_wrote(card)
     problems: List[str] = deck.card_problems(card, domain)
     warnings: List[str] = []
+    if not number and card.get("layer") != "overview":
+        problems.append("a card of lesson 0 must be an overview")
 
     for field in ("question", "short", "elaboration", "context"):
         if not str(card.get(field) or "").strip():
             problems.append(f"the card has no {field}")
-    if card.get("type") in deck.types(domain) and card["type"] not in deck.lesson_types(course_map, number):
+    if card.get("type") in deck.types(domain) and card["type"] not in allowed:
         problems.append(f"type {card['type']!r} is excluded for this lesson")
 
     lecture = card.get("layer") == "lecture"
     sources = card.get("sources") or []
     if not sources:
         problems.append("the card has no quotation")
-    wanted = deck.quote_language(course_map, number, translate) == "with-translation"
     cited_works = set()
+    cited_lessons: Dict[int, None] = {}  # in the order cited
+    distinct = set()
     for source in sources:
         ident = source.get("para")
-        item = index.get(ident)
+        at = source.get("lesson", number or None)
+        if not at:
+            problems.append(f"the source {ident} names no lesson")
+            continue
+        distinct.add((at, ident))
+        if number and at != number:
+            problems.append(f"{ident} is of another lesson ({at}): a card of lesson {number} cites its own only")
+            continue
+        pack = packs.get(at)
+        if pack is None:
+            problems.append(f"no pack for lesson {at}")
+            continue
+        cited_lessons[at] = None
+        wanted = deck.quote_language(course_map, at, translate) == "with-translation"
+        item = deck.pack_index(pack).get(ident)
+        works = {p["id"]: work for work in pack["works"] for p in work["paragraphs"]}
         if item is None:
             problems.append(f"unknown paragraph: {ident}")
             continue
@@ -129,7 +153,7 @@ def check_card(card: Dict[str, Any], course_map: Dict[str, Any], pack: Dict[str,
             continue
         language = work["language"] if work else "he"
         built = {"text": item["text"], "key": key, "lang": language,
-                 "cite": cite(work, item) if work else LECTURE_CITE.format(number)}
+                 "cite": cite(work, item) if work else LECTURE_CITE.format(at)}
         if not rebuild and any(name in source and source[name] != built[name] for name in deck.CODE_SOURCE_KEYS):
             problems.append(f"{TYPED} for {ident}: only code writes text, key, cite and lang")
         else:
@@ -149,7 +173,7 @@ def check_card(card: Dict[str, Any], course_map: Dict[str, Any], pack: Dict[str,
             problems.append(f"{ident}: the Hebrew translation is missing")
 
     overview = card.get("layer") == "overview" or card.get("type") == "overview"
-    if overview and len({s.get("para") for s in sources}) < 2:
+    if overview and len(distinct) < 2:
         problems.append("an overview card needs two paragraphs or more")
     if not overview and len(cited_works) > 1:
         problems.append("a card that is not an overview quotes one work only")
@@ -160,7 +184,9 @@ def check_card(card: Dict[str, Any], course_map: Dict[str, Any], pack: Dict[str,
         if LECTURER.search(plain(value)) or any(_has(name, value) for name in names):
             problems.append(f"the lecturer is the subject of the {field}: ask about the content")
 
-    warnings += _warnings(card, lesson, pack)
+    for at in cited_lessons:
+        found = _warnings(card, deck.lesson_of(course_map, at), packs[at])
+        warnings += [warning for warning in found if warning not in warnings]
     return problems, warnings
 
 
@@ -195,10 +221,16 @@ def _need(folder: Path, kind: str, lesson: Optional[int] = None) -> Dict[str, An
     return doc
 
 
-def run(folder: Path, slug: str, number: int, translate: bool) -> Dict[str, Any]:
-    course_map, pack = _need(folder, "course"), _need(folder, "pack", number)
+def _pack(folder: Path, slug: str, number: int) -> Dict[str, Any]:
+    pack = _need(folder, "pack", number)
     if pack["lesson"] != number or pack["course"] != slug:
         raise deck.DeckError("the pack file is of another course or lesson")
+    return pack
+
+
+def run(folder: Path, slug: str, number: int, translate: bool) -> Dict[str, Any]:
+    course_map = _need(folder, "course")
+    packs = {number: _pack(folder, slug, number)} if number else {}
     # the folder is <registry>/anki/<course>, the lecturer's name is in <registry>/<course>.json
     registry = json.loads((folder.parent.parent / f"{slug}.json").read_text(encoding="utf-8"))
     lecturers = [registry["lecturer"]] if registry.get("lecturer") else []
@@ -207,7 +239,14 @@ def run(folder: Path, slug: str, number: int, translate: bool) -> Dict[str, Any]
     for card in cards:
         if card["lesson"] != number:
             continue
-        problems, warnings = check_card(card, course_map, pack, translate, lecturers)
+        for at in [] if number else [s["lesson"] for s in card["sources"] if "lesson" in s]:
+            if at not in packs:
+                try:
+                    deck.lesson_of(course_map, at)
+                    packs[at] = _pack(folder, slug, at)
+                except deck.DeckError:
+                    pass  # check_card fails the cards that name it; the others go on
+        problems, warnings = check_card(card, course_map, packs, translate, lecturers)
         deck.record(card, "codeCheck", not problems, problems)
         report[card["id"]] = {"pass": not problems, "hash": card["codeCheck"]["hash"], "problems": problems,
                               "warnings": warnings}

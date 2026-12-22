@@ -293,3 +293,13 @@ def test_fixtures_hold_the_traps():
     transcript = (FIX / "transcript.txt").read_text(encoding="utf-8")
     [fix] = load(FIX / "course.json")["lessons"][0]["nameCorrections"]
     assert fix["wrong"] in transcript and fix["right"] not in transcript
+
+
+def test_merge_does_not_swap_quotes_between_lessons():
+    """Paragraph ids repeat across packs, so a course overview must match a source by its lesson too."""
+    code = {"text": "א.", "key": ["א."], "cite": "ספר א", "lang": "he"}
+    old = {"id": "river-ethics-0000000000aa", "lesson": 0, "layer": "overview",
+           "sources": [{"lesson": 1, "para": "p1", "sentences": [1], **code}]}
+    new = {"id": old["id"], "lesson": 0, "layer": "overview", "sources": [{"lesson": 2, "para": "p1", "sentences": [1]}]}
+    merged, _ = deck.merge([old], [new], "river-ethics")
+    assert merged[0]["sources"] == new["sources"]
