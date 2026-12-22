@@ -61,6 +61,6 @@ A chain has two steps or more and exactly one `"GAP"`, placed where the answer b
 
 `objection`: `chain` `["ערכו של גן נקנה בהליכה.", "והלא אפשר ליהנות מגן מן החלון.", "GAP"]`, `roles` `["טענה", "התנגדות", "תשובה"]`, short "זו הנאה מנוף, לא מגן."
 
-`overview`: "במה נבדלים גן סגור וגן פתוח?", `rows` `["מה מסדר", "מקום הצופה"]`, `sides` `[{"name": "סגור", "values": ["התוכנית", "קבוע"]}, {"name": "פתוח", "values": ["ההולך", "משתנה"]}]`; `sources` from two paragraphs or more. Only an overview may quote two works. An overview of lesson 0 gives each source its `lesson`, and sets `thinker` when it is about one thinker.
+`overview`: "במה נבדלים גן סגור וגן פתוח?", `rows` `["מה מסדר", "מקום הצופה"]`, `sides` `[{"name": "סגור", "values": ["התוכנית", "קבוע"]}, {"name": "פתוח", "values": ["ההולך", "משתנה"]}]`; `sources` from two paragraphs or more. An overview quotes the readings, never the lecture. Only an overview may quote two works. An overview of lesson 0 gives each source its `lesson`, and sets `thinker` when it is about one thinker.
 
 `lecture`: "בהרצאה על 'על הגנים', מדוע השביל קודם לצמחים?" / "הוא קובע מה ייראה ומתי.", `sources` from a lecture topic only. The lecture passage is what was said; do not correct it from the reading.

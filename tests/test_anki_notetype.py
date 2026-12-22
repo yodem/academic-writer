@@ -85,11 +85,14 @@ def test_four_parts_in_order():
     for card in CARDS:
         values, _, back = sides_of(card)
         text = "".join(Tags(back).text)
-        answer = back.index('class="sides"') if values["Sides"] else back.index('class="n ans')
-        marks = [answer, back.index("הרחבה"), back.index("הקשר בטקסט"), back.index("ציטוט"), back.index('class="src"')]
+        marks = [back.index('class="reply"'), back.index("הרחבה"), back.index("הקשר בטקסט"), back.index("ציטוט"),
+                 back.index('class="src"')]
         assert marks == sorted(marks), card["type"]
-        if not values["Sides"]:
-            assert values["Short"] in text
+        assert f'<p class="reply">{values["Short"]}</p>' in back
+        # a diagram comes once, between the answer in words and the elaboration
+        drawn = any(values[name] for name in ("Before", "After", "Sides", "Table"))
+        assert back.count('class="s s-fig"') == drawn, card["type"]
+        assert not drawn or marks[0] < back.index('class="s s-fig"') < marks[1], card["type"]
         assert values["Elaboration"] in text and values["Context"] in text
 
 
@@ -144,6 +147,7 @@ def test_no_chain_step_is_lost(name, chain):
     shown = "".join(Tags(values["Before"] + values["After"]).text)
     for step in chain:
         assert step == "GAP" or step in shown
+    assert mustache(notecard.templates()[1], values).count('class="fig"') == 1
 
 
 def test_front_html_has_no_answer():
@@ -157,7 +161,7 @@ def test_front_html_has_no_answer():
             side["values"] = [f"{secrets[5]}{i}" for i in range(len(side["values"]))]
         _, front, back = sides_of(card)
         for secret in secrets[:5]:
-            assert secret in back or secret == secrets[0] and card.get("sides"), (card["type"], secret)
+            assert secret in back, (card["type"], secret)
         assert "SECRET" not in front, card["type"]
 
 
