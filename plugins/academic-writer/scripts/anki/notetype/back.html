@@ -1,19 +1,32 @@
 <div class="board back k-{{Kind}}" dir="rtl">
 <div class="ours">
+<div class="s s-ask">
 <div class="meta"><b>{{Type}}</b> <span>{{Work}}</span></div>
 {{#Term}}<div class="headword">{{Term}} <span lang="en" dir="ltr">{{Original}}</span></div>{{/Term}}
 <div class="question">{{Question}}</div>
+</div>
 <div id="answer"></div>
-{{#Sides}}<div class="lab">תשובה</div><div class="sides">{{Sides}}</div>{{/Sides}}
-{{^Sides}}<div class="fig">{{Before}}<div class="n ans {{#After}}prem{{/After}}"><span class="role">תשובה</span><p>{{Short}}</p></div>{{After}}</div>{{/Sides}}
-{{#Table}}<div class="map">{{Table}}</div>{{/Table}}
+<div class="s s-re">
+<div class="lab">תשובה</div>
+<p class="reply">{{Short}}</p>
+</div>
+{{#Before}}<div class="s s-fig"><div class="fig">{{Before}}<div class="n ans {{#After}}prem{{/After}}"><span class="role">תשובה</span><p>{{Short}}</p></div>{{After}}</div></div>{{/Before}}
+{{^Before}}{{#After}}<div class="s s-fig"><div class="fig"><div class="n ans prem"><span class="role">תשובה</span><p>{{Short}}</p></div>{{After}}</div></div>{{/After}}{{/Before}}
+{{#Sides}}<div class="s s-fig"><div class="sides">{{Sides}}</div></div>{{/Sides}}
+{{#Table}}<div class="s s-fig"><div class="map">{{Table}}</div></div>{{/Table}}
+<div class="s s-el">
 <div class="lab">הרחבה</div>
 <p class="more-text">{{Elaboration}}</p>
 </div>
+</div>
 <div class="text">
+<div class="s s-co">
 <div class="lab">הקשר בטקסט</div>
 <p class="context">{{Context}}</p>
+</div>
+<div class="s s-qu">
 <div class="lab q">ציטוט</div>
 {{Sources}}
+</div>
 </div>
 </div>
