@@ -36,13 +36,13 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/setup_ch
 ```
 
 - `ffmpeg`: look at the `ffmpeg` row. If it is not found, stop and give the author the fix line from that row for their computer (macOS `brew install ffmpeg`, Windows `winget install ffmpeg`, Linux `sudo apt install ffmpeg`), then ask them to run the command again. Nothing else is made without it.
-- Engine: look at the `podcast-<engine>` row for the chosen engine, and also for the fallback engine (unless it is `none`). Gemini needs no install, only a Google key. For each one that is not installed, tell the author in one sentence what will be downloaded (a voice engine kept in the plugin's own data folder), then ask with AskUserQuestion ("Install the <engine> voice now?" with "Yes, install it" and "No, pick another engine"). Never install without a yes. If they say no to the fallback, offer `--fallback none` (stop instead of switching voices). On yes:
+- Engine: look at the `podcast-<engine>` row for the chosen engine, and also for the fallback engine (unless it is `none`). Gemini also needs a Google key. For each one that is not installed, tell the author in one sentence what will be downloaded (a voice engine kept in the plugin's own data folder; for BlueTTS say that its voice model is about 2 GB), then ask with AskUserQuestion ("Install the <engine> voice now?" with "Yes, install it" and "No, pick another engine"). Never install without a yes. If they say no to the fallback, offer `--fallback none` (stop instead of switching voices). On yes:
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/install.py" <engine> --yes --data-dir "${CLAUDE_PLUGIN_DATA}"
 ```
 
-  Without `--yes` the installer only prints its plan and exits with 3; that means it is waiting for the author's yes. If it fails, report its message in plain words.
+  Without `--yes` the installer only prints its plan and exits with 3; that means it is waiting for the author's yes. An install can take longer than 10 minutes, so start the `--yes` command in the background (`run_in_background: true`). If it fails, or says the engine cannot be installed on this computer, report its message in plain words and offer another engine.
 
 ## Step 1: Sources
 
