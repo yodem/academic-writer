@@ -648,6 +648,7 @@ def test_hebrew_episode_falls_back_to_bluetts_never_kokoro(tmp_path, monkeypatch
 
 def test_a_local_engine_that_fails_just_fails(tmp_path, monkeypatch, capsys):
     fake = pytest.importorskip("backends.fake")
+    monkeypatch.setattr(assemble, "require_ffmpeg", lambda: None)  # the check render.main runs before the backend
     monkeypatch.setattr(fake.Backend, "render_chunk",
                         lambda self, *a: (_ for _ in ()).throw(backends.BackendError("disk full")))
     r, code, out = _run(tmp_path)

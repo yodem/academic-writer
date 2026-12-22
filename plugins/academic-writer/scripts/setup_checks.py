@@ -89,9 +89,10 @@ FIX_LINES = {
 }
 
 PODCAST_ENGINES = (("gemini", "Gemini"), ("bluetts", "BlueTTS"), ("edge", "Edge"), ("kokoro", "Kokoro"))
-PODCAST_FIX = "/academic-writer:write podcast installs it after asking."
+PODCAST_FIX = "/academic-writer:write podcast"
+PODCAST_ENGINE_TEXT = ("Needed only for podcast episodes. Run /academic-writer:write podcast: it asks before it installs this voice.")
 for _eid, _label in PODCAST_ENGINES:
-    FIX_LINES["podcast-" + _eid] = (PODCAST_FIX, PODCAST_FIX)
+    FIX_LINES["podcast-" + _eid] = (PODCAST_ENGINE_TEXT, PODCAST_ENGINE_TEXT)
 
 
 def _run(cmd: List[str]) -> Tuple[int, str]:
@@ -393,9 +394,9 @@ def run_checks(env: Mapping[str, str], which: Callable[[str], Optional[str]] = s
         _pageindex(env, which),
         _nightly(env, platform, _role(home)),
         _tool("ffmpeg", "ffmpeg (להפקת פודקאסט)", "ffmpeg", which, True,
-              "ffmpeg לא מותקן. הוא נחוץ רק להפקת פודקאסט", SETUP_FIX),
+              "ffmpeg לא מותקן. הוא נחוץ רק להפקת פודקאסט", PODCAST_FIX),
         _tool("ffprobe", "ffprobe (להפקת פודקאסט)", "ffprobe", which, True,
-              "ffprobe לא מותקן. הוא מגיע יחד עם ffmpeg ונחוץ רק להפקת פודקאסט", SETUP_FIX),
+              "ffprobe לא מותקן. הוא מגיע יחד עם ffmpeg ונחוץ רק להפקת פודקאסט", PODCAST_FIX),
     ] + [_podcast_engine(env, eid, label) for eid, label in PODCAST_ENGINES]
     for c in checks:
         win, mac = FIX_LINES[c["id"]]
