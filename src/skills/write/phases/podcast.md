@@ -146,7 +146,7 @@ After a `0`, if the result line lists `fallbackChunks` (the part titles; `fallba
 
 Adding `--keep-audio "podcasts/<slug>/work/audio"` keeps the spoken parts. `--from-audio` with the same folder, instead of `--backend`, makes the episode again without speaking or paying again, as long as the script is unchanged. Use `--keep-audio` for a `gemini` render.
 
-When the render is done, fill the exact Trove pages into the show notes. The script writes `id:page` for each quote, or a flag where it could not find the page:
+The show notes list, segment by segment, each quoted passage with its source title and the page the evidence gives, then the sources. When the render is done, fill the exact Trove pages into them. The script writes "Trove: title, page N" under each quote (keeping the evidence's own citation as "cited as" when it differs), or a flag where it could not find the quote:
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/locate.py" "podcasts/<slug>/show-notes.md" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" --aw "${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD"
@@ -158,7 +158,7 @@ The episode is in `podcasts/<slug>/`:
 
 - `episode.mp3`: the audio.
 - `episode.json`: the checked script.
-- `show-notes.md`: the sources, each quote and where to find it.
+- `show-notes.md`: what each segment quotes and where to find it, and the list of sources.
 - `chapters.json`: one chapter per segment.
 
 Tell the author where these are and how long the episode is. Mention that `work/` holds the podcast's own evidence (and, in `work/edge-lines`, lines an unfinished Edge render already spoke) and can be deleted.

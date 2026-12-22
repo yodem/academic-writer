@@ -203,7 +203,7 @@ def test_end_to_end_fake(tmp_path):
     assert summary["backend"] == "fake" and summary["chunks"] >= 1
     assert (out / "episode.mp3").is_file()
     notes = (out / "show-notes.md").read_text(encoding="utf-8")
-    assert "<!-- locate -->" in notes
+    assert "<!-- locate:" in notes
     chapters = json.loads((out / "chapters.json").read_text(encoding="utf-8"))
     assert chapters and chapters[0]["startMs"] == 0
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", str(out / "episode.mp3")],

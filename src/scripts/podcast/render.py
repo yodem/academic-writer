@@ -33,6 +33,7 @@ sys.path.insert(0, str(HERE))
 import assemble  # noqa: E402
 import backends  # noqa: E402
 import chunking  # noqa: E402
+import locate  # noqa: E402
 import procs  # noqa: E402  (backends puts workers/ on the path)
 import publish  # noqa: E402
 
@@ -308,25 +309,42 @@ def mmss(ms: int) -> str:
 
 def show_notes(episode: Dict[str, Any], chapters: List[Dict[str, Any]],
                evidence: Optional[Dict[str, Any]]) -> str:
+    """The notes the author reads: each segment with what it quotes, then the sources by title. No id is shown;
+    the passage id sits in a hidden comment from which locate.py fills the page."""
+    language = episode.get("language") if episode.get("language") in locate.LABELS else "en"
+    words = locate.LABELS[language]
     passages = {p["id"]: p for p in (evidence or {}).get("passages", [])}
-    lines = ["# " + episode["title"], "", "## Segments", ""]
-    for c in chapters:
-        lines.append("- %s %s" % (mmss(c["startMs"]), c["title"]))
-    lines += ["", "## Sources", ""]
+    titles = {}
     for src in episode.get("sources", []):
-        lines.append("- %s: %s" % (src["id"], src["title"]))
-    lines.append("")
+        title = str(src.get("title") or "").strip()
+        titles[src.get("id")] = "" if title == src.get("id") else title
+    starts = {c.get("segmentId"): c["startMs"] for c in chapters}
+    listed = [locate.md_text(t) or words["untitled"] for t in titles.values()]
+    lines = ["# " + locate.md_text(episode["title"]), "", "## " + words["segments"], ""]
     for seg in episode["segments"]:
-        for turn in seg["turns"]:
-            for claim in turn.get("claims", []):
-                for pid in claim["passages"]:
-                    p = passages.get(pid)
-                    if p:
-                        lines.append("- %s (%s, %s): \"%s\"" % (pid, p["sourceId"], p["locator"], p["quote"]))
-                    else:
-                        lines.append("- %s" % pid)
-                    lines.append("  <!-- locate -->")
-    return "\n".join(lines) + "\n"
+        start = mmss(starts[seg["id"]]) + " " if seg["id"] in starts else ""
+        lines += ["### " + start + locate.md_text(seg["title"]), ""]
+        cited = list(dict.fromkeys(pid for turn in seg["turns"] for claim in turn.get("claims", [])
+                                   for pid in claim["passages"]))
+        shown = [pid for pid in cited if pid in passages]
+        for pid in shown:
+            p = passages[pid]
+            title = titles.get(p["sourceId"], "")
+            name = locate.md_text(title)
+            if not name:
+                name = words["untitled"]
+                listed.append(name)
+            lines.append("- \"%s\"" % locate.md_text(p["quote"]))
+            cited_at = locate.md_text(locate.worded_locator(p["locator"], language))
+            lines.append("  - %s %s" % (", ".join(x for x in (name, cited_at) if x),
+                                        locate.marker(pid, language, title)))
+        if len(shown) < len(cited):
+            lines.append("- " + words["no_quotes"])
+        if cited:
+            lines.append("")
+    if listed:
+        lines += ["## " + words["sources"], ""] + ["- " + name for name in dict.fromkeys(listed)] + [""]
+    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 def fingerprint(episode: Dict[str, Any]) -> str:
