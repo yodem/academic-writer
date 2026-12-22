@@ -43,6 +43,11 @@
       "phase": "lesson-notes"
     },
     {
+      "prompt": "Make Anki flashcards from lesson 3 of my course",
+      "skill": "courses",
+      "phase": "anki"
+    },
+    {
       "prompt": "Start a new academic article on medieval Hebrew poetry",
       "skill": "write",
       "phase": "new"

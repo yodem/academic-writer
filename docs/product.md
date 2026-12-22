@@ -15,6 +15,9 @@ Sources: README.md, CLAUDE.md.
   Source: CHANGELOG, src/scripts/home.py.
 - Yotam first, other Humanities researchers second (Yotam, 2026-11-25).
 
+- A student can turn a course lesson into checked Hebrew Anki cards (`courses anki`): the quotation is copied by code,
+  the student approves the card counts and the load, and their own edits in Anki are never overwritten. See adr/0007.
+
 ## Why
 - Drafts must keep the researcher's voice and never invent a citation: the auditor is the hard gate on every
   paragraph. Source: CLAUDE.md "Pipeline pattern".

@@ -19,6 +19,7 @@
     { "pattern": "^src/hooks/package\\.json$", "why": "internal hooks bundle, versioned independently at 1.0.0" },
     { "pattern": "^plugins/academic-writer/hooks/package\\.json$", "why": "built copy of the hooks bundle" },
     { "pattern": "write/references/scorecard\\.json$", "why": "scorecard SCHEMA version, not the plugin's" },
-    { "pattern": "^\\.claude/", "why": "local harness state, not shipped" }
+    { "pattern": "^\\.claude/", "why": "local harness state, not shipped" },
+    { "pattern": "^tests/fixtures/anki/", "why": "format version of the anki card files, not the plugin's" }
   ]
 }

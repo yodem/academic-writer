@@ -23,7 +23,7 @@ Run the checks once; sections 1, 3, 4 and 5 read their rows from this output (th
 dashboard's Setup page shows). The script only reads: it installs and writes nothing, and never prints the Gemini key.
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/setup_checks.py" --data-dir "${CLAUDE_PLUGIN_DATA}" --json
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/setup_checks.py" --data-dir "${CLAUDE_PLUGIN_DATA}" --json --anki
 ```
 
 Each row is `{id, label_he, ok, optional, found, required, reason_he, fix, fix_windows, fix_mac}`; `ok: null` means "not applicable here".
@@ -88,8 +88,10 @@ from `${CLAUDE_PLUGIN_ROOT}/skills/setup/references/gemini-key.md` § Checking t
 
 The same output has one row per outside connection; report each as optional, in this order, with `fix_windows` or
 `fix_mac` as its "To fix" line: `drive` (Google Drive in the Claude app; `ok` is always null, say "check by hand: in the
-Claude app, Customize, Connectors, Google Drive"), `notebooklm`, `trove`, `kotar` (Chrome for Kotar downloads) and
-`moodle` (signed in to the course site in Chrome; `ok` is always null). A missing optional connection is a note, never a failure.
+Claude app, Customize, Connectors, Google Drive"), `notebooklm`, `trove`, `kotar` (Chrome for Kotar downloads),
+`moodle` (signed in to the course site in Chrome; `ok` is always null) and `ankiconnect` (Anki with the AnkiConnect add-on, only for
+Anki cards: `ok` true is ready; false is Anki not installed or without the add-on; null is Anki closed, which is not an error, so
+say its `reason_he`). A missing optional connection is a note, never a failure.
 
 ## 4. Library (Trove, PageIndex)
 
@@ -177,7 +179,7 @@ Show a clean summary table:
 > | Hebrew spelling | ✓ / ⚠ Missing / — Not needed | |
 > | Gemini key | ✓ Works / ✗ [problem] / — Not set up (needed to write, proofread, read scans) | |
 > | Library | ✓ Connected / ✗ Error / — Disabled | [Trove or PageIndex]: [N] items |
-> | Connections | ✓ / — Optional, not set up | Drive, Kotar, Moodle: check by hand |
+> | Connections | ✓ / — Optional, not set up | Drive, Kotar, Moodle: check by hand; Anki: ready, closed or missing |
 > | NotebookLM | ✓ Connected / ✗ Not found / — Disabled | [N] notebooks |
 > | Plugin agents | ✓ Both present / ✗ Missing [list] | 2/2 |
 >

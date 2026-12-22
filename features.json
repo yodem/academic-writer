@@ -1042,6 +1042,43 @@
       "notes": "The audio step needs ffmpeg; the unit tests use a fake voice engine and skip the audio tests when ffmpeg is missing.",
       "name_he": "פודקאסט מצוטט",
       "description_he": "פרק אודיו עם ציטוטים מהמקורות שלך, שכל טענה בו נבדקה מול המקור."
+    },
+    {
+      "id": "anki-cards",
+      "name": "Checked Anki cards from one course lesson, updatable later (/academic-writer:courses anki)",
+      "sources": [
+        "src/skills/courses/phases/anki.md",
+        "src/scripts/anki/collect.py",
+        "src/scripts/anki/check.py",
+        "src/scripts/anki/load.py",
+        "src/agents/card-writer.md",
+        "src/agents/card-auditor.md"
+      ],
+      "status": "partial",
+      "tested": "unit",
+      "subfeatures": [
+        {
+          "id": "anki-quotes",
+          "name": "Each card carries its whole source paragraph, copied by code, with the printed page when the scan has one",
+          "status": "ok",
+          "tested": "unit"
+        },
+        {
+          "id": "anki-check-gate",
+          "name": "A card that failed its check, was never checked or changed after it is not loaded",
+          "status": "ok",
+          "tested": "unit"
+        },
+        {
+          "id": "anki-update",
+          "name": "Loading a lesson again adds nothing twice, keeps review history and leaves the student's own changes",
+          "status": "ok",
+          "tested": "unit"
+        }
+      ],
+      "notes": "Proven only by unit tests with a stand-in for Anki and an invented course: no load into a real Anki and no run on a real lesson yet.",
+      "name_he": "כרטיסיות Anki משיעור",
+      "description_he": "כרטיסיות בדוקות מההרצאה ומחומר הקריאה של שיעור אחד, עם הציטוט בהקשרו, שאפשר לעדכן בלי לאבד את החזרות."
     }
   ]
 }

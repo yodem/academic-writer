@@ -7,14 +7,16 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "src" / "scripts" / "setup_checks.py"
 SECRET = "AIza-super-secret-value-12345"
 IDS = ["home", "profile", "git", "node", "python", "python-addons", "hspell", "gemini-key", "drive",
-       "notebooklm", "trove", "kotar", "moodle", "pageindex", "nightly-job",
+       "notebooklm", "trove", "kotar", "moodle", "ankiconnect", "pageindex", "nightly-job",
        "ffmpeg", "ffprobe", "podcast-gemini", "podcast-bluetts", "podcast-edge", "podcast-kokoro"]
 
 
@@ -280,6 +282,79 @@ class SetupChecks(unittest.TestCase):
         self.run_checks(platform="darwin")
         self.run_checks(platform="linux")
         self.assertEqual(before, digest())
+
+    def anki(self, platform="darwin", installed=True, addon=True, answers=None, env=None):
+        def exists(path):
+            if path.endswith("2055492159"):
+                return addon
+            return installed and (path.endswith("Anki.app") or path.endswith("anki.exe"))
+        probe = None if answers is None else (lambda _env: answers)
+        checks = self.mod.run_checks(env or self.env, fake_which({"python3": "/usr/bin/python3"}), fake_run(),
+                                     platform, exists=exists, anki=probe)
+        return by_id(checks)["ankiconnect"]
+
+    def test_anki_states(self):
+        ready = self.anki(answers=True)
+        self.assertIs(ready["ok"], True)
+        self.assertTrue(ready["optional"])
+        absent = self.anki(installed=False, addon=False, answers=False)
+        self.assertIs(absent["ok"], False)
+        self.assertIn("לא מותקן", absent["reason_he"])
+        closed = self.anki(answers=False)
+        self.assertIsNone(closed["ok"])  # a closed Anki is not an error
+        self.assertIn("סגור", closed["reason_he"])
+        no_addon = self.anki(addon=False, answers=False)
+        self.assertIs(no_addon["ok"], False)
+        self.assertIn("AnkiConnect", no_addon["reason_he"])
+        unasked = self.anki()
+        self.assertIsNone(unasked["ok"])
+        self.assertNotIn("סגור", unasked["reason_he"])
+
+    def test_anki_install_text_for_windows_and_mac(self):
+        row = self.anki()
+        for text in (row["fix_windows"], row["fix_mac"]):
+            for part in ("apps.ankiweb.net", "Get Add-ons", "2055492159", "restart Anki"):
+                self.assertIn(part, text)
+
+    def test_anki_found_on_windows_and_linux(self):
+        env = dict(self.env, APPDATA="C:\\Users\\x\\AppData\\Roaming", LOCALAPPDATA="C:\\Users\\x\\AppData\\Local")
+        self.assertIsNone(self.anki(platform="win32", env=env)["ok"])
+        checks = self.mod.run_checks(self.env, fake_which({"anki": "/usr/bin/anki"}), fake_run(), "linux",
+                                     exists=lambda p: False)
+        self.assertIn("AnkiConnect", by_id(checks)["ankiconnect"]["reason_he"])
+
+    def test_cli_asks_anki_only_with_the_flag(self):
+        asked = []
+
+        class StandIn(BaseHTTPRequestHandler):
+            def do_POST(self):
+                asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["action"])
+                body = json.dumps({"result": 6, "error": None}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), StandIn)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        env = dict(self.env, PATH="/usr/bin:/bin",
+                   ANKI_CONNECT_URL="http://127.0.0.1:%d" % server.server_address[1])
+
+        def row(*flags):
+            proc = subprocess.run([sys.executable, str(SCRIPT), "--json", *flags], env=env,
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return by_id(json.loads(proc.stdout))["ankiconnect"]
+
+        row()
+        self.assertEqual(asked, [])
+        self.assertIs(row("--anki")["ok"], True)
+        self.assertEqual(asked, ["version"])
 
     def test_cli_json(self):
         proc = subprocess.run([sys.executable, str(SCRIPT), "--json"], capture_output=True, text=True)

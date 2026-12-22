@@ -920,6 +920,37 @@
           "subfeatures": []
         }
       ]
+    },
+    {
+      "id": "anki-cards",
+      "name_he": "כרטיסיות Anki משיעור",
+      "description_he": "כרטיסיות בדוקות מההרצאה ומחומר הקריאה של שיעור אחד, עם הציטוט בהקשרו, שאפשר לעדכן בלי לאבד את החזרות.",
+      "command": "/academic-writer:courses anki",
+      "status": "partial",
+      "tested": "unit",
+      "subfeatures": [
+        {
+          "id": "anki-quotes",
+          "name": "Each card carries its whole source paragraph, copied by code, with the printed page when the scan has one",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "anki-check-gate",
+          "name": "A card that failed its check, was never checked or changed after it is not loaded",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "anki-update",
+          "name": "Loading a lesson again adds nothing twice, keeps review history and leaves the student's own changes",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
+        }
+      ]
     }
   ],
   "onboarding": {

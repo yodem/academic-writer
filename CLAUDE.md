@@ -56,6 +56,8 @@ researcher on a local machine; the plugin should never assume team workflows.
 | `src/agents/auditor.md` | Citation hard gate — verifies claims against sources.json |
 | `src/agents/podcast-auditor.md` | Checks each spoken claim of a podcast script against its quoted passages |
 | `src/agents/podcast-claim-checker.md` | Opus re-check of the negated and interpretive claims the podcast auditor flagged |
+| `src/agents/card-writer.md` | Reads a lesson's source pack and returns paragraph breaks, lecture topics, card ideas and cards as JSON |
+| `src/agents/card-auditor.md` | Checks each Anki card against its source paragraphs before it can be loaded |
 
 ## Conventions
 
@@ -82,6 +84,7 @@ Slash commands are auto-generated from skills with `user-invocable: true`. The `
 | `/academic-writer:courses` | courses | Set up terms and course resources, validate them, sync LMS readings, and run the daily scan |
 | `/academic-writer:courses dashboard` | dashboard | Serve the local course dashboard (127.0.0.1 only): overview, week agenda and a page per course, live over SSE |
 | `/academic-writer:courses lesson-notes` | lesson-notes | Turn course recordings and NotebookLM transcripts into structured Trove lesson pages |
+| `/academic-writer:courses anki` | courses (phase `anki`) | Turn one lesson's lecture and readings into checked Hebrew Anki cards and load or update them |
 | `/academic-writer:library kotar-fetch` | kotar-fetch | Download a Kotar book's cited pages as one PDF (one browser step for page tokens, the rest scripted) |
 | `/academic-writer:setup init` | setup (phase `init`) | Full onboarding (first install); pass `--quick` for fast onboarding |
 | `/academic-writer:setup` | setup (phase `setup`; bare `setup` runs it) | Guided first-run wizard (Gemini key, Python tools, sample paragraph) — by name only: the `setup` router does not advertise this phase and tells Claude not to start it from a loose request |

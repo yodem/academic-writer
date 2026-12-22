@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Anki source pack",
+  "description": "pack-<lesson>.json: the only text a card may quote. Sentence numbers count from 1.",
+  "type": "object",
+  "required": [
+    "version",
+    "course",
+    "lesson",
+    "works"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "course": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "lesson": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "works": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/work"
+      }
+    },
+    "lecture": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "recording",
+        "topics"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "recording": {
+          "type": "string",
+          "minLength": 1
+        },
+        "raw": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sentences": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/topic"
+          }
+        },
+        "unclear": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "a",
+              "b"
+            ],
+            "properties": {
+              "sentence": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "a": {
+                "type": "string"
+              },
+              "b": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "uncertainBreaks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "para"
+        ],
+        "properties": {
+          "para": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sentence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "work": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "language",
+        "cite",
+        "paragraphs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thinker": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language": {
+          "enum": [
+            "he",
+            "en"
+          ]
+        },
+        "cite": {
+          "type": "object",
+          "required": [
+            "style",
+            "text"
+          ],
+          "properties": {
+            "style": {
+              "enum": [
+                "printed",
+                "stephanus",
+                "section",
+                "none"
+              ]
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "paragraphs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/paragraph"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "paragraph": {
+      "type": "object",
+      "required": [
+        "id",
+        "text",
+        "sentences",
+        "page",
+        "role"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sentences": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "page": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9ivxlc]+(-[0-9ivxlc]+)?$",
+          "description": "printed page or range; null when the scan has no marker"
+        },
+        "role": {
+          "enum": [
+            "body",
+            "summary"
+          ]
+        },
+        "repairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "minLength": 1
+              },
+              "to": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "topic": {
+      "type": "object",
+      "required": [
+        "id",
+        "raw",
+        "text",
+        "sentences"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "raw": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sentences": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
