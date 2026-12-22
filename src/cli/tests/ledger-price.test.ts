@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { appendLedger, Budget, budgetFor, usdFor } from '../src/ledger.ts';
+import { callGemini, __setTransport } from '../src/gemini.ts';
+import { setPathArguments } from '../src/paths.ts';
+
+const temp = mkdtempSync(join(tmpdir(), 'aw-price-'));
+setPathArguments(['--data-dir', temp, '--project-dir', temp]);
+process.env.GOOGLE_API_KEY = 'test-key';
+delete process.env.AW_MAX_USD;
+
+const rows = (runId: string): Array<{ cost_usd: number; exit: string }> => readFileSync(join(temp, '.academic-helper', 'runs', runId, 'usage.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const ask = (runId: string, extra: object = {}) => callGemini({ step: 'write.draft', system: '', parts: ['x'], runId, ...extra });
+const reply = (usage: { in: number; out: number }, finishReason = 'STOP') => async () => ({ text: 'x', finishReason, usage });
+/** Leave exactly `usd` of the write limit unspent. */
+const leave = (runId: string, usd: number): void => { new Budget(runId, budgetFor('write')).reserve(budgetFor('write').maxUsd - usd, 'write.draft'); };
+
+test('the price changes on 2027-01-01', () => {
+  const million = { in: 1_000_000, out: 1_000_000 };
+  assert.equal(usdFor('gemini-3.8-flash', million, '2026-12-31'), 4.5);
+  assert.equal(usdFor('gemini-3.8-flash', million, '2027-01-01'), 9);
+  assert.equal(usdFor('gemini-3.8-flash', { in: 0, out: 0 }, '2027-01-01'), 0);
+});
+
+test('an unknown model or date is an error, not 0', () => {
+  assert.throws(() => usdFor('gemini-9', { in: 1, out: 1 }), /no price for model gemini-9/);
+  assert.throws(() => usdFor('gemini-3.8-flash', { in: 1, out: 1 }, '2020-01-01'), /no price/);
+});
+
+test('a request with an unknown price is not sent', async () => {
+  let sent = 0;
+  __setTransport(async () => { sent += 1; return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
+  await assert.rejects(ask('unknown', { model: 'gemini-9' }), /no price/);
+  assert.equal(sent, 0);
+  assert.equal(rows('unknown')[0]!.cost_usd, 0);
+});
+
+test('one cent over the $3 limit is refused; exactly $3 is allowed', () => {
+  const budget = new Budget('cent', budgetFor('write'));
+  budget.reserve(2.5, 'write.draft');
+  assert.throws(() => budget.reserve(0.51, 'write.draft'), /CAP_REACHED.*budget\.write\.maxUsd = \$3.*AW_MAX_USD/);
+  budget.reserve(0.5, 'write.draft');
+});
+
+test('AW_MAX_USD raises the limit', () => {
+  const budget = new Budget('raise', budgetFor('write'));
+  process.env.AW_MAX_USD = '4';
+  try { budget.reserve(3.5, 'write.draft'); } finally { delete process.env.AW_MAX_USD; }
+});
+
+test('returned usage replaces the reservation and is written to the ledger', async () => {
+  __setTransport(reply({ in: 1000, out: 500 }));
+  await ask('usage');
+  const cost = usdFor('gemini-3.8-flash', { in: 1000, out: 500 });
+  assert.equal(rows('usage')[0]!.cost_usd, cost);
+  assert.doesNotThrow(() => new Budget('usage', budgetFor('write')).reserve(3 - cost, 'write.draft'));
+});
+
+test('zero or missing usage and a failed request keep the reservation, also for a retry', async () => {
+  __setTransport(reply({ in: 0, out: 0 }));
+  await ask('zero');
+  __setTransport(async () => { throw new Error('network'); });
+  await assert.rejects(ask('zero'), /network/);
+  const [first, second] = rows('zero');
+  assert.ok(first!.cost_usd > 0.03);
+  assert.equal(second!.cost_usd, first!.cost_usd);
+  assert.throws(() => new Budget('zero', budgetFor('write')).reserve(3 - first!.cost_usd, 'write.draft'), /CAP_REACHED/);
+});
+
+test('a truncated reply is refused and its usage is still charged', async () => {
+  __setTransport(reply({ in: 10, out: 8192 }, 'MAX_TOKENS'));
+  await assert.rejects(ask('cut'), /MAX_TOKENS.*maxOutputTokens=8192/);
+  assert.equal(rows('cut')[0]!.cost_usd, usdFor('gemini-3.8-flash', { in: 10, out: 8192 }));
+});
+
+test('concurrent requests cannot both take the last money, and nothing is sent without room', async () => {
+  let sent = 0;
+  __setTransport(async () => { sent += 1; await new Promise((r) => setTimeout(r, 10)); return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
+  leave('both', 0.1);
+  const results = await Promise.allSettled([ask('both'), ask('both'), ask('both'), ask('both')]);
+  const ok = results.filter((r) => r.status === 'fulfilled').length;
+  assert.equal(sent, ok);
+  assert.ok(ok >= 1 && ok < 4);
+  assert.ok(rows('both').some((r) => r.exit === 'CAP_REACHED' && r.cost_usd === 0));
+});
+
+test('costless rows of an older or rolled-back version still count', () => {
+  appendLedger({ run_id: 'old', step: 'write.draft', provider: 'gemini', model: 'gemini-3.8-flash', input_tokens: 0, output_tokens: 1_000_000, cost_usd: null, latency_ms: 0, exit: 'OK', same_family: false });
+  assert.throws(() => new Budget('old', budgetFor('write')).reserve(0.01, 'write.draft'), /CAP_REACHED/);
+  // proofread has its own limit under the same run id
+  new Budget('old', budgetFor('proofread')).reserve(0.1, 'proofread.find');
+});
+
+test('the one-call budgets do not add up across runs of a fixed run id', () => {
+  new Budget('voice-moves', budgetFor('voiceMoves')).reserve(0.09, 'voice.moves');
+  new Budget('voice-moves', budgetFor('voiceMoves')).reserve(0.09, 'voice.moves');
+  assert.equal(existsSync(join(temp, '.academic-helper', 'runs', 'voice-moves', 'charges.jsonl')), false);
+});
