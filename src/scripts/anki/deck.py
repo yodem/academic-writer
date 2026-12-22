@@ -52,7 +52,7 @@ HERE = Path(__file__).resolve().parent
 SRC = HERE.parent.parent
 
 SCHEMAS = {"course": "anki-course", "cards": "anki-cards", "loadLog": "anki-cards", "pack": "anki-pack",
-           "plan": "anki-plan"}
+           "plan": "anki-plan", "rules": "anki-rules"}
 FILES = {"course": "course.json", "cards": "cards.json", "loadLog": "load-log.json", "pack": "pack-{}.json",
          "plan": "plan-{}.json"}
 RESULTS = ("codeCheck", "verdict")
@@ -178,6 +178,11 @@ def quote_language(course_map: Dict[str, Any], number: int, translate: bool = Fa
     if translate:
         return "with-translation"
     return lesson_of(course_map, number).get("quoteLanguage") or course_map.get("quoteLanguage") or "source"
+
+
+def ideas_at(entry: Dict[str, Any], depth: str) -> List[Dict[str, Any]]:
+    """A plan entry's ideas at a depth: "full" is all, "main" leaves out those the planner marked main false."""
+    return [idea for idea in entry["ideas"] if depth != "main" or idea.get("main", True)]
 
 
 # --- cards ----------------------------------------------------------------------------------------

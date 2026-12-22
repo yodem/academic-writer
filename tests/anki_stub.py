@@ -6,6 +6,7 @@ browser is silently lost.
 """
 import copy
 import json
+import re
 import threading
 import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +28,7 @@ class Anki:
         self.notes = {}  # noteId -> {model, fields, tags, cards}
         self.cards = {}  # cardId -> deck name
         self.open_notes = set()  # open in the card browser
+        self.marks = {}  # cardId -> {suspended, flag, lapses}
         self.actions = []
         self.exports = []  # (deck, path, includeSched)
         self.export_fails = False
@@ -126,7 +128,18 @@ class Anki:
         raise Exception(f"the stub does not know this search: {query}")
 
     def findCards(self, query=""):
-        return [c for i in self.findNotes(query) for c in self.notes[i]["cards"]]
+        words = list(re.match(r'("[^"]*"|.*?)(?: (is:suspended|-flag:0|prop:lapses>=\d+))?$', query).groups())
+        words = [w for w in words if w]
+        test = {"is:suspended": lambda m: m.get("suspended"), "-flag:0": lambda m: m.get("flag")}
+        if len(words) == 2 and words[1].startswith("prop:lapses>="):
+            least = int(words[1].split(">=")[1])
+            keep = lambda m: m.get("lapses", 0) >= least
+        elif len(words) == 2:
+            keep = test[words[1]]
+        else:
+            keep = None
+        found = [c for i in self.findNotes(words[0]) for c in self.notes[i]["cards"]]
+        return [c for c in found if keep is None or keep(self.marks.get(c, {}))]
 
     def notesInfo(self, notes):
         out = []

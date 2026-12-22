@@ -348,3 +348,49 @@ def test_run_lesson_0_fails_only_the_card_with_a_missing_pack(folder, capsys):
     assert code == 1 and report["checked"] == 2 and report["failed"] == 1
     assert report["cards"][good["id"]]["pass"] and not report["cards"][bad["id"]]["pass"]
     assert "codeCheck" not in deck.load_cards(found)[2]
+
+
+def test_a_passed_review_is_kept_when_only_the_source_text_was_cleaned(tmp_path):
+    for change, kept in ((lambda s: s + "¹", True), (lambda s: "לא " + s, False)):
+        folder = tmp_path / str(kept) / "anki" / SLUG
+        folder.mkdir(parents=True)
+        (folder.parent.parent / f"{SLUG}.json").write_text("{}", encoding="utf-8")
+        deck.save(folder, "course", load("course.json"))
+        dirty = load("pack.json")
+        para = paragraph(dirty, "p16")
+        first = para["sentences"][0]
+        para["sentences"][0] = change(first)
+        para["text"] = para["text"].replace(first, para["sentences"][0])
+        deck.save(folder, "pack", dirty, 1)
+        card = dict(written(2), id=f"{SLUG}-{'a' * 12}")
+        card["sources"][0]["sentences"] = [1]
+        deck.save_cards(folder, SLUG, [card])
+        check.run(folder, SLUG, 1, False)
+        made = deck.load_cards(folder)[0]
+        deck.record(made, "verdict", True)
+        deck.save_cards(folder, SLUG, [made])
+        deck.save(folder, "pack", load("pack.json"), 1)
+        check.run(folder, SLUG, 1, False)
+        assert deck.loadable(deck.load_cards(folder)[0]) is kept
+
+
+def test_ready_fixes_are_applied_and_read_again(tmp_path):
+    folder = tmp_path / "anki" / SLUG
+    folder.mkdir(parents=True)
+    (folder.parent.parent / f"{SLUG}.json").write_text("{}", encoding="utf-8")
+    deck.save(folder, "course", load("course.json"))
+    deck.save(folder, "pack", load("pack.json"), 1)
+    ids = [f"{SLUG}-{c * 12}" for c in "ab"]
+    deck.save_cards(folder, SLUG, [dict(written(2), id=ids[0]), dict(written(3), id=ids[1])])
+    report = check.run(folder, SLUG, 1, False)
+    rows = [{"id": i, "hash": report["cards"][i]["hash"], "pass": False, "problems": ["wrong"]} for i in ids]
+    rows[0]["fix"] = {"short": "תשובה מתוקנת", "sources": [{"para": "p16", "sentences": [1]}]}
+    rows[1]["fix"] = {"lesson": 7}  # not a field a review may change
+    out = check.verdicts(folder, SLUG, rows)
+    assert out["fixed"] == [ids[0]] and ids[1] in out["notFixed"]
+    cards = {c["id"]: c for c in deck.load_cards(folder)}
+    assert cards[ids[0]]["short"] == "תשובה מתוקנת" and cards[ids[1]]["lesson"] == 1
+    assert not deck.loadable(cards[ids[0]])  # read once more before it can load
+    assert check.run(folder, SLUG, 1, False)["cards"][ids[0]]["pass"]
+    log = deck._read(folder / "review-log.json")["failed"]
+    assert [r["id"] for r in log] == ids and log[0]["problems"] == ["wrong"]

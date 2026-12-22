@@ -8,6 +8,11 @@ All notable changes to the academic-writer plugin are documented here.
 - **Each card shows the paragraph it asks about.** Code copies it from the source, with the printed page when the scan has one. A card that fails its check is not loaded.
 - **Loading a lesson again keeps your work.** It adds nothing twice, keeps your review history, and leaves cards you edited, moved or deleted as they are. It never deletes or moves a card and never changes Anki's Default preset.
 - **Setup health has an optional Anki row.** It says whether Anki is ready, closed, missing or without the AnkiConnect add-on, with the install steps for Windows and Mac.
+- **One run can take the whole course.** `courses anki <course>` with no lesson takes every lesson whose material is there. One question shows the reading list, the number of cards at the main and full depth, and the exam date; after your answer the cards go into Anki. The daily limit of new cards is never changed.
+- **The source text is corrected first.** Scans are compared with their page images, footnote marks and markup are removed, Stephanus numbers move into the citation, and the corrections are kept for later runs.
+- **A gap check runs before any card is written.** A second reader checks every claim that a point is already covered and every sentence no card uses, then reads the whole text for what is missing.
+- **Review returns the corrected wording.** It runs on Opus, and corrected cards are read once more. Saving a lesson again updates its cards instead of copying them.
+- **It learns from your changes.** Cards you edit, delete, suspend or keep failing, and the reasons points were missed, become proposed rules. Only the rules you accept are used, and reading Anki never changes it.
 
 ## [0.25.0] — 2026-12-21
 ### Added

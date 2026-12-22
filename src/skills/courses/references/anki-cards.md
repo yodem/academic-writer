@@ -2,6 +2,23 @@
 
 Cards are in Hebrew. Examples come from an invented essay by the invented author אלמוג ברוש, "על הגנים" (On Gardens); never copy them onto a card.
 
+## Choosing ideas
+
+- A term other cards use needs its own definition card: "used" is not "defined".
+- Read each paragraph and topic to its end: one idea taken does not finish it. Call one `covered` only after checking every element in it (each side, reason, condition, the first premise) against the idea you name.
+- In a comparison every member gets its definition and reason; a view argued against gets a card for its own position.
+- When a card says what is not the case, the author's positive answer gets one too; a benefit keeps the limit stated beside it.
+- A named example that is analysed, or that the lecture returns to, earns one card saying what it shows.
+- "Already in the reading" is no reason to drop a lecture point that adds a definition, a reason, an interpretation or a criticism.
+- What the lecturer calls important, asks the class, or says will return is kept, with the answer if one is given.
+- A text built on a fixed list of parts gets one card naming all the parts.
+- Closing remarks and appendices are read as closely as the main sections.
+- List an idea once, on the paragraph with the decisive sentence; a summary at the head of a text is not where it is argued.
+
+## Depth
+
+A depth is an order of priority, never a number of cards per lesson. The plan lists every idea and marks each `main` true or false. Main, in this order: the main arguments (the conclusion and every premise or reason it cannot stand without); the terms the text defines or the course uses again; the central distinctions; the main objections the author answers; the lecture's main points that the readings do not say. Full is every idea.
+
 ## The back, in four parts
 
 1. `short`: the answer alone, understood without reading anything else.
@@ -22,6 +39,25 @@ About 40 words of elaboration and 40 of context at most; shorter is better.
 - No cards about lecturers as people; ask about the content.
 - What the text leaves open stays open.
 - Cards from one paragraph may not answer each other.
+
+## Before saving a card
+
+Reread it against its source sentences. What review fails most:
+
+- two questions in one front;
+- the question, chain, roles or axis giving away the answer or part of it;
+- a context that says what comes before or after when the quoted paragraphs do not show it;
+- a reconstructed step not said to be one;
+- an elaboration that repeats the short answer or answers another card;
+- a dropped or added "not", "only", "completely" or "as if";
+- a chain that is not valid as drawn;
+- sentence numbers that do not carry the short answer. Choose the fewest that do.
+
+Where the source text is garbled, use only what is clear. For technical terms use the wording of the Hebrew text being quoted, with the foreign term in brackets once where it helps.
+
+## The overview pass
+
+It shows how the whole text's argument runs and how its main concepts stand to each other: a few cards per lesson, each on something no single card shows. One comparison or structure per question; two to four rows and two to four sides (a phone reads the table), each value short; two to four paragraphs, the ones that carry the table, with every value supported by one of them. A synthesis the text does not draw is said to be one in `context`. `idea`: `overview-l<lesson>-` and a short English name.
 
 ## Fields every card has
 

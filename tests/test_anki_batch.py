@@ -195,3 +195,44 @@ def test_save_merges_batches_and_refuses_typed_quotes(run):
 
 def test_folder(run):
     assert run("folder").strip() == str(run.folder)
+
+
+def test_second_save_makes_no_copies(run):
+    path = run.tmp / "b.json"
+    path.write_text(json.dumps({"cards": [card(), card("e1")]}), encoding="utf-8")
+    first = json.loads(run("save", str(path)))["added"]
+    path.write_text(json.dumps({"cards": [card(question="q2"), card("e1")]}), encoding="utf-8")
+    second = json.loads(run("save", str(path)))
+    assert second["added"] == [] and second["changed"] == [first[0]] and second["unchanged"] == [first[1]]
+    assert [c["id"] for c in deck.load_cards(run.folder)] == first
+
+
+def test_the_main_depth_shows_main_ideas_only(run):
+    course_map = deck.load(run.folder, "course")
+    deck.save(run.folder, "course", dict(course_map, depth="main"))
+    ideas = [{"id": "p16-a", "type": "claim", "sentences": [1], "main": True},
+             {"id": "p16-b", "type": "claim", "sentences": [1], "main": False}]
+    deck.save(run.folder, "plan", {"version": 1, "course": SLUG, "lesson": 1,
+                                   "paragraphs": [{"id": "p16", "labels": [], "ideas": ideas}]}, 1)
+    text = written(run("read", "--ids", "p16", "--plan", "--out", str(run.tmp / "r.txt")))[0]
+    assert "p16-a" in text and "p16-b" not in text
+
+
+def test_save_waits_for_the_gap_check(run, capsys):
+    plan_doc = {"version": 1, "course": SLUG, "lesson": 1, "paragraphs": [
+        {"id": "p16", "labels": [], "ideas": [{"id": "p16-a", "type": "claim", "sentences": [1], "gist": "g"}]}]}
+    deck.save(run.folder, "plan", plan_doc, 1)
+    path = run.tmp / "b.json"
+    path.write_text(json.dumps({"cards": [card()]}), encoding="utf-8")
+    run("save", str(path), code=1)
+    assert deck.load_cards(run.folder) == []
+    import plan
+    deck.save(run.folder, "plan", plan.record_gap_check(plan_doc, 0, {}, {}), 1)
+    run("save", str(path))
+    deck.save(run.folder, "plan", plan_doc, 1)  # an older course: cards, and a plan that was never gap checked
+    run("save", str(path))
+    stale = plan.record_gap_check(json.loads(json.dumps(plan_doc)), 0, {}, {})
+    stale["paragraphs"][0]["ideas"][0]["gist"] = "changed"
+    deck.save(run.folder, "plan", stale, 1)
+    run("save", str(path), code=1)
+    run("save", "--without-gap-check", str(path))

@@ -121,15 +121,16 @@ def test_without_pdf_a_possible_footnote_is_asked_about_not_removed():
     assert any("footnote" in u["why"] for u in result["uncertain"])
 
 
-def test_footnote_marks_go_only_with_evidence():
+def test_footnote_numbers_go_only_with_evidence():
     rows = ["This truth is uncommonly important.51", "Such is the origin of a pleasure.11",
-            "It needs no support any further.*", "A star on its own stays.* here"]
+            "It needs no support any further.*", "Room 51 stays. It is no mark"]
     marked = layout_of([(rows[0], {"sups": [["important.", "51"]]}), (rows[1], {"sups": [["pleasure.", "11"]]}),
                         rows[2], note("See the other letter.", 500)])
     result = collect.rebuild({1: "\n".join(rows[:3]) + "\nSee the other letter.\n"}, marked, "w1")
     assert " ".join(texts(result)) == ("This truth is uncommonly important. Such is the origin of a pleasure. "
                                        "It needs no support any further.")
     assert len(result["paragraphs"][0]["repairs"]) == 3
+    # a number that is not glued to the sentence is text; a footnote sign is always removed
     bare = collect.rebuild({1: rows[3]}, layout_of([rows[3]]), "w1")
     assert texts(bare) == [rows[3]]
 
@@ -364,3 +365,56 @@ def test_sentences_and_topics_commands(course, capsys, tmp_path, monkeypatch):
         assert capsys.readouterr().err.startswith("error: "), bad
     assert collect.main(["topics"] + args + ["--starts", str(tmp_path / "none.json")]) == 2
     assert deck.path_for(course["folder"], "pack", 1).read_bytes() == saved
+
+
+def test_footnote_marks_are_removed():
+    text = ("The orchard is open.¹² It has no gate^{3} at all $^{4}$ and no wall[\\^5] either•. "
+            "**Bold** words<sup>6</sup> stay.[7](../Text/notes.xhtml#n7) See [the map](../Text/map.xhtml) on p.12 here.")
+    out = collect.rebuild({1: text}, None, "w1")["paragraphs"][0]
+    assert out["text"] == ("The orchard is open. It has no gate at all and no wall either. "
+                           "Bold words stay. See the map on p.12 here.")
+    assert out["sentences"][0] == "The orchard is open."
+    assert {r["why"] for r in out["repairs"]} == {"footnote mark, link or markup"}
+    he = collect.rebuild({1: "הבוסתן פתוח.3 אין בו שער12 כלל, וראו עמ'12 ושנת 1950 וסעיף 2."}, None, "w1")
+    assert he["paragraphs"][0]["text"] == "הבוסתן פתוח. אין בו שער כלל, וראו עמ'12 ושנת 1950 וסעיף 2."
+    only_marks = collect.rebuild({1: "**\n\nThe orchard is open."}, None, "w1")["paragraphs"]
+    assert [p["text"] for p in only_marks] == ["The orchard is open."]
+
+
+def test_words_broken_at_a_line_end_are_joined():
+    pages = {1: "The orchard is beauti\u00ad\nful and the gar- den is a garden, pre- and post-war."}
+    out = collect.rebuild(pages, None, "w1")["paragraphs"][0]
+    assert out["text"] == "The orchard is beautiful and the garden is a garden, pre- and post-war."
+
+
+def test_stephanus_numbers_move_to_the_citation():
+    pages = {1: "We began by asking.\n\nAnd she said [201] that love lacks. It lacks beauty [202a] too.\n\n"
+                "So it goes on."}
+    result = collect.rebuild(pages, None, "w1", stephanus=True)
+    assert [p["text"] for p in result["paragraphs"]] == [
+        "We began by asking.", "And she said that love lacks. It lacks beauty too.", "So it goes on."]
+    assert [p["page"] for p in result["paragraphs"]] == [None, "200-202a", "202a"]
+    pack = {"version": 1, "course": "c", "lesson": 1, "works": [
+        {"id": "w1", "title": "t", "language": "en", "cite": {"style": "stephanus", "text": "t"},
+         "paragraphs": result["paragraphs"]}]}
+    assert deck.validate(pack, "pack") == []
+
+
+def test_text_fixes_survive_a_new_gather(course, capsys):
+    cli(course, capsys, "lesson", "river-ethics", "--lesson", "1")
+    first = deck.load(course["folder"], "pack", 1)
+    para = first["works"][0]["paragraphs"][0]
+    sentence = para["sentences"][0]
+    wrong = sentence.split()[0]
+    fix = {"para": para["id"], "sentence": 1, "wrong": wrong, "right": wrong + " ממש", "was": sentence}
+    deck.write_json(course["folder"] / "text-fixes-1.json", {"version": 1, "fixes": [fix]})
+    for _ in range(2):  # every later gather applies it, once
+        report = cli(course, capsys, "lesson", "river-ethics", "--lesson", "1")
+        again = deck.load(course["folder"], "pack", 1)["works"][0]["paragraphs"][0]
+        assert again["sentences"][0] == sentence.replace(wrong, wrong + " ממש", 1)
+        assert again["sentences"][0] in again["text"]
+        assert report["textFixes"] == {"applied": 1, "notApplied": []}
+    fix.update(wrong="no such words", was="no such sentence")
+    deck.write_json(course["folder"] / "text-fixes-1.json", {"version": 1, "fixes": [fix]})
+    report = cli(course, capsys, "lesson", "river-ethics", "--lesson", "1")
+    assert report["textFixes"]["applied"] == 0 and len(report["textFixes"]["notApplied"]) == 1

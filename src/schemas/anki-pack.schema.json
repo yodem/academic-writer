@@ -204,7 +204,7 @@
             "string",
             "null"
           ],
-          "pattern": "^[0-9ivxlc]+(-[0-9ivxlc]+)?$",
+          "pattern": "^([0-9]+[a-e]?|[ivxlc]+)(-([0-9]+[a-e]?|[ivxlc]+))?$",
           "description": "printed page or range; null when the scan has no marker"
         },
         "role": {

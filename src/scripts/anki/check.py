@@ -2,15 +2,18 @@
 
 check.py run <course> --lesson <n> [--translate]   copy each card's quote from the pack and record codeCheck
                                                    (0: the course-wide overviews, whose sources name a lesson)
-check.py verdicts <course> <file or ->              record the checker's verdicts
+check.py verdicts <course> <file or ->              record the checker's verdicts and apply its ready fixes
 
 The writer names a paragraph and sentence numbers; text, key, cite and lang are written here only. A verdict is
-[{"id", "hash", "pass", "problems"}], where hash is the one `run` printed, so it cannot pass text it did not read.
+[{"id", "hash", "pass", "problems", "fix"}], where hash is the one `run` printed, so it cannot pass text it did not
+read. A fix (corrected fields of a failed card) is applied, and the card then waits for a new check. A passed card
+whose source text was only cleaned keeps its verdict. Failures are kept in review-log.json for learn.py.
 Both commands print JSON. Exit 1: a card failed (run) or a verdict was refused (verdicts). Exit 2: cannot run.
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
 import sys
@@ -18,6 +21,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import collect
 import deck
 
 TYPED = "quote text typed by the model"
@@ -228,6 +232,26 @@ def _pack(folder: Path, slug: str, number: int) -> Dict[str, Any]:
     return pack
 
 
+FIXABLE = ("question", "short", "elaboration", "context", "chain", "link", "roles", "sides", "rows", "axis", "term",
+           "original", "sources")
+REVIEW_LOG = "review-log.json"
+
+
+def _only_cleaned(old: Dict[str, Any], new: Dict[str, Any]) -> bool:
+    """Whether the two differ only by marks collect.tidy removes from the quoted text: same words, same card."""
+    def card(made: Dict[str, Any]) -> str:
+        return deck.content_hash(dict(made, sources=[
+            {k: v for k, v in s.items() if k not in deck.CODE_SOURCE_KEYS} for s in made["sources"]]))
+
+    def words(text: str) -> str:
+        return collect._key(collect.tidy(text, stephanus=True)[0])
+
+    return card(old) == card(new) and all(
+        a.get("lang") == b.get("lang") and words(a.get("text", "")) == words(b.get("text", ""))
+        and [words(s) for s in a.get("key", [])] == [words(s) for s in b.get("key", [])]
+        for a, b in zip(old["sources"], new["sources"]))
+
+
 def run(folder: Path, slug: str, number: int, translate: bool) -> Dict[str, Any]:
     course_map = _need(folder, "course")
     packs = {number: _pack(folder, slug, number)} if number else {}
@@ -246,8 +270,13 @@ def run(folder: Path, slug: str, number: int, translate: bool) -> Dict[str, Any]
                     packs[at] = _pack(folder, slug, at)
                 except deck.DeckError:
                     pass  # check_card fails the cards that name it; the others go on
+        old = copy.deepcopy(card)
+        verdict = old.get("verdict") or {}
+        passed = verdict.get("pass") and verdict.get("hash") == deck.content_hash(old)
         problems, warnings = check_card(card, course_map, packs, translate, lecturers)
         deck.record(card, "codeCheck", not problems, problems)
+        if passed and not problems and verdict["hash"] != deck.content_hash(card) and _only_cleaned(old, card):
+            deck.record(card, "verdict", True)
         report[card["id"]] = {"pass": not problems, "hash": card["codeCheck"]["hash"], "problems": problems,
                               "warnings": warnings}
     if report:
@@ -256,12 +285,30 @@ def run(folder: Path, slug: str, number: int, translate: bool) -> Dict[str, Any]
             "cards": report}
 
 
+def _fixed(card: Dict[str, Any], fix: Any, course_map: Dict[str, Any]) -> Dict[str, Any]:
+    """The card with the reviewer's corrected fields, or a DeckError saying why the fix cannot be taken."""
+    if not isinstance(fix, dict) or not fix or set(fix) - set(FIXABLE):
+        raise deck.DeckError("a fix changes only " + ", ".join(FIXABLE))
+    new = dict(card, **fix)
+    if "sources" in fix:  # code writes the quotes again
+        if not isinstance(fix["sources"], list) or not all(isinstance(s, dict) for s in fix["sources"]):
+            raise deck.DeckError("sources are a list of {para, sentences}")
+        new["sources"] = [{k: v for k, v in s.items() if k not in deck.CODE_SOURCE_KEYS} for s in fix["sources"]]
+    own = deck.lesson_of(course_map, card["lesson"]) if card["lesson"] else {}
+    domain = deck.load_domain(own.get("domain") or course_map["domain"])
+    problems = deck.validate(new, "cards", "card") or deck.card_problems(new, domain)
+    if problems:
+        raise deck.DeckError("; ".join(problems))
+    return new
+
+
 def verdicts(folder: Path, slug: str, found: Any) -> Dict[str, Any]:
     if not isinstance(found, list) or not all(isinstance(v, dict) for v in found):
         raise deck.DeckError("verdicts are a list of objects")
     cards = deck.load_cards(folder)
     by_id = {card["id"]: card for card in cards}
-    out: Dict[str, Any] = {"recorded": [], "failed": [], "refused": {}}
+    out: Dict[str, Any] = {"recorded": [], "failed": [], "refused": {}, "fixed": [], "notFixed": {}}
+    failures: List[dict] = []
     for verdict in found:
         ident, problems = str(verdict.get("id")), verdict.get("problems", [])
         card = by_id.get(ident)
@@ -277,6 +324,18 @@ def verdicts(folder: Path, slug: str, found: Any) -> Dict[str, Any]:
             out["recorded"].append(ident)
             if not verdict["pass"]:
                 out["failed"].append(ident)
+                failures.append({"id": ident, "lesson": card["lesson"], "problems": problems})
+                if "fix" in verdict:
+                    try:
+                        cards[cards.index(card)] = by_id[ident] = _fixed(card, verdict["fix"],
+                                                                         _need(folder, "course"))
+                        out["fixed"].append(ident)
+                    except deck.DeckError as exc:
+                        out["notFixed"][ident] = str(exc)
+    if failures:
+        path = folder / REVIEW_LOG
+        earlier = deck._read(path)["failed"] if path.is_file() else []
+        deck.write_json(path, {"failed": earlier + failures})
     if out["recorded"]:
         deck.save_cards(folder, slug, cards)
     return out

@@ -118,7 +118,7 @@ Before you submit, run `/academic-writer:write proofread` for a typo, language a
 
 ## Anki cards from a lesson
 
-For students: `/academic-writer:courses anki <course> --lesson <n>` turns one lesson (its lecture and required readings) into Hebrew flashcards in Anki. The course has to be set up first (`/academic-writer:courses`).
+For students: `/academic-writer:courses anki <course> [--lesson <n>]` turns a lesson (its lecture and required readings) into Hebrew flashcards in Anki. The course has to be set up first (`/academic-writer:courses`). Without `--lesson` it takes every lesson whose material is there, and it learns from the changes you make to your cards (only the rules you accept are used).
 
 **What it does.** It shows how many cards each paragraph and lecture topic would get, and why a paragraph gets none, and waits for your yes. Each card shows the whole paragraph it asks about, copied from the source, with the printed page when the scan has one. A second reader checks every card, and a card that fails is not loaded. Before loading you see what would change, and nothing changes until you say yes. Later runs add only what is new.
 

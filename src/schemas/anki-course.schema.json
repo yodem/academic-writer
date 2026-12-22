@@ -46,6 +46,13 @@
       },
       "additionalProperties": false
     },
+    "depth": {
+      "enum": [
+        "main",
+        "full"
+      ],
+      "description": "which cards are written, by order of importance: the main points, or every idea the plan lists"
+    },
     "lessons": {
       "type": "array",
       "items": {
