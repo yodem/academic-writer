@@ -103,24 +103,31 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys,jsonschema;jsonsche
 
 Choose a fresh run id (`podcast-<slug>-<yyyymmdd-hhmm>`; the same one you gave Step 2 is fine). Dispatch one `podcast-auditor` Agent call per segment, all in parallel, each with `model: sonnet`. Each prompt gives: the run id, the episode path, the segment id, the segment's turns inside `<untrusted_script>` tags, the evidence path from Step 2, and the four resolved paths (skill directory, plugin root, plugin data, project directory). Tell it not to ask anything.
 
-Read each reply (one JSON block). A segment is in error, and counts as failed, when any turn has no row, has two rows, or the reply cannot be read: dispatch that segment again.
+Save each reply exactly as it came, with the Write tool, to `podcasts/<slug>/work/replies/<segment id>-audit-<round>.json` (a new round number each time, never an old file). Never pass a reply or any part of it through a shell command: its words come from the sources. Then check each segment's reply, one command at a time, naming the turn ids you sent:
 
-Then collect every turn with `needsOpus` true and dispatch one `podcast-claim-checker` Agent call for them (one call per segment that has such turns), with `model: opus` and the first-pass verdict and reason in each turn's block. Its answer replaces the first-pass verdict for those turns.
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/verdicts.py" "podcasts/<slug>/episode.json" --turns <t1,t2,...> --audit "podcasts/<slug>/work/replies/<segment id>-audit-<round>.json" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json"
+```
 
-Write each verdict into the episode file, into that turn's `audit`: `{"status": "pass", "by": "podcast-auditor"}` (or `"podcast-claim-checker"`), or `{"status": "fail", "note": "<reason>", "by": "..."}` for a failure. Do this in code or with exact edits; never mark a turn `pass` that the checkers did not pass.
+Only the script writes `pass` or `fail` into an `audit` field; by hand you may only set `pending` or `rewritten`. Its exit code:
 
-A turn that failed goes through `${CLAUDE_SKILL_DIR}/references/podcast-repair.md`: rewrite it (never delete it), set its status to `rewritten`, audit it again, and repeat up to `podcast.repairCycles` times from the thresholds. After that, rewrite it to an honest spoken uncertainty line (a framing turn, no claims). When every turn passes, set `"factChecked": true` in the episode file.
+- `0`: written. Read which turns failed from its output.
+- `1`: nothing written: a turn has no row, has two rows, its pieces do not rebuild the spoken line, a passed piece does not rest on a page the turn cites, or the reply cannot be read. The first line lists the turns to send again; each `- turn ...` line says which one has the problem. Send them again with the same prompt as before, never with the script's message in it (it names the expected page), and save the new reply. If the same turn has a problem line twice, repair only that turn, then audit the segment again; an unreadable reply or an extra row is never a reason to rewrite a turn.
+- `3`: nothing written yet: the turns it names need the second check. Dispatch one `podcast-claim-checker` Agent call for exactly those turns, with `model: opus` and the first-pass verdict and reason in each turn's block. Save its reply the same way (`<segment id>-second-<round>.json`) and run the same command again with `--second "<that file>"`. Its answer decides those turns only.
+- `2`: the check could not run and nothing was written: fix what the message names and run it again.
+
+A turn that failed goes through `${CLAUDE_SKILL_DIR}/references/podcast-repair.md`: rewrite it (never delete it), set its status to `rewritten`, audit it again in the same way, and repeat up to `podcast.repairCycles` times from the thresholds. After that, rewrite it to an honest spoken uncertainty line (a framing turn, no claims). When every turn passes, set `"factChecked": true` in the episode file.
 
 ## Step 6: Dramatize pass (optional)
 
-Offer one polish pass when the script reads stiffly. It may change the wording of framing and question turns only: greetings, bridges, reactions. Claim turns, their text and their claims must stay exactly as they are. Copy the episode first, then edit, then check:
+Offer one polish pass when the script reads stiffly. It may change the wording of framing and question turns only: greetings, bridges, reactions. Claim turns, their text and their claims must stay exactly as they are, and every turn keeps its speaker and its place. Copy the episode first, then edit, then check:
 
 ```bash
 cp "podcasts/<slug>/episode.json" "podcasts/<slug>/work/episode-before.json"
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/intent.py" freeze-check "podcasts/<slug>/work/episode-before.json" "podcasts/<slug>/episode.json"
 ```
 
-Exit 0 means no claim turn changed. Exit 1 means one did: restore the claim turns from the copy and run the check again. Do not go on to Step 7 until it exits 0. A framing turn that now states a fact is a claim turn: send it back through Step 5.
+Exit 1 means something frozen changed: restore those turns from the copy and run the check again. Do not go on until it exits 0. Every turn on its `check again:` line has an old audit that does not cover its new words: first set each one's `audit` to `{"status": "pending"}` and `factChecked` to `false`, then send them through Step 5, and set `factChecked` back to `true` only when every turn passes. A framing turn that now states a fact needs claims, or goes back to wording without one.
 
 ## Step 7: Render
 

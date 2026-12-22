@@ -54,8 +54,8 @@ researcher on a local machine; the plugin should never assume team workflows.
 |---|---|
 | `src/agents/architect.md` | Generates thesis options or structured article outline |
 | `src/agents/auditor.md` | Citation hard gate — verifies claims against sources.json |
-| `src/agents/podcast-auditor.md` | Checks each spoken claim of a podcast script against its quoted passages |
-| `src/agents/podcast-claim-checker.md` | Opus re-check of the negated and interpretive claims the podcast auditor flagged |
+| `src/agents/podcast-auditor.md` | Splits each spoken line of a podcast script into clauses and checks every clause against its quoted passages |
+| `src/agents/podcast-claim-checker.md` | Opus re-check, clause by clause, of the negated and interpretive turns the podcast auditor flagged |
 
 ## Conventions
 
@@ -102,7 +102,7 @@ Slash commands are auto-generated from skills with `user-invocable: true`. The `
 
 - Don't inline thresholds — read `thresholds.json`.
 - Don't run cognetivy — it was removed.
-- Don't create `.academic-helper/` outside the setup or init skills.
+- Don't create `.academic-helper/` outside the setup or init skills. The one exception is the podcast's own work folder, `podcasts/<slug>/work/.academic-helper/`, which the write podcast phase makes so that the article's evidence file is never written.
 - Don't author skill descriptions that omit "Use when…" trigger phrases.
 - Don't hand-edit the generated blocks in `src/guide/index.html` or `src/skills/setup/phases/help.md`; change skill frontmatter and run `python3 scripts/gen-guide.py` (the build does it too).
 - Don't add PageIndex Cloud (no `cloud.py`, no PageIndex API key): PageIndex is only the pinned local helper or the author's own command.

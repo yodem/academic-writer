@@ -69,5 +69,6 @@ def test_fixture_episodes_valid_and_grounded():
             for c in t["claims"]:
                 assert set(c["passages"]) <= ids
         planted = [w["class"] for w in EXPECTED[lang].values() if w["verdict"] == "fail"]
-        assert sorted(planted) == ["flipped_negation", "invented_claim", "uncited", "wrong_page"]
+        assert sorted(planted) == ["added_clause"] * 3 + ["flipped_negation", "invented_claim", "spoken_negation",
+                                                           "uncited", "wrong_page"]
         assert sum(1 for t in turns if t["kind"] == "claim" and EXPECTED[lang][t["id"]]["verdict"] == "pass") >= 3

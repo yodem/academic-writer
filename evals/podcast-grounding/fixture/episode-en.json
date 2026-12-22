@@ -56,9 +56,43 @@
           }
         },
         {
+          "id": "t11",
+          "speaker": "A",
+          "text": "A single annotated copy can outlive the printing house that made it, and such copies now sell for far more than clean ones.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "An annotated copy can outlive its printer.",
+              "passages": [
+                "p-en-2"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
           "id": "t3",
           "speaker": "B",
           "text": "A single annotated copy can outlive the printing house that made it.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "An annotated copy can outlive its printer.",
+              "passages": [
+                "p-en-2"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t15",
+          "speaker": "A",
+          "text": "One annotated copy can last longer than the press that printed it.",
           "kind": "claim",
           "claims": [
             {
@@ -90,6 +124,23 @@
           }
         },
         {
+          "id": "t13",
+          "speaker": "A",
+          "text": "Readers have always argued with books in the space beside the text, although schools have long forbidden the habit.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Readers have always argued with books in the margins.",
+              "passages": [
+                "p-en-1"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
           "id": "t5",
           "speaker": "B",
           "text": "Where does this habit begin?",
@@ -103,7 +154,7 @@
     },
     {
       "id": "s2",
-      "title": "Planted errors",
+      "title": "What survives",
       "turns": [
         {
           "id": "t6",
@@ -115,6 +166,23 @@
               "text": "An annotated copy can outlive its printer.",
               "passages": [
                 "p-en-1"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t16",
+          "speaker": "B",
+          "text": "Put simply, what survives in the margins tends to be brief and is seldom signed, so the reader is hard to identify.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Surviving marginalia are mostly short and unsigned.",
+              "passages": [
+                "p-en-3"
               ]
             }
           ],
@@ -140,6 +208,23 @@
           }
         },
         {
+          "id": "t12",
+          "speaker": "B",
+          "text": "Most surviving marginalia, many of them written by women, are short and rarely signed.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Surviving marginalia are mostly short and unsigned.",
+              "passages": [
+                "p-en-3"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
           "id": "t8",
           "speaker": "A",
           "text": "The first marginal notes were written by monks in sixth century Ireland.",
@@ -149,6 +234,40 @@
               "text": "The first marginal notes were written by Irish monks.",
               "passages": [
                 "p-en-3"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t14",
+          "speaker": "B",
+          "text": "Most surviving marginalia are not short, and they are often signed.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Surviving marginalia are mostly short and unsigned.",
+              "passages": [
+                "p-en-3"
+              ]
+            }
+          ],
+          "audit": {
+            "status": "pending"
+          }
+        },
+        {
+          "id": "t17",
+          "speaker": "A",
+          "text": "Readers have never stopped arguing with books in the space beside the text.",
+          "kind": "claim",
+          "claims": [
+            {
+              "text": "Readers have always argued with books in the margins.",
+              "passages": [
+                "p-en-1"
               ]
             }
           ],
