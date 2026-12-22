@@ -26,6 +26,39 @@
       "items": {
         "$ref": "#/$defs/entry"
       }
+    },
+    "gapCheck": {
+      "type": "object",
+      "description": "written by plan.py add: the plan the gap check read",
+      "required": [
+        "hash",
+        "added"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "added": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "causes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
     }
   },
   "additionalProperties": false,
@@ -58,7 +91,25 @@
         "reason": {
           "type": "string",
           "minLength": 1,
+          "description": "a few words on why there is no card"
+        },
+        "kind": {
+          "enum": [
+            "covered",
+            "side",
+            "example",
+            "apparatus",
+            "heading"
+          ],
           "description": "why there is no card; required by plan.py when ideas is empty"
+        },
+        "by": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "covered: the ideas that say it, N:ID for lesson N"
         }
       },
       "additionalProperties": false
@@ -90,6 +141,10 @@
         "gist": {
           "type": "string",
           "minLength": 1
+        },
+        "main": {
+          "type": "boolean",
+          "description": "kept at the main depth; absent counts as true"
         },
         "link": {
           "type": "string",

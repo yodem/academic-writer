@@ -52,7 +52,7 @@ HERE = Path(__file__).resolve().parent
 SRC = HERE.parent.parent
 
 SCHEMAS = {"course": "anki-course", "cards": "anki-cards", "loadLog": "anki-cards", "pack": "anki-pack",
-           "plan": "anki-plan"}
+           "plan": "anki-plan", "rules": "anki-rules"}
 FILES = {"course": "course.json", "cards": "cards.json", "loadLog": "load-log.json", "pack": "pack-{}.json",
          "plan": "plan-{}.json"}
 RESULTS = ("codeCheck", "verdict")
@@ -180,6 +180,11 @@ def quote_language(course_map: Dict[str, Any], number: int, translate: bool = Fa
     return lesson_of(course_map, number).get("quoteLanguage") or course_map.get("quoteLanguage") or "source"
 
 
+def ideas_at(entry: Dict[str, Any], depth: str) -> List[Dict[str, Any]]:
+    """A plan entry's ideas at a depth: "full" is all, "main" leaves out those the planner marked main false."""
+    return [idea for idea in entry["ideas"] if depth != "main" or idea.get("main", True)]
+
+
 # --- cards ----------------------------------------------------------------------------------------
 
 def layout_for(card: Dict[str, Any], domain: Dict[str, Any]) -> str:
@@ -303,10 +308,11 @@ def merge(old: List[Dict[str, Any]], new: List[Dict[str, Any]], slug: str, lesso
             raise DeckError(f"id returned twice: {card_id}")
         returned.add(card_id)
         previous = result[at[card_id]]
-        _keep_code_keys(previous, card)
         if "idea" in previous:
             card.setdefault("idea", previous["idea"])
-        if content_hash(card) == content_hash(previous):
+        kept = copy.deepcopy(card)
+        _keep_code_keys(previous, kept)  # only an untouched card keeps its quotes; check.py writes them again
+        if content_hash(kept) == content_hash(previous):
             report["unchanged"].append(card_id)
             continue
         for name in RESULTS:  # kept for the record; their hash no longer matches

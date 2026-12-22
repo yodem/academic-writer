@@ -294,6 +294,97 @@ def _repair(text: str, fixes: List[tuple]) -> Tuple[str, list]:
     return text, done
 
 
+# --- marks and corrections -------------------------------------------------------------------------
+
+MARK, BROKEN = "footnote mark, link or markup", "word broken at a line end"
+MARKUP = [(re.compile(pattern), new) for pattern, new in (
+    (r"<sup>.*?</sup>", ""), (r"<br\s*/?>", " "), (r"</?(?:sup|sub|i|b|em|strong|span|a)\b[^>]*>", ""),
+    (r"\s?\[\\?\^?\d{1,3}\]\([^)]*\)", ""),  # a footnote's link
+    (r"\[([^\]]*)\]\([^)]*\)", r"\1"), (r"\s?\(\.\./[^)]*\)", ""), (r"\s?\[\\?\^\d{1,3}\]", ""),
+    (r"\s?\$\s*\^?\{?\d{1,3}\}?\s*\$", ""), (r"\s?\^\{?\d{1,3}\}?\^?", ""),
+    (r"(?<![\d\s])[¹²³⁰⁴-⁹]+", ""), (r"\\?\*+|[†‡]|__", ""), (r"^#+\s*", ""),
+    (r"(?<=\S)\s?•(?=[\s.,;:]|$)", ""),
+    # digits glued to a word or to its punctuation; "p.12", "עמ'12" and "ה18" stay
+    (r"(?<=[א-ת]{3})\d{1,3}(?=\s|$)", ""),
+    (r"(?<=[א-תA-Za-z][.,;!?\"”])(?<!\bp\.)(?<!pp\.)(?<!no\.)(?<!ol\.)(?<!ch\.)\d{1,3}(?=\s|$)", ""))]
+STEPHANUS = re.compile(r"\s*(?:\[(\d{2,4}[a-e]?)\]|(?<![\w.])(\d{2,4}[a-e])(?!\w))")
+
+
+def tidy(text: str, stephanus: bool = False, words: frozenset = frozenset()) -> Tuple[str, list]:
+    """The text without footnote signs, link remains and markup, broken words joined; and what was done.
+
+    words are the reading's own words: "gar- den" is joined only when "garden" is one of them. With stephanus,
+    the Stephanus numbers go too (the caller reads them first). Text with nothing to remove is returned as is."""
+    done: List[dict] = []
+
+    def cut(pattern: Any, new: Any, value: str, why: str) -> str:
+        def replace(match: Any) -> str:
+            out = new(match) if callable(new) else match.expand(new)
+            if out != match.group(0):
+                done.append({"from": match.group(0).strip() or match.group(0), "to": out, "why": why})
+            return out
+        return pattern.sub(replace, value)
+
+    out = cut(re.compile("\u00ad\\s*"), "", text, BROKEN)
+    out = cut(re.compile(r"\b([a-z]+)- ([a-z]+)\b"),
+              lambda m: m.group(1) + m.group(2) if m.group(1) + m.group(2) in words else m.group(0), out, BROKEN)
+    for i, (pattern, new) in enumerate(MARKUP):
+        if stephanus and i == len(MARKUP) - 2:  # before the glued digits would take them
+            out = STEPHANUS.sub("", out)
+        out = cut(pattern, new, out, MARK)
+    if out != text:
+        out = re.sub(r"  +", " ", re.sub(r"\s+([.,;:?!])", r"\1", out)).strip()
+    return out, done
+
+
+def _stephanus_pages(paragraphs: List[dict], marks: List[tuple]) -> None:
+    """Each paragraph's place from the Stephanus numbers: (the numbers in it, whether it opens with one)."""
+    if not any(numbers for numbers, _ in marks):
+        return
+    current = None
+    for paragraph, (numbers, opens) in zip(paragraphs, marks):
+        start = current
+        if numbers:
+            first = numbers[0]
+            if opens:
+                start = first
+            elif not start:  # the text before the first number stands on the page before it
+                start = str(int(first) - 1) if first.isdigit() else first
+            current = numbers[-1]
+        paragraph["page"] = start if not current or start == current else f"{start}-{current}"
+
+
+def set_sentences(paragraph: dict, sentences: List[str]) -> None:
+    """New sentences into the paragraph, its text following; in order, so a repeated sentence is not mixed up."""
+    text, at, out = paragraph["text"], 0, []
+    for old, new in zip(paragraph["sentences"], sentences):
+        start = text.index(old, at)
+        out += [text[at:start], new]
+        at = start + len(old)
+    paragraph["text"] = "".join(out) + text[at:]
+    paragraph["sentences"] = sentences
+
+
+def apply_fixes(paragraphs: List[dict], fixes: List[dict]) -> Tuple[int, List[dict]]:
+    """Apply stored corrections, in order. (how many, those whose words are no longer there)."""
+    done, missed = 0, []
+    for fix in fixes:
+        ordered = sorted(paragraphs, key=lambda p: p["id"] != fix["para"])
+        found = next(((p, i) for p in ordered for i, s in enumerate(p["sentences"]) if s == fix.get("was")), None)
+        if not found:  # the source changed around it: the named place, if the wrong words are still there once
+            found = next(((p, fix["sentence"] - 1) for p in ordered if p["id"] == fix["para"]
+                          and 0 < fix["sentence"] <= len(p["sentences"])), None)
+        if not found or found[0]["sentences"][found[1]].count(fix["wrong"]) != 1:
+            missed.append(fix)
+            continue
+        paragraph, at = found
+        sentences = list(paragraph["sentences"])
+        sentences[at] = sentences[at].replace(fix["wrong"], fix["right"])
+        set_sentences(paragraph, sentences)
+        done += 1
+    return done, missed
+
+
 # --- paragraphs ------------------------------------------------------------------------------------
 
 def _join(lines: List[dict]) -> str:
@@ -334,7 +425,7 @@ def _break_before(previous: dict, line: dict, short: float, ended: bool) -> str:
 
 
 def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool = False, untrusted=(),
-            answers: Optional[dict] = None) -> dict:
+            answers: Optional[dict] = None, stephanus: bool = False) -> dict:
     """Paragraphs of one reading. Returns paragraphs, uncertain breaks, their anchors and the lines removed."""
     answers = answers or {}
     heads = _running_heads(layout, pages)
@@ -371,11 +462,12 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
         fixes = [(a, b, "line-end hyphen, seen in the PDF") for a, b in dict.fromkeys(found.hyphens())]
         fixes += [(a, b, "footnote mark, seen in the PDF") for a, b in dict.fromkeys(found.footnotes())]
 
+    words = frozenset(re.findall(r"[a-z]+", " ".join(pages.values()).lower()))
     short = deck.thresholds()["shortLineRatio"] * statistics.median([len(l["text"]) for l in lines] or [0])
     groups: List[List[dict]] = []
     for i, line in enumerate(lines):
         kind = YES if i == 0 else _break_before(lines[i - 1], line, short,
-                                                bool(ENDS.search(_repair(lines[i - 1]["text"], fixes)[0])))
+                                                bool(ENDS.search(tidy(_repair(lines[i - 1]["text"], fixes)[0])[0])))
         anchor = _anchor(work, line)
         if i and anchor in answers.get("split", []):
             kind = YES
@@ -387,7 +479,7 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
         else:
             groups[-1].append(line)
 
-    paragraphs, uncertain, anchors, count, heading, seen = [], [], {}, {}, False, []
+    paragraphs, uncertain, anchors, count, heading, marks = [], [], {}, {}, False, []
     for index, group in enumerate(groups):
         first = group[0]
         count[first["book"]] = count.get(first["book"], 0) + 1
@@ -395,6 +487,13 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
         text, repairs = _repair(_join(group), fixes)
         repairs += [{"from": l["restored"], "to": l["restored"] + "-", "why": "line-end hyphen, seen in the PDF"}
                     for l in group if "restored" in l]
+        found_marks = [a or b for a, b in STEPHANUS.findall(text)] if stephanus else []
+        opens = bool(stephanus and STEPHANUS.match(text))
+        text, cleaned = tidy(text, stephanus, words)
+        repairs += cleaned
+        if not text:  # a footnote mark on its own
+            continue
+        marks.append((found_marks, opens))
         numbers = [l["page"] for l in group]
         page = None
         if all(n and re.fullmatch(r"[0-9]+|[ivxlc]+", n) for n in numbers):
@@ -416,12 +515,14 @@ def rebuild(pages: Dict[int, str], layout: Optional[list], work: str, rtl: bool 
             uncertain.append({"para": ident, "why": "a footnote may be inside this paragraph; check it"})
         for at, line in enumerate(group):
             if line["kind"] == ASK_SPLIT:
-                before = _repair(_join(group[:at]), fixes)[0]
+                before = tidy(_repair(_join(group[:at]), fixes)[0], stephanus, words)[0]
                 sentence = len(split_sentences(before)) + 1
                 if sentence <= len(paragraph["sentences"]):
                     uncertain.append({"para": ident, "sentence": sentence,
                                       "why": "a line ends before this sentence; new paragraph?"})
                     anchors[f"{ident}:{sentence}"] = _anchor(work, line)
+    if stephanus:
+        _stephanus_pages(paragraphs, marks)
     return {"paragraphs": paragraphs, "uncertain": uncertain, "anchors": anchors, "removed": removed,
             "footnotes": footnotes}
 
@@ -673,7 +774,8 @@ def gather(folder: Path, slug: str, number: int, project: Path, runner: Callable
 
     def build() -> List[dict]:
         return [rebuild(pages, layout, f"w{i}", rtl=reading["language"] == "he",
-                        untrusted=reading.get("untrustedMarkers", []), answers=answers)
+                        untrusted=reading.get("untrustedMarkers", []), answers=answers,
+                        stephanus=reading["cite"]["style"] == "stephanus")
                 for i, (reading, pages, layout) in enumerate(inputs, 1)]
 
     built = build()
@@ -715,6 +817,12 @@ def gather(folder: Path, slug: str, number: int, project: Path, runner: Callable
     else:
         warnings.append("no lecture transcript")
 
+    stored = folder / f"text-fixes-{number}.json"
+    applied, missed = apply_fixes([p for work in works for p in work["paragraphs"]],
+                                  deck._read(stored)["fixes"] if stored.is_file() else [])
+    if missed:
+        warnings.append(f"{len(missed)} text corrections no longer fit the source; run the scan again")
+
     pack = {"version": 1, "course": slug, "lesson": number, "works": works, "lecture": lecture,
             "uncertainBreaks": [u for result in built for u in result["uncertain"]]}
     deck.pack_index(pack)
@@ -735,7 +843,7 @@ def gather(folder: Path, slug: str, number: int, project: Path, runner: Callable
                          if not limits["paragraphMinWords"] <= len(p["text"].split()) <= limits["paragraphMaxWords"]],
             "removedFootnotes": [{"bookPage": n, "page": page, "line": text}
                                  for result in built for n, page, text in result["footnotes"]],
-            "warnings": warnings}
+            "textFixes": {"applied": applied, "notApplied": missed}, "warnings": warnings}
 
 
 def main(argv: Optional[List[str]] = None, runner: Callable[..., Any] = subprocess.run) -> int:

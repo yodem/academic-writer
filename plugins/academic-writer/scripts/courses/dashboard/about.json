@@ -949,6 +949,27 @@
           "status": "ok",
           "tested": "unit",
           "subfeatures": []
+        },
+        {
+          "id": "anki-source-fixes",
+          "name": "The text is compared with its page images, and the corrections are applied again on every later gather",
+          "status": "partial",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "anki-gap-check",
+          "name": "A fresh reader looks for missing points before cards are written; every claim that a point is covered is checked, and no card is saved without it",
+          "status": "partial",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "anki-learn",
+          "name": "Proposes rules from what the student did with the cards and why points were missed; only accepted rules are used, and Anki is only read",
+          "status": "partial",
+          "tested": "unit",
+          "subfeatures": []
         }
       ]
     }

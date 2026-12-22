@@ -9,6 +9,12 @@
     batch.py ids    <course> --lesson N [--audit]                 the batches, as a JSON list of id lists
     batch.py save   <course> --lesson N FILE...                   merge the writer's JSON batches into the cards
 
+read and audit put the student's accepted rules (learn.py) at the top of what they write. read --plan shows the
+ideas of the course's depth only. A saved card whose idea already has a card takes that card's id.
+save refuses a lesson whose plan has not passed the gap check (plan.py add) as it is now. A lesson that already
+has cards from before the gap check existed is let through; --without-gap-check saves anyway. An idea's old
+card is reused only while it quotes the same text.
+
 One sentence per line. A long line is wrapped onto "(continued)" lines and a large batch is split into several
 files; the commands that write files print their names as a JSON list. All take --data-dir and --term.
 Exit 0 done, 1 a card was refused (save; nothing saved), 2 bad arguments or unreadable input.
@@ -186,15 +192,20 @@ def read_blocks(folder: Path, number: int, ids: Sequence[str], plan: bool, cards
     pack = _need(folder, "pack", number)
     made = _need(folder, "plan", number) if plan else deck.load(folder, "plan", number)
     entries = {e["id"]: e for e in (made or {}).get("paragraphs", [])}
+    depth = (deck.load(folder, "course") or {}).get("depth", "full")
     out: List[Block] = []
     for ident in ids:
         block = item_block(pack, ident)
         if plan:
             entry = entries.get(ident, {"ideas": []})
-            for idea in entry["ideas"]:
+            chosen = deck.ideas_at(entry, depth)
+            for idea in chosen:
                 block += wrap(json.dumps(idea, ensure_ascii=False), "idea: ")
+            if entry["ideas"] and not chosen:
+                block += ["no idea: left out of the main depth"]
             if not entry["ideas"]:
-                block += wrap(entry.get("reason", "not in the plan"), "no idea: ")
+                why = " ".join(filter(None, [entry.get("kind"), ", ".join(entry.get("by", [])), entry.get("reason")]))
+                block += wrap(why or "not in the plan", "no idea: ")
         out.append(block)
     return out + (_existing(folder, number, ids, made) if cards else [])
 
@@ -259,8 +270,42 @@ def batches(folder: Path, number: int, audit: bool) -> List[List[str]]:
     return [group for group in out if group]
 
 
-def save(folder: Path, slug: str, number: int, files: Sequence[str]) -> Tuple[List[str], Dict[str, List[str]]]:
+def _unchecked_plan(folder: Path, number: int) -> bool:
+    """Whether a lesson's cards must wait: its plan was not gap checked as it is now. Only a lesson that has cards
+    and was never gap checked (an older course) is let through."""
+    import plan  # late: it imports this module
+    if not number:
+        return False
+    made = deck.load(folder, "plan", number)
+    if made and plan.gap_checked(made):
+        return False
+    checked = bool(made) and ("gapCheck" in made or (folder / f"gaps-{number}.json").is_file())
+    return checked or not any(card["lesson"] == number for card in deck.load_cards(folder))
+
+
+def _same_source(folder: Path, old: dict, new: dict, packs: Dict[int, Optional[dict]]) -> bool:
+    """Whether the old card still quotes what the new one names. Paragraph ids move when a break changes."""
+    for source in new["sources"]:
+        at = source.get("lesson", new["lesson"])
+        if at not in packs:
+            packs[at] = deck.load(folder, "pack", at) if at else None
+        item = deck.pack_index(packs[at]).get(source["para"]) if packs[at] else None
+        numbers = source["sentences"]
+        if not item or not all(1 <= n <= len(item["sentences"]) for n in numbers):
+            return False
+        named = {item["sentences"][n - 1] for n in numbers}
+        if not any(set(o["key"]) == named and o["text"] == item["text"] if "text" in o and "key" in o
+                   else o["para"] == source["para"] and set(o["sentences"]) == set(numbers) for o in old["sources"]):
+            return False
+    return True
+
+
+def save(folder: Path, slug: str, number: int, files: Sequence[str],
+         gate: bool = True) -> Tuple[List[str], Dict[str, List[str]]]:
     """(problems, merge report). Every batch is checked first; one wrong card and nothing is saved."""
+    if gate and _unchecked_plan(folder, number):
+        return [f"Lesson {number}: the gap check has not read this lesson's plan as it is now (or there is no "
+                "plan), so no card was saved. Run it (plan.py gaps, then plan.py add) and save again."], {}
     course_map = _need(folder, "course")
     lesson = deck.lesson_of(course_map, number) if number else {}
     domain = deck.load_domain(lesson.get("domain") or course_map["domain"])
@@ -281,6 +326,20 @@ def save(folder: Path, slug: str, number: int, files: Sequence[str]) -> Tuple[Li
             new.append(card)
     if bad:
         return bad, {}
+    known: Dict[Tuple[int, str], List[dict]] = {}
+    for card in deck.load_cards(folder):
+        if card.get("idea"):
+            known.setdefault((card["lesson"], card["idea"]), []).append(card)
+    packs: Dict[int, Optional[dict]] = {}
+    taken = {card["id"] for card in new if card.get("id")}
+    for card in new:  # a second save of the same idea updates its card instead of copying it
+        if card.get("id"):
+            continue
+        for old in known.get((card["lesson"], card.get("idea")), []):
+            if old["id"] not in taken and _same_source(folder, old, card, packs):
+                card["id"] = old["id"]
+                taken.add(old["id"])
+                break
     try:
         cards, report = deck.merge(deck.load_cards(folder), new, slug, lesson=number)
     except deck.DeckError as exc:
@@ -308,6 +367,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     commands["audit"].add_argument("--check", required=True, help="the report check.py run printed")
     commands["ids"].add_argument("--audit", action="store_true", help="card ids that wait for a verdict")
     commands["save"].add_argument("files", nargs="+")
+    commands["save"].add_argument("--without-gap-check", action="store_true", help="save though no gap check ran")
     args = ap.parse_args(argv)
     try:
         folder = deck.find_course_dir(args.course, args.term, args.data_dir)
@@ -316,7 +376,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif args.cmd == "ids":
             print(json.dumps(batches(folder, args.lesson, args.audit)))
         elif args.cmd == "save":
-            problems, report = save(folder, args.course, args.lesson, args.files)
+            problems, report = save(folder, args.course, args.lesson, args.files, not args.without_gap_check)
             if problems:
                 print("\n".join(problems), file=sys.stderr)
                 return 1
@@ -333,6 +393,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if not lecture.get("sentences"):
                     raise deck.DeckError("this lesson has no lecture")
                 blocks = [["=== lecture sentences"] + numbered(lecture["sentences"])]
+            if args.cmd in ("read", "audit"):
+                import learn  # late: it imports this module
+                rules = learn.accepted(folder.parent.parent)
+                if rules:
+                    blocks = [["=== the student's rules (accepted; follow them)"]
+                              + [line for rule in rules for line in wrap(rule, "- ")]] + blocks
             print(json.dumps(write(args.out, blocks), ensure_ascii=False))
         return 0
     except (deck.DeckError, OSError, ValueError, KeyError) as exc:

@@ -22769,7 +22769,7 @@ var thresholds_default = {
     }
   },
   anki: {
-    _comment: "anki phase of courses. Lengths list outliers for a look and batch sizes bound one agent or AnkiConnect call; none of them limits how many cards are written. paragraphMin/MaxWords and shortLineRatio (a line this much shorter than the page's median may end a paragraph) guide rebuilding; lectureTopicMin/MaxWords bound a lecture topic; shortAnswerWarnWords warns on a long short answer; newCardsPerDay only estimates study days.",
+    _comment: "anki phase of courses. Lengths list outliers for a look and batch sizes bound one agent or AnkiConnect call; none of them limits how many cards are written. paragraphMin/MaxWords and shortLineRatio (a line this much shorter than the page's median may end a paragraph) guide rebuilding; lectureTopicMin/MaxWords bound a lecture topic; shortAnswerWarnWords warns on a long short answer; newCardsPerDay only estimates study days; learn.py reports a card forgotten learnFailingLapses times or more.",
     paragraphMinWords: 15,
     paragraphMaxWords: 450,
     shortLineRatio: 0.75,
@@ -22781,6 +22781,7 @@ var thresholds_default = {
     batchFileMaxBytes: 6e4,
     auditorBatchCards: 12,
     ankiBatchNotes: 20,
+    learnFailingLapses: 4,
     newCardsPerDay: 20,
     ankiTimeoutMs: 3e4,
     ankiExportTimeoutMs: 3e5
