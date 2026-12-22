@@ -1,12 +1,13 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendLedger, Budget, budgetFor, usdFor } from '../src/ledger.ts';
 import { callGemini, __setTransport } from '../src/gemini.ts';
 import { setPathArguments } from '../src/paths.ts';
 import { routeFor, stepIds } from '../src/routing.ts';
+import thresholds from '../../thresholds.json' with { type: 'json' };
 
 const temp = mkdtempSync(join(tmpdir(), 'aw-price-'));
 setPathArguments(['--data-dir', temp, '--project-dir', temp]);
@@ -129,4 +130,26 @@ test('the one-call budgets do not add up across runs of a fixed run id', () => {
   new Budget('voice-moves', budgetFor('voiceMoves')).reserve(0.09, 'voice.moves');
   new Budget('voice-moves', budgetFor('voiceMoves')).reserve(0.09, 'voice.moves');
   assert.equal(existsSync(join(temp, '.academic-helper', 'runs', 'voice-moves', 'charges.jsonl')), false);
+});
+
+test('a token count that never answers is given up and the byte bound applies', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    __setTransport(reply({ in: 1, out: 1 }), () => new Promise(() => {}));
+    const call = ask('stalled', { parts: ['x'.repeat(5_000_000)] });
+    mock.timers.tick(thresholds.reservation.countTimeoutMs);
+    await assert.rejects(call, /CAP_REACHED/); // only the byte bound puts this request over the limit
+  } finally { mock.timers.reset(); }
+});
+
+test('a cut line in a ledger file is named and takes no later charge with it', () => {
+  const warned = mock.method(process.stderr, 'write', () => true);
+  try {
+    const dir = join(temp, '.academic-helper', 'runs', 'cutcharge');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'charges.jsonl'), '{"id":"a","pipel');
+    new Budget('cutcharge', budgetFor('write')).reserve(2, 'write.draft');
+    assert.throws(() => new Budget('cutcharge', budgetFor('write')).reserve(1.5, 'write.draft'), /CAP_REACHED/);
+    assert.ok(warned.mock.calls.some((c) => /charges\.jsonl.*unreadable/.test(String(c.arguments[0]))));
+  } finally { warned.mock.restore(); }
 });

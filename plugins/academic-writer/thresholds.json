@@ -190,7 +190,8 @@
     "maxImageTokens": 2240,
     "requestOverheadTokens": 256,
     "countMargin": 1.1,
-    "_comment": "Before a Gemini request its largest possible charge is set aside: input as Google's countTokens (not billed) times countMargin, or one token per UTF-8 byte of text when there is no count, maxImageTokens per image, and the step's maxOutputTokens (which covers thinking) at the output price. The returned usage then replaces it; with no usage the reservation stays. The maxOutputTokens of each step sits above the output measured in the ledgers of 2026-12-21/22, thinking included (evidence.extract 25264, ocr 10411 and 19762 on 2.5 Flash, edit 5412, write.draft 4231, revise.classify 2366, write.synthesize 1502, voice.moves 587; 65536 is the model's own maximum); proofread had no real measurement and gets 32768. Lower one only with a measurement."
+    "countTimeoutMs": 5000,
+    "_comment": "Before a Gemini request its largest possible charge is set aside: input as Google's countTokens (not billed) times countMargin, or one token per UTF-8 byte of text when there is no count (countTimeoutMs bounds the wait for it, with no retry), maxImageTokens per image, and the step's maxOutputTokens (which covers thinking) at the output price. The returned usage then replaces it; with no usage the reservation stays. The maxOutputTokens of each step sits above the output measured in the ledgers of 2026-12-21/22, thinking included (evidence.extract 25264, ocr 10411 and 19762 on 2.5 Flash, edit 5412, write.draft 4231, revise.classify 2366, write.synthesize 1502, voice.moves 587; 65536 is the model's own maximum); proofread had no real measurement and gets 32768. Lower one only with a measurement."
   },
   "budget": {
     "proofread": {
