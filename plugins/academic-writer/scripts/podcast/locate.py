@@ -73,9 +73,15 @@ def worded_locator(locator: str, language: str) -> str:
     return "%s %s%s" % (word, number, " \u05d1-Trove" if kind == "trove" else "")
 
 
+def plain(text: str) -> str:
+    """Text on one line with no control characters, so a title cannot send the terminal codes or start a line.
+    The marks that direct Hebrew text stay."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", " ".join(text.split()))
+
+
 def md_text(text: str) -> str:
     """Text for one Markdown line: whitespace collapsed, and nothing in it starts formatting, a tag or a comment."""
-    text = re.sub(r"([\\`*_\[\]#~])", r"\\\1", " ".join(text.split()))
+    text = re.sub(r"([\\`*_\[\]#~])", r"\\\1", plain(text))
     return re.sub(r"&(?=\w+;)", "&amp;", text).replace("<", "&lt;")
 
 

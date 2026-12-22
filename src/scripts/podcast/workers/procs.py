@@ -24,7 +24,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 WINDOWS = os.name == "nt"
 # scripts/podcast/workers/procs.py -> <plugin root>/thresholds.json, the same in src and the built plugin
 BUNDLED = Path(__file__).resolve().parents[3] / "thresholds.json"
-KEY_VARS = ("GOOGLE_API_KEY", "GEMINI_API_KEY")
+# every name the Gemini key goes by: removed from a child's environment and masked in its messages
+KEY_VARS = ("GOOGLE_API_KEY", "GEMINI_API_KEY", "CLAUDE_PLUGIN_OPTION_GOOGLE_API_KEY", "USER_CONFIG_GOOGLE_API_KEY")
 
 
 class ProcError(Exception):
@@ -67,6 +68,15 @@ def duration(seconds: float) -> str:
     if n >= 120:
         n, unit = int(round(seconds / 60.0)), "minute"
     return "%d %s%s" % (n, unit, "" if n == 1 else "s")
+
+
+def tell(line: str) -> None:
+    """A line about how the work is going, on stderr. Best effort: a closed pipe or a console that cannot show
+    a letter must not stop the work."""
+    try:
+        print(line, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
 
 
 # ------------------------------------------------------------------ stop signals
@@ -196,7 +206,10 @@ def _wait(proc: Any, total_s: float, stall_s: Optional[float], start_s: Optional
             raise late
         if on_progress is not None and now - told >= settings["progressSeconds"]:
             told = now
-            on_progress(_last_record(progress_file) if progress_file else None, now - started)
+            try:
+                on_progress(_last_record(progress_file) if progress_file else None, now - started)
+            except Exception:  # a message that cannot be shown is no reason to stop a healthy program
+                pass
         time.sleep(settings["pollSeconds"])
 
 

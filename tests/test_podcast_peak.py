@@ -241,3 +241,159 @@ def test_fallback_parts_are_reported_by_title_and_id(tmp_path, capsys, monkeypat
         assert summary["fallbackSegments"] == [s["id"] for s in episode["segments"]]
         assert "%s. Segment ids: s1, s2." % ", ".join(titles) in err
         assert set(("mp3", "seconds", "chunks", "backend", "peakDbtp", "lufs", "encodes")) <= set(summary)
+
+
+# ---- a retry for the peak also corrects the loudness --------------------
+
+@needs_ffmpeg
+def test_a_retry_for_the_peak_also_corrects_a_loudness_within_tolerance(tmp_path, monkeypatch):
+    filters = []
+    real = assemble._run_capture
+
+    def spy(cmd, seconds=None):
+        if "-b:a" in cmd:
+            filters.append(cmd[cmd.index("-af") + 1])
+        return real(cmd, seconds)
+    monkeypatch.setattr(assemble, "_run_capture", spy)
+    fake_measure(monkeypatch, [(-16.9, -0.5), (-16.0, -2.0)])
+    result, _ = build(tmp_path, thresholds())
+    assert "volume=0.90dB" in filters[1] and result["encodes"] == 2 and result["lufs"] == -16.0
+
+
+# ---- kept audio is never lost, mixed or trusted blindly -----------------
+
+def keep(capsys, tmp_path, *extra, out="a"):
+    return run(capsys, FIX / "episode-en.json", tmp_path / out, "--keep-audio", str(tmp_path / "raw"), *extra)
+
+
+def reuse(capsys, tmp_path, out="b"):
+    return run(capsys, FIX / "episode-en.json", tmp_path / out, "--from-audio", str(tmp_path / "raw"))
+
+
+def snapshot(folder):
+    return {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+
+
+def failing_part(monkeypatch, at):
+    from backends import fake
+    real, count = fake.Backend.render_chunk, [0]
+
+    def speak(self, *args):
+        count[0] += 1
+        if count[0] == at:
+            raise backends.BackendError("quota")
+        return real(self, *args)
+    monkeypatch.setattr(fake.Backend, "render_chunk", speak)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("at", [1, 2])
+def test_a_failed_second_keep_leaves_the_earlier_set_usable(tmp_path, capsys, monkeypatch, at):
+    assert keep(capsys, tmp_path)[0] == 0
+    before = snapshot(tmp_path / "raw")
+    failing_part(monkeypatch, at)
+    code, _, err = keep(capsys, tmp_path)
+    assert code == 1 and snapshot(tmp_path / "raw") == before
+    spoken = list((tmp_path / "raw").glob("unfinished-*/*.wav"))
+    assert len(spoken) == at - 1 and ("unfinished-" in err) == (at == 2)
+    monkeypatch.undo()
+    assert reuse(capsys, tmp_path)[0] == 0
+
+
+@needs_ffmpeg
+def test_a_second_keep_replaces_the_set_and_leaves_no_old_parts(tmp_path, capsys):
+    for turn in range(3):
+        code, out, err = keep(capsys, tmp_path, out="a%d" % turn)
+        assert code == 0, err
+        record = json.loads((tmp_path / "raw" / "audio.json").read_text(encoding="utf-8"))
+        assert sorted(p.name for p in (tmp_path / "raw").iterdir()) == sorted(
+            [part["wav"] for part in record["parts"]] + ["audio.json"])
+    assert reuse(capsys, tmp_path)[0] == 0
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["audio.json", "chunk-000.wav"])
+def test_keep_audio_refuses_the_authors_own_files_before_speaking(tmp_path, capsys, monkeypatch, name):
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "raw" / name).write_text("my interview", encoding="utf-8")
+    failing_part(monkeypatch, 1)
+    code, _, err = keep(capsys, tmp_path)
+    assert code == 1 and "empty folder" in err and "quota" not in err
+    assert snapshot(tmp_path / "raw") == {name: b"my interview"} and not (tmp_path / "a").exists()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("inside", ["", "sub"])
+def test_keep_audio_inside_the_saved_lines_folder_is_refused(tmp_path, capsys, inside):
+    where = tmp_path / "a" / "work" / "edge-lines" / inside
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "a", "--keep-audio", str(where))
+    assert code == 1 and "another one" in err and not where.exists()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("damage", ["cut", "swapped", "no_hash"])
+def test_from_audio_refuses_audio_that_is_not_what_was_saved(tmp_path, capsys, damage):
+    assert keep(capsys, tmp_path)[0] == 0
+    raw = tmp_path / "raw"
+    if damage == "cut":
+        wav = raw / "chunk-000.wav"
+        wav.write_bytes(wav.read_bytes()[:-2000])
+    elif damage == "swapped":
+        shutil.copyfile(str(raw / "chunk-001.wav"), str(raw / "chunk-000.wav"))
+    else:
+        record = json.loads((raw / "audio.json").read_text(encoding="utf-8"))
+        for part in record["parts"]:
+            del part["sha256"], part["bytes"]
+        (raw / "audio.json").write_text(json.dumps(record), encoding="utf-8")
+    code, _, err = reuse(capsys, tmp_path)
+    assert code == 1 and "render again" in err and not (tmp_path / "b" / "episode.mp3").exists()
+    if damage == "no_hash":  # the author is told to render again: the same folder takes it
+        assert keep(capsys, tmp_path)[0] == 0 and reuse(capsys, tmp_path)[0] == 0
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("what", ["copyfile", "record"])
+def test_a_keep_folder_that_fills_up_does_not_lose_the_render(tmp_path, capsys, monkeypatch, what):
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(*((render.shutil, "copyfile", full) if what == "copyfile" else (render, "save_record", full)))
+    code, _, err = keep(capsys, tmp_path)
+    assert code == 0 and "Warning: the spoken parts could not be kept" in err
+    assert (tmp_path / "a" / "episode.mp3").is_file() and list((tmp_path / "raw").iterdir()) == []
+
+
+@needs_ffmpeg
+def test_a_keep_folder_that_disappears_does_not_lose_the_render(tmp_path, capsys, monkeypatch):
+    real, count = render.Keeper.add, [0]
+
+    def add(self, wav):
+        real(self, wav)
+        count[0] += 1
+        if count[0] == 2:
+            shutil.rmtree(str(self.folder))
+    monkeypatch.setattr(render.Keeper, "add", add)
+    code, _, err = keep(capsys, tmp_path)
+    assert code == 0 and "could not be kept" in err and (tmp_path / "a" / "episode.mp3").is_file()
+
+
+@needs_ffmpeg
+def test_a_leftover_part_beside_our_record_does_not_lock_the_folder(tmp_path, capsys):
+    assert keep(capsys, tmp_path)[0] == 0
+    assert keep(capsys, tmp_path)[0] == 0
+    stray = tmp_path / "raw" / "chunk-000.wav"
+    stray.write_bytes(b"could not be deleted")
+    code, _, err = keep(capsys, tmp_path)
+    assert code == 0, err
+    assert stray.read_bytes() == b"could not be deleted" and reuse(capsys, tmp_path)[0] == 0
+
+
+@needs_ffmpeg
+def test_a_stop_while_switching_sets_keeps_the_new_parts_together(tmp_path, capsys, monkeypatch):
+    def stop(*args, **kwargs):
+        raise render.procs.Stopped(15)
+    monkeypatch.setattr(render, "save_record", stop)
+    code, _, err = keep(capsys, tmp_path)
+    assert code == 143 and "unfinished-" in err
+    assert not list((tmp_path / "raw").glob("*.wav")) and len(list((tmp_path / "raw").glob("unfinished-*/*.wav"))) == 2
+    monkeypatch.undo()
+    assert keep(capsys, tmp_path)[0] == 0

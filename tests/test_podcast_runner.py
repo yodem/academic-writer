@@ -484,3 +484,39 @@ def test_a_python_that_hangs_is_skipped(monkeypatch):
 
     monkeypatch.setattr(install.procs, "run", slow)
     assert install.probe_python(["python3"]) is None
+
+
+# ---------------------------------------------------------------- progress and keys
+
+@pytest.mark.parametrize("error", [BrokenPipeError(32, "pipe"), UnicodeEncodeError("ascii", "x", 0, 1, "no")])
+def test_a_progress_message_that_cannot_be_shown_does_not_stop_the_program(error):
+    calls = []
+
+    def show(record, elapsed):
+        calls.append(elapsed)
+        raise error
+    done = procs.run(py("import time; time.sleep(0.4)"), total_s=20, on_progress=show,
+                     settings=dict(procs.limits(small()), progressSeconds=0.05))
+    assert done.returncode == 0 and calls
+
+
+def test_printing_and_reporting_progress_are_best_effort(tmp_path, monkeypatch):
+    class Closed:
+        def write(self, text):
+            raise BrokenPipeError(32, "pipe")
+
+        def flush(self):
+            raise BrokenPipeError(32, "pipe")
+    monkeypatch.setattr(sys, "stderr", Closed())
+    procs.tell("Part 1 of 2")
+    edge_worker.wcommon.report({"progress": str(tmp_path)}, 1, 2)  # a folder: it cannot be written
+
+
+@pytest.mark.parametrize("name", ["CLAUDE_PLUGIN_OPTION_GOOGLE_API_KEY", "USER_CONFIG_GOOGLE_API_KEY"])
+def test_the_plugin_option_names_of_the_key_are_removed_and_masked(monkeypatch, name):
+    for other in ("GOOGLE_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(other, raising=False)
+    monkeypatch.setenv(name, "SECRET123")
+    assert "SECRET123" not in procs.run(py("import os; print(dict(os.environ))"), total_s=20).stdout
+    wcommon = edge_worker.wcommon
+    assert wcommon.scrub("bad SECRET123") == "bad ***" and wcommon.google_api_key() == ""

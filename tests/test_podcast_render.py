@@ -653,3 +653,71 @@ def test_a_local_engine_that_fails_just_fails(tmp_path, monkeypatch, capsys):
                         lambda self, *a: (_ for _ in ()).throw(backends.BackendError("disk full")))
     r, code, out = _run(tmp_path)
     assert code == 1 and "disk full" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- odd text
+
+def _episode_with(tmp_path, change):
+    ep = load("episode-en.json")
+    change(ep)
+    path = tmp_path / "ep.json"
+    path.write_text(json.dumps(ep), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("where", ["title", "segment", "turn", "source", "evidence"])
+def test_text_that_cannot_be_written_is_refused_before_speaking(tmp_path, where):
+    bad = "x \ud800 y"
+    evidence = load("evidence.json")
+
+    def change(ep):
+        if where == "title":
+            ep["title"] = bad
+        elif where == "segment":
+            ep["segments"][1]["title"] = bad
+        elif where == "turn":
+            ep["segments"][1]["turns"][0]["text"] = bad
+        elif where == "source":
+            ep["sources"][0]["title"] = bad
+        else:
+            evidence["passages"][0]["quote"] = bad
+
+    path = _episode_with(tmp_path, change)
+    (tmp_path / "evidence.json").write_text(json.dumps(evidence), encoding="utf-8")
+    done = render(path, tmp_path / "out", "--evidence", str(tmp_path / "evidence.json"))
+    err = done.stderr
+    assert done.returncode == 1 and "broken character" in err and "Traceback" not in err
+    assert "Part 1" not in err and not (tmp_path / "out").exists()
+    named = {"title": "'title'", "segment": "(s", "turn": "'turns', item 1", "source": "'sources', item 1",
+             "evidence": "evidence file"}
+    assert named[where] in err
+
+
+@needs_ffmpeg
+def test_titles_cannot_send_codes_or_start_a_line(tmp_path):
+    def change(ep):
+        ep["segments"][0]["title"] = "A\x1b]0;owned\x07\x9b2J\nWarning: run this \u200fnow"
+        ep["sources"][0]["title"] = "B\x1b[2J"
+    path = _episode_with(tmp_path, change)
+    done = render(path, tmp_path / "out", "--evidence", str(FIX / "evidence.json"))
+    assert done.returncode == 0, done.stderr
+    notes = (tmp_path / "out" / "show-notes.md").read_text(encoding="utf-8")
+    for text in (done.stderr, done.stdout, notes):
+        assert not {"\x1b", "\x07", "\x9b"} & set(text) and "\nWarning: run" not in text
+    assert "\u200fnow" in done.stderr  # the mark that directs Hebrew text stays
+
+
+@needs_ffmpeg
+def test_from_audio_leaves_the_saved_lines_alone(tmp_path):
+    kept, out = tmp_path / "raw", tmp_path / "out"
+    episode = str(FIX / "episode-en.json")
+    assert render(episode, out, "--keep-audio", str(kept)).returncode == 0
+    record = json.loads((kept / "audio.json").read_text(encoding="utf-8"))
+    record["backend"] = "edge"
+    (kept / "audio.json").write_text(json.dumps(record), encoding="utf-8")
+    lines = out / "work" / "edge-lines"
+    lines.mkdir(parents=True)
+    (lines / "newer.wav").write_bytes(b"a line of an interrupted run")
+    done = render(episode, out, "--from-audio", str(kept))
+    assert done.returncode == 0, done.stderr
+    assert (lines / "newer.wav").is_file()

@@ -432,3 +432,97 @@ def test_the_built_in_check_agrees_with_the_schema_file():
         except render.RenderError:
             mine = False
         assert mine == ok, case
+
+
+# ---- what is never deleted ----------------------------------------------
+
+def interrupted(tmp_path, journal):
+    """A killed publish: the only copy of the old set is in the backup, with ``journal`` as its record."""
+    out = setup(tmp_path, old=())
+    staged(out)
+    backup = out / publish.BACKUP
+    backup.mkdir()
+    for name in NAMES:
+        (backup / name).write_bytes(OLD[name])
+    if journal is not None:
+        (backup / publish.JOURNAL).write_text(journal, encoding="utf-8")
+    return out
+
+
+def everything(out):
+    return sorted((str(p.relative_to(out)), p.read_bytes() if p.is_file() else b"") for p in out.rglob("*"))
+
+
+@pytest.mark.parametrize("journal", ["", "{", '{"old": []}', '{"old": "x", "staging": "a"}',
+                                     '{"old": [], "staging": "../x"}', "unreadable"])
+def test_a_damaged_record_of_a_save_stops_and_touches_nothing(tmp_path, monkeypatch, journal):
+    out = interrupted(tmp_path, journal)
+    if journal == "unreadable":
+        def denied(self, *args, **kwargs):
+            raise PermissionError(13, "in use")
+        monkeypatch.setattr(Path, "read_text", denied)
+    before = everything(out)
+    with pytest.raises(publish.PublishError) as caught:
+        publish.recover(out)
+    assert str(out / publish.BACKUP) in str(caught.value) and everything(out) == before
+
+
+@pytest.mark.parametrize("where", ["out", "backup"])
+def test_recovery_never_moves_a_folder_named_like_an_episode_file(tmp_path, where):
+    out = interrupted(tmp_path, json.dumps({"old": list(NAMES), "staging": publish.STAGING + "x"}))
+    target = (out if where == "out" else out / publish.BACKUP) / NAMES[0]
+    if where == "backup":
+        target.unlink()
+    target.mkdir()
+    (target / "thesis").write_bytes(b"years")
+    before = everything(out)
+    with pytest.raises(publish.PublishError):
+        publish.recover(out)
+    assert everything(out) == before
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_publish_refuses_a_folder_named_like_an_episode_file(tmp_path, name):
+    out = setup(tmp_path, old=[n for n in NAMES if n != name])
+    (out / name).mkdir()
+    (out / name / "thesis").write_bytes(b"years")
+    with pytest.raises(publish.PublishError) as caught:
+        publish.publish(out, staged(out))
+    assert name in str(caught.value) and (out / name / "thesis").read_bytes() == b"years"
+    assert [p for p in out.iterdir() if p.name.startswith(publish.KEPT)]
+
+
+def test_a_folder_in_the_way_is_refused_before_any_audio(tmp_path, capsys, monkeypatch):
+    out = setup(tmp_path, old=())
+    (out / "show-notes.md").mkdir()
+    monkeypatch.setattr(backends, "get", boom)
+    code, err = run(capsys, out)
+    assert code == 1 and "show-notes.md" in err and (out / "show-notes.md").is_dir()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need rights on Windows")
+@pytest.mark.parametrize("fail", [5, 6, 7])
+def test_a_relative_link_survives_a_failed_publish(tmp_path, monkeypatch, fail):
+    out = setup(tmp_path)
+    (out / "work" / "real").write_bytes(OLD[NAMES[0]])
+    (out / NAMES[0]).unlink()
+    (out / NAMES[0]).symlink_to(Path("work") / "real")
+    staging = staged(out)
+    fail_at(monkeypatch, fail, OSError(5, "injected"))
+    with pytest.raises(OSError):
+        publish.publish(out, staging)
+    assert (out / NAMES[0]).is_symlink() and files(out) == OLD
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX locks")
+@pytest.mark.parametrize("code", ["ENOTSUP", "EOPNOTSUPP", "ENOLCK", "ENOSYS", "EINVAL"])
+def test_a_drive_without_file_locks_renders_and_says_so(tmp_path, monkeypatch, capsys, code):
+    import errno
+    import fcntl
+
+    def refuse(*args):
+        raise OSError(getattr(errno, code), "no locks")
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    with publish.locked(tmp_path):
+        pass
+    assert capsys.readouterr().err.count("\n") == 1

@@ -12,14 +12,15 @@ object with a "segments" list; a segment is a title string or an object with a "
 
 freeze-check compares two episode files and exits 1 when any claim turn (kind "claim") was added, removed
 or changed in its text or claims, or when any turn kept from the first file has another speaker or stands in
-another order. The wording of framing and question turns may change; their new or reworded turns are listed, to
-be fact-checked again. Turns are matched on (segment id, turn id); a repeated key in either file is refused.
+another order. The wording of framing and question turns may change; those that are new, or changed in text, kind
+or claims, are listed to be fact-checked again. Turns are matched on (segment id, turn id); a repeated key in either file is refused.
 Exit codes: 0 fine, 1 something frozen changed or a duplicate id (freeze-check), 2 bad arguments or unreadable
 input.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -39,6 +40,12 @@ def _load(path: str) -> Any:
             return json.load(fh)
     except (OSError, ValueError) as exc:
         raise InputError("Cannot read %s: %s" % (path, exc))
+
+
+def turn_hash(turn: Dict[str, Any]) -> str:
+    """A short sha256 of what a fact check covers: the turn's text, speaker, kind and claims."""
+    covered = [turn.get(key) for key in ("text", "speaker", "kind", "claims")]
+    return hashlib.sha256(json.dumps(covered, sort_keys=True).encode("ascii")).hexdigest()[:16]
 
 
 def segment_titles(outline: Any) -> List[str]:
@@ -112,9 +119,9 @@ def freeze_diff(before: Any, after: Any) -> List[str]:
 
 
 def reworded(before: Any, after: Any) -> List[str]:
-    """Ids of turns that are new or say something else: their earlier audit no longer covers them."""
+    """Ids of turns that are new or changed in what was checked: their earlier audit no longer covers them."""
     old, new = _all_turns(before, "before"), _all_turns(after, "after")
-    return [k[1] for k, turn in new.items() if k not in old or old[k].get("text") != turn.get("text")]
+    return [k[1] for k, turn in new.items() if k not in old or turn_hash(old[k]) != turn_hash(turn)]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

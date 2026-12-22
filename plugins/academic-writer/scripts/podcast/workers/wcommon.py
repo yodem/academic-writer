@@ -85,7 +85,7 @@ def google_api_key(env: Optional[Mapping[str, str]] = None) -> str:
     session-env hook exports the plugin's own setting under that name), else the author's GEMINI_API_KEY
     (src/cli/src/library/install.ts). Trimmed; "" when there is none. No file is read."""
     env = os.environ if env is None else env
-    for name in KEY_VARS:
+    for name in KEY_VARS[:2]:  # the other names are only kept out of children and messages
         value = (env.get(name) or "").strip()
         if value:
             return value
@@ -126,7 +126,7 @@ def report(job: Mapping[str, Any], done: int, total: int) -> None:
     """Tell the parent how far the worker is (``done`` of ``total`` lines): one appended line, which also shows
     that the worker is alive. Nothing happens for a job with no progress file."""
     if job.get("progress"):
-        with open(job["progress"], "a", encoding="utf-8") as fh:
+        with contextlib.suppress(OSError), open(job["progress"], "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"done": done, "total": total}) + "\n")
 
 
@@ -335,7 +335,7 @@ class EngineBackend:
     def announce(self) -> None:
         if self.cloud and not self._announced:
             self._announced = True
-            print("This sends the episode text to %s." % self.service, file=sys.stderr)
+            procs.tell("This sends the episode text to %s." % self.service)
 
     # -- the worker
     def installed(self) -> bool:

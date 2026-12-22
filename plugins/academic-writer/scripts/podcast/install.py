@@ -37,7 +37,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 sys.dont_write_bytecode = True  # nothing is written into the plugin folder; must come before the imports below
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "workers"))
+sys.path.insert(0, str(HERE))
 import procs  # noqa: E402
+import publish  # noqa: E402
 import wcommon  # noqa: E402
 
 PINNED_PATH = HERE / "PINNED.json"
@@ -298,14 +300,7 @@ class Lock:
     def __enter__(self) -> "Lock":
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.fd = os.open(str(self.path), os.O_CREAT | os.O_RDWR)
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        if not publish.try_lock(self.fd, 0):
             os.close(self.fd)
             raise InstallError("Another install of this engine is already running. Try again when it finishes.")
         return self

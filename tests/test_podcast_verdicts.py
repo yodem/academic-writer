@@ -12,6 +12,8 @@ PODCAST = ROOT / "src" / "scripts" / "podcast"
 GRADER = ROOT / "evals" / "graders" / "podcast_grounding.py"
 
 sys.path.insert(0, str(PODCAST))
+import intent  # noqa: E402
+import render  # noqa: E402
 import verdicts  # noqa: E402
 
 # niqqud, both kinds of quotes, a gershayim, a maqaf, dashes, a newline and a double space
@@ -85,6 +87,10 @@ def _audits(episode):
     return {t["id"]: t["audit"] for s in data["segments"] for t in s["turns"]}
 
 
+def _bare(audit):
+    return {k: v for k, v in audit.items() if k != "sha"}
+
+
 def _refused(episode, capsys, code=None, **kw):
     """Run, and require a refusal that left the episode and its folder exactly as they were."""
     before = episode.read_bytes()
@@ -105,7 +111,7 @@ def test_good_reply_writes_every_audit(tmp_path, lang):
     assert _run(ep, _reply(tmp_path, _rows(lang))) == 0
     after = json.loads(ep.read_text(encoding="utf-8"))
     audits = _audits(ep)
-    assert audits["t1"] == audits["t2"] == {"status": "pass", "by": "podcast-auditor"}
+    assert _bare(audits["t1"]) == _bare(audits["t2"]) == {"status": "pass", "by": "podcast-auditor"}
     assert audits["t3"] == {"status": "pending"}
     for data in (before, after):
         for seg in data["segments"]:
@@ -119,7 +125,7 @@ def test_a_failed_turn_is_written_with_its_reason(tmp_path):
     rows = _rows("en")
     rows[1] = _row("t2", [_clause(TEXTS["en"][0], "failed", "the page does not say this")], "fail", reason="")
     assert _run(ep, _reply(tmp_path, rows)) == 0
-    assert _audits(ep)["t2"] == {"status": "fail", "by": "podcast-auditor", "note": "the page does not say this"}
+    assert _bare(_audits(ep)["t2"]) == {"status": "fail", "by": "podcast-auditor", "note": "the page does not say this"}
 
 
 def _drop(rows):
@@ -271,8 +277,8 @@ def test_flagged_turns_wait_for_the_second_check(tmp_path, capsys, lang):
     assert "second check: t2" in err and "t1" not in err
     assert _run(ep, audit, _reply(tmp_path, [_second(lang, "fail")], "second.json")) == 0
     audits = _audits(ep)
-    assert audits["t1"] == {"status": "pass", "by": "podcast-auditor"}
-    assert audits["t2"] == {"status": "fail", "by": "podcast-claim-checker", "note": "ok"}
+    assert _bare(audits["t1"]) == {"status": "pass", "by": "podcast-auditor"}
+    assert _bare(audits["t2"]) == {"status": "fail", "by": "podcast-claim-checker", "note": "ok"}
 
 
 @pytest.mark.parametrize("lang", LANGS)
@@ -540,3 +546,128 @@ def test_without_strict_a_false_fail_only_warns(tmp_path):
     result = _perfect()
     result["en"][0]["verdict"] = "fail"
     assert _grade(tmp_path, result, strict=False).returncode == 0
+
+
+# ---- a locator is read only when it is certain ------------------------------
+
+@pytest.mark.parametrize("locator,right,wrong", [
+    ("p 212", 212, 2), ("vol. 3, p 212", 212, 3), ("pg. 12, ch. 3", 12, 3), ("ch. 3, pgs 12-14", 13, 3),
+    ("p. 12, 1998", 12, 1998), ("Trove page 40 (printed page 212)", 212, 40), ("Page 12 (orig. 5)", 5, 6),
+    ("Page 12 (orig. 5)", 12, 11), ("pages 12 and 15", 15, 13), ("pp. 12 & 15", 15, 13), ("p. 12; 15", 15, 13),
+    ("pp. 12, and 15", 15, 13), ("pp. 12 to 15", 14, 16), ("p. 12ff.", 12, 13), ("p. 12a", 12, 13),
+    ("p. 12, 2nd ed.", 12, 2), ("pp. 120-5", 123, 5), ("\u05db\u05e8\u05da 3, \u05d1\u05e2\u05de' 12", 12, 3),
+    ("\u05db\u05e8\u05da 3, \u05d1\u05e2\u05de\u05d5\u05d3 12", 12, 3), ("\u05db\u05e8\u05da 3, \u05e2' 12", 12, 3),
+    ("\u05e2\u05de\u05d5\u05d3\u05d9\u05dd 12 \u05d5-15", 15, 3), ("\u05e2\u05de\u05f3 48-46", 47, 49), ("pp. 48-46", 47, 45),
+    ("\u05e2\u05de' 12 \u05e2\u05d3 15", 14, 16), ("\u05d3\u05e3 12", 12, 3), ("\u00a7 4", 4, 3), ("[412]", 412, 4),
+    ("\u05e2\u05de' 48, \u05d4\u05e2' 3", 48, 3), ("\u05e2\u05de' 48, \u05d5\u05d4\u05e2' 3", 48, 3),
+    ("\u05e2\u05de' 48, \u05d1\u05d4\u05e2' 3", 48, 3), ("\u05d1\u05e2' 12", 12, 3), ("\u05e2\u05de 12", 12, 3),
+    ("p. 12 (orig. 1923)", 12, 1923), ("p. 12 of vol. 3", 12, 3), ("pp. 12, 14 and 16", 16, 3)])
+def test_only_the_page_is_read_from_a_locator(tmp_path, capsys, locator, right, wrong):
+    ep = _episode(tmp_path, "he")
+    _evidence(tmp_path, {"p1": locator})
+    _refused(ep, capsys, audit=_reply(tmp_path, _one("he", page=wrong)), turns="t2")
+    assert _run(ep, _reply(tmp_path, _one("he", page=right)), turns="t2") == 0
+
+
+@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize("locator,page", [
+    ("vol. 3, 12", 3), ("1998, 45", 45), ("1998", 1998), ("Letters 1890-1925, 14", 14), ("pp. 100-99", 100),
+    ("section 2, page xii", 2), ("chapter 3", 3), ("Chapter 3, folio 12", 12),
+    ("fol. 3, S. 12", 12), ("note 3", 3), ("p. 12, 3 vols.", 3), ("p. 12, 5 Nov. 1998", 5),
+    ("\u05e2\u05de' 12, 3 \u05db\u05e8\u05db\u05d9\u05dd", 3), ("\u05e4\u05e8\u05e7 3, \u05d3\u05e3 12", 12)])
+def test_an_uncertain_locator_stops_the_check_without_blaming_the_reply(tmp_path, capsys, lang, locator, page):
+    ep = _episode(tmp_path, lang)
+    _evidence(tmp_path, {"p1": locator})
+    err = _refused(ep, capsys, code=verdicts.CANNOT_RUN, audit=_reply(tmp_path, _one(lang, page=page)), turns="t2")
+    assert "passage p1" in err and '"p. N"' in err and "again: t2" not in err
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_an_uncertain_locator_matters_only_where_a_pass_rests_on_it(tmp_path, lang):
+    ep = _episode(tmp_path, lang)
+    _cite(ep, [["p1", "p2"]])
+    _evidence(tmp_path, {"p1": "p. 12", "p2": "vol. 3, 12"})
+    assert _run(ep, _reply(tmp_path, _one(lang)), turns="t2") == 0
+    failed = [_row("t2", [_clause(TEXTS[lang][0], "failed", "not there")], "fail")]
+    _evidence(tmp_path, {"p1": "vol. 3, 12"})
+    assert _run(ep, _reply(tmp_path, failed), turns="t2") == 0
+
+
+@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize("key,first", [("verdict", '"fail"'), ("clauses", "[]"), ("results", "[]")])
+def test_a_reply_that_repeats_a_key_is_refused(tmp_path, capsys, lang, key, first):
+    ep = _episode(tmp_path, lang)
+    raw = json.dumps({"segment": "s1", "results": _rows(lang)}, ensure_ascii=False)
+    raw = raw.replace('"%s":' % key, '"%s": %s, "%s":' % (key, first, key), 1)
+    err = _refused(ep, capsys, audit=_reply(tmp_path, [], raw=raw))
+    assert "cannot be read" in err
+
+
+# ---- a pass covers the words it was given -----------------------------------
+
+def _checked(tmp_path, lang):
+    ep = _episode(tmp_path, lang)
+    rows = _rows(lang) + [_row("t3", [_clause(TEXTS[lang][2], "not_factual")])]
+    assert _run(ep, _reply(tmp_path, rows), turns="t1,t2,t3") == 0
+    return json.loads(ep.read_text(encoding="utf-8"))
+
+
+def _turns(data):
+    return {t["id"]: t for s in data["segments"] for t in s["turns"]}
+
+
+CHANGES = {
+    "text": lambda t: t.update(text=t["text"] + "!"),
+    "claim_text": lambda t: t["claims"].append({"text": "forged", "passages": ["p9"]}),
+    "claims_dropped": lambda t: t.update(claims=[]),
+    "speaker": lambda t: t.update(speaker="B"),
+    "kind": lambda t: t.update(kind="question"),
+}
+
+
+@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize("change", sorted(CHANGES))
+def test_a_line_changed_after_its_pass_is_not_rendered(tmp_path, lang, change):
+    data = _checked(tmp_path, lang)
+    render.validate(data)  # the written record fits the episode description
+    assert render.gate(data) == []
+    turn = _turns(data)["t2"]
+    assert turn["audit"]["sha"] == intent.turn_hash(turn)
+    CHANGES[change](turn)
+    assert render.gate(data) == ["t2 (changed after it was checked)"]
+
+
+def test_an_audit_without_a_hash_is_accepted_as_before(tmp_path):
+    data = _checked(tmp_path, "en")
+    for turn in _turns(data).values():
+        del turn["audit"]["sha"]
+        turn["text"] += "!"
+    assert render.gate(data) == []
+    _turns(data)["t1"]["audit"]["status"] = "rewritten"
+    assert render.gate(data) == ["t1"]
+
+
+@pytest.mark.parametrize("sha", [None, "", 5])
+def test_a_hash_that_is_not_the_lines_own_is_refused(tmp_path, sha):
+    data = _checked(tmp_path, "en")
+    _turns(data)["t1"]["audit"]["sha"] = sha
+    assert render.gate(data) == ["t1 (changed after it was checked)"]
+
+
+def test_the_gate_does_not_crash_on_an_odd_turn():
+    turn = {"id": "t1", "text": "\ud800", "audit": {"status": "pass", "sha": "x"}}
+    assert render.gate({"segments": [{"turns": [turn]}]}) == ["t1 (changed after it was checked)"]
+
+
+@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize("change", ["claim_text", "claims_dropped", "kind"])
+def test_freeze_check_lists_a_framing_turn_whose_claims_changed(tmp_path, lang, change):
+    data = _checked(tmp_path, lang)
+    before = copy.deepcopy(data)
+    turn = _turns(before)["t3"]
+    turn["claims"] = [{"text": "c", "passages": ["p1"]}]
+    after = copy.deepcopy(before)
+    assert intent.reworded(before, after) == []
+    CHANGES[change](_turns(after)["t3"])
+    assert intent.freeze_diff(before, after) == []
+    assert intent.reworded(before, after) == ["t3"]

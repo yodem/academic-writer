@@ -23,6 +23,7 @@ import re
 import shutil
 import sys
 import tempfile
+import uuid
 import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -40,6 +41,8 @@ import publish  # noqa: E402
 DEFAULT_THRESHOLDS = HERE.parent.parent / "thresholds.json"
 SCHEMA_NAME = "podcast-episode.schema.json"
 AUDIO_RECORD = "audio.json"
+KEPT_WAV = re.compile(r"chunk-\d{3,}(-[0-9a-f]{8})?\.wav\Z")  # the part files of a kept set
+UNFINISHED = "unfinished-"  # inside --keep-audio: new parts wait there until all of them are spoken
 SAVED_LINES = Path("work") / "edge-lines"
 
 
@@ -52,9 +55,11 @@ def _list(value: Any) -> List[Any]:
 
 
 def gate(episode: Any) -> List[str]:
-    """Ids of turns that may not be rendered: no audit, or an audit that is not pass. Every turn is gated: the
+    """Ids of turns that may not be rendered: no audit, an audit that is not pass, or a pass given to a line that
+    has changed since (its "sha" no longer matches; an audit without one is accepted). Every turn is gated: the
     auditor also fails factual statements in framing and question turns. Anything that is not shaped like a turn
     is left to ``validate``, which refuses it."""
+    from intent import turn_hash
     refused: List[str] = []
     for seg in _list(episode.get("segments") if isinstance(episode, dict) else None):
         for turn in _list(seg.get("turns") if isinstance(seg, dict) else None):
@@ -63,6 +68,8 @@ def gate(episode: Any) -> List[str]:
             audit = turn.get("audit")
             if not isinstance(audit, dict) or audit.get("status") != "pass":
                 refused.append(str(turn.get("id", "?")))
+            elif "sha" in audit and audit["sha"] != turn_hash(turn):
+                refused.append("%s (changed after it was checked)" % turn.get("id", "?"))
     return refused
 
 
@@ -147,6 +154,26 @@ def validate(episode: Any) -> None:
                 raise _invalid("turn %s" % turn["id"], "has a speaker who is not one of the hosts")
 
 
+def check_text(value: Any, where: str) -> None:
+    """Refuse, before any audio, text that cannot be written as UTF-8 (half of a two-part character)."""
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise RenderError("%s holds a broken character that cannot be saved or spoken: retype that text, then "
+                              "run again" % where)
+    elif isinstance(value, list):
+        for n, item in enumerate(value, 1):
+            label = "%s, item %d" % (where, n)
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                label += " (%s)" % locate.plain(item["id"].encode("utf-8", "replace").decode("utf-8"))
+            check_text(item, label)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            check_text(key, "%s, a field name" % where)
+            check_text(item, "%s, '%s'" % (where, locate.plain(key)))
+
+
 def load_evidence(path: str, episode: Dict[str, Any]) -> Dict[str, Any]:
     """The evidence file, holding every passage the claims cite with what the show notes print."""
     def bad(problem: str) -> RenderError:
@@ -157,6 +184,7 @@ def load_evidence(path: str, episode: Dict[str, Any]) -> Dict[str, Any]:
         raise bad("could not be read")
     if not isinstance(data, dict) or not isinstance(data.get("passages"), list):
         raise bad("has no list of passages")
+    check_text(data, "the evidence file")
     known: Dict[str, Any] = {}
     for p in data["passages"]:
         if not isinstance(p, dict) or not isinstance(p.get("id"), str):
@@ -191,11 +219,9 @@ def progress_printer(label: str) -> Any:
     """What the runner calls now and then while a part is being spoken."""
     def show(record: Optional[Dict[str, Any]], elapsed: float) -> None:
         if record and record.get("total"):
-            print("  %s: line %s of %s done." % (label, record.get("done"), record["total"]), file=sys.stderr,
-                  flush=True)
+            procs.tell("  %s: line %s of %s done." % (label, record.get("done"), record["total"]))
         else:
-            print("  %s has been working on this part for %s." % (label, procs.duration(elapsed)),
-                  file=sys.stderr, flush=True)
+            procs.tell("  %s has been working on this part for %s." % (label, procs.duration(elapsed)))
     return show
 
 
@@ -248,13 +274,12 @@ def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str
         fb.cache_dir = getattr(backend, "cache_dir", None)
         fb.on_progress = progress_printer(fb.label)
         if not bad_key:
-            print("%s failed (%s); using %s for this part." % (backend.label, reason, fb.label), file=sys.stderr)
+            procs.tell("%s failed (%s); using %s for this part." % (backend.label, reason, fb.label))
         elif not told:
-            print("%s; using %s for the rest." % (reason, fb.label), file=sys.stderr)
+            procs.tell("%s; using %s for the rest." % (reason, fb.label))
         saved = saved_count(fb, turns, fb_voices, rate)
         if saved:
-            print("Continuing: %d of %d lines in this part were already spoken." % (saved, len(turns)),
-                  file=sys.stderr)
+            procs.tell("Continuing: %d of %d lines in this part were already spoken." % (saved, len(turns)))
         try:
             out = _spoken(fb.render_chunk(turns, fb_voices, wav, rate), fb)
         except backends.BackendError as exc2:
@@ -316,7 +341,7 @@ def show_notes(episode: Dict[str, Any], chapters: List[Dict[str, Any]],
     passages = {p["id"]: p for p in (evidence or {}).get("passages", [])}
     titles = {}
     for src in episode.get("sources", []):
-        title = str(src.get("title") or "").strip()
+        title = locate.plain(str(src.get("title") or ""))
         titles[src.get("id")] = "" if title == src.get("id") else title
     starts = {c.get("segmentId"): c["startMs"] for c in chapters}
     listed = [locate.md_text(t) or words["untitled"] for t in titles.values()]
@@ -354,14 +379,131 @@ def fingerprint(episode: Dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(spoken, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def digest(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(str(path), "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def kept_parts(folder: Path) -> List[str]:
+    """The part files of the kept set in ``folder``; [] when it has none. Refuses a folder with an audio.json that
+    is not ours, or with part files and no record, so nothing of the author's is written over. Beside our record
+    any part file may stay (an old one that could not be deleted): a new set never takes a name that is in use."""
+    foreign = RenderError("that folder holds audio files or an %s that were not kept by this plugin, so nothing was "
+                          "done: name a new or empty folder for --keep-audio" % AUDIO_RECORD)
+    names: List[str] = []
+    if os.path.lexists(str(folder / AUDIO_RECORD)):
+        try:
+            record = json.loads((folder / AUDIO_RECORD).read_text(encoding="utf-8"))
+            record["script"], record["backend"]
+            names = [Path(part["wav"]).name for part in record["parts"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise foreign
+    ours = all(KEPT_WAV.match(n) for n in names)
+    if not names and folder.is_dir():  # a name with our random ending is one of our own leftovers
+        found = [KEPT_WAV.match(p.name) for p in folder.iterdir()]
+        ours = not any(m and not m.group(1) for m in found)
+    if not ours:
+        raise foreign
+    return names
+
+
+def check_keep(keep: Path, out: Path) -> None:
+    """Every reason not to keep the audio in ``keep``, found before anything is spoken."""
+    lines = os.path.normcase(str((out / SAVED_LINES).resolve()))
+    where = os.path.normcase(str(keep.resolve()))
+    if where == lines or where.startswith(lines + os.sep):
+        raise RenderError("that folder is removed when the episode is finished: name another one for --keep-audio")
+    if keep.exists() and not keep.is_dir():
+        raise RenderError("--keep-audio needs a folder, and %s is a file" % keep)
+    kept_parts(keep)
+
+
 def save_record(folder: Path, episode: Dict[str, Any], backend: str, label: str,
-                rendered: List[Dict[str, Any]]) -> None:
-    """Written after the last part, so a folder with a record is complete."""
-    parts = [{"wav": "chunk-%03d.wav" % i, "turns": [[sid, t["id"]] for sid, t in r["turns"]],
-              "durationsMs": list(r["durationsMs"]), "timing": r["timing"], "fallback": r["fallback"]}
-             for i, r in enumerate(rendered)]
-    write_text(folder / AUDIO_RECORD,
-               json.dumps({"script": fingerprint(episode), "backend": backend, "label": label, "parts": parts}))
+                rendered: List[Dict[str, Any]], names: List[str]) -> None:
+    """Written after the last part and renamed into place, so a folder's record is complete. Each part's length
+    and hash are of the audio as it was spoken."""
+    parts = [{"wav": name, "turns": [[sid, t["id"]] for sid, t in r["turns"]],
+              "durationsMs": list(r["durationsMs"]), "timing": r["timing"], "fallback": r["fallback"],
+              "bytes": os.path.getsize(r["wav"]), "sha256": digest(Path(r["wav"]))}
+             for name, r in zip(names, rendered)]
+    draft = folder / (AUDIO_RECORD + ".part")
+    write_text(draft, json.dumps({"script": fingerprint(episode), "backend": backend, "label": label,
+                                  "parts": parts}))
+    os.replace(str(draft), str(folder / AUDIO_RECORD))
+
+
+class Keeper:
+    """The new parts for --keep-audio. They wait in a folder of their own, so the set kept before stays usable
+    until all of them are there; replacing audio.json is the one step that switches sets. A failed copy stops the
+    keeping, never the render."""
+
+    def __init__(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        self.folder = folder
+        self.old = kept_parts(folder)
+        self.aside = Path(tempfile.mkdtemp(prefix=UNFINISHED, dir=str(folder)))
+        self.failed = False
+
+    def _give_up(self, made: List[Path]) -> None:
+        self.failed = True
+        for path in made:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        shutil.rmtree(str(self.aside), ignore_errors=True)  # on a full disk the render needs the room
+        procs.tell("Warning: the spoken parts could not be kept (is the disk full?), so %s holds only what it held "
+                   "before; the episode is still being made." % self.folder)
+
+    def add(self, wav: Path) -> None:
+        if not self.failed:
+            try:
+                shutil.copyfile(str(wav), str(self.aside / wav.name))
+            except OSError:
+                self._give_up([])
+
+    def commit(self, episode: Dict[str, Any], backend: str, label: str, rendered: List[Dict[str, Any]]) -> None:
+        if self.failed:
+            return
+        names: List[str] = []
+        try:
+            taken = any(KEPT_WAV.match(p.name) for p in self.folder.iterdir())
+            tag = "-" + uuid.uuid4().hex[:8] if taken else ""  # never over a file of the set kept before
+            names = ["chunk-%03d%s.wav" % (i, tag) for i in range(len(rendered))]
+            for r, name in zip(rendered, names):
+                os.replace(str(self.aside / Path(r["wav"]).name), str(self.folder / name))
+            save_record(self.folder, episode, backend, label, rendered, names)
+        except OSError:
+            self._give_up([self.folder / n for n in names] + [self.folder / (AUDIO_RECORD + ".part")])
+            return
+        except BaseException:
+            self._put_back(names, rendered)
+            raise
+        for path in [self.folder / n for n in self.old if n not in names] + [self.aside]:
+            with contextlib.suppress(OSError):
+                path.rmdir() if path == self.aside else path.unlink()
+
+    def _put_back(self, names: List[str], rendered: List[Dict[str, Any]]) -> None:
+        """A stop while switching sets: unless the new record is already in place, the parts go back together."""
+        with contextlib.suppress(RenderError, OSError):
+            if names and kept_parts(self.folder) == names:
+                return
+        for r, name in zip(rendered, names):
+            with contextlib.suppress(OSError):
+                os.replace(str(self.folder / name), str(self.aside / Path(r["wav"]).name))
+        with contextlib.suppress(OSError):
+            (self.folder / (AUDIO_RECORD + ".part")).unlink()
+        self.stopped()
+
+    def stopped(self) -> None:
+        """The render did not finish: leave the author the parts already spoken, which were paid for."""
+        if self.failed:
+            return
+        try:
+            self.aside.rmdir()  # nothing was spoken
+        except OSError:
+            procs.tell("The parts spoken before it stopped are in %s." % self.aside)
 
 
 def load_record(folder: Path, episode: Dict[str, Any]) -> Dict[str, Any]:
@@ -379,6 +521,12 @@ def load_record(folder: Path, episode: Dict[str, Any]) -> Dict[str, Any]:
             covered += keys
             part["turns"] = [(k[0], turns[k]) for k in keys]
             part["wav"] = str(folder / Path(part["wav"]).name)
+            if "sha256" not in part or "bytes" not in part:
+                raise RenderError("the kept audio was saved in a way that cannot be checked, so it cannot be used: "
+                                  "render again with --keep-audio")
+            if os.path.getsize(part["wav"]) != part["bytes"] or digest(Path(part["wav"])) != part["sha256"]:
+                raise RenderError("a file of the kept audio was cut, swapped or changed since it was saved, so it "
+                                  "cannot be used: render again with --keep-audio")
             with wave.open(part["wav"], "rb"):
                 pass
             if len(part["durationsMs"]) != len(keys):
@@ -433,33 +581,35 @@ def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
         fallback = resolve_fallback(getattr(args, "fallback", None), getattr(args, "profile", None), th, language)
         if fallback == backend.name:
             fallback = None
-    titles = {s["id"]: s["title"] for s in episode["segments"]}
+    titles = {s["id"]: locate.plain(s["title"]) for s in episode["segments"]}
     folder = make_folder()
-    if keep is not None:  # before speaking, so a folder that cannot be written costs nothing
-        keep.mkdir(parents=True, exist_ok=True)
-        if (keep / AUDIO_RECORD).exists():
-            (keep / AUDIO_RECORD).unlink()
+    keeper = Keeper(keep) if keep is not None else None  # before speaking: an unwritable folder costs nothing
     rendered: List[Dict[str, Any]] = []
     fallbacks: Dict[str, Any] = {}
     backend.cache_dir = Path(args.out) / SAVED_LINES
     every = [t for ch in chunks for _, t in ch]
     saved = saved_count(backend, every, voices, int(th["sampleRate"]))
     if saved:
-        print("Continuing: %d of %d lines were already spoken." % (saved, len(every)), file=sys.stderr)
-    for i, ch in enumerate(chunks):
-        wav = folder / ("chunk-%03d.wav" % i)
-        turns = [t for _, t in ch]
-        names = "; ".join(titles[sid] for sid in dict.fromkeys(sid for sid, _ in ch))
-        print("Part %d of %d: %s" % (i + 1, len(chunks), names), file=sys.stderr, flush=True)
-        durations = speak_chunk(backend, turns, voices, str(wav), int(th["sampleRate"]),
-                                episode, th, language, fallbacks, fallback, names)
-        if keep is not None:
-            shutil.copyfile(str(wav), str(keep / wav.name))
-        rendered.append({"wav": str(wav), "turns": ch, "durationsMs": durations,
-                         "timing": durations.timing, "fallback": durations.fallback})
+        procs.tell("Continuing: %d of %d lines were already spoken." % (saved, len(every)))
+    try:
+        for i, ch in enumerate(chunks):
+            wav = folder / ("chunk-%03d.wav" % i)
+            turns = [t for _, t in ch]
+            names = "; ".join(titles[sid] for sid in dict.fromkeys(sid for sid, _ in ch))
+            procs.tell("Part %d of %d: %s" % (i + 1, len(chunks), names))
+            durations = speak_chunk(backend, turns, voices, str(wav), int(th["sampleRate"]),
+                                    episode, th, language, fallbacks, fallback, names)
+            if keeper:
+                keeper.add(wav)
+            rendered.append({"wav": str(wav), "turns": ch, "durationsMs": durations,
+                             "timing": durations.timing, "fallback": durations.fallback})
+    except BaseException:
+        if keeper:
+            keeper.stopped()
+        raise
     record = {"backend": args.backend, "label": getattr(backend, "label", backend.name), "parts": rendered}
-    if keep is not None:
-        save_record(keep, episode, record["backend"], record["label"], rendered)
+    if keeper:
+        keeper.commit(episode, record["backend"], record["label"], rendered)
     return record
 
 
@@ -480,6 +630,9 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
     record = load_record(Path(from_audio), episode) if from_audio else None
     keep = Path(args.keep_audio) if getattr(args, "keep_audio", None) else None
     out = Path(args.out)
+    publish.refuse_folders(out)
+    if keep is not None:
+        check_keep(keep, out)
     with contextlib.ExitStack() as cleanup:
         opened: List[Path] = []
 
@@ -513,18 +666,18 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
         write_text(stage / "chapters.json", json.dumps(chapters, ensure_ascii=False, indent=2) + "\n")
         write_text(stage / "show-notes.md", show_notes(episode, chapters, evidence))
         publish.publish(out, stage)
-        drop_saved_lines(out, record)
+        if not from_audio:  # nothing was spoken, so the lines of an interrupted run stay
+            drop_saved_lines(out, record)
 
     spoken_by_other = [p for p in record["parts"] if p["fallback"]]
     ids = list(dict.fromkeys(sid for p in spoken_by_other for sid, _ in p["turns"]))
-    titles = {s["id"]: s["title"] for s in episode["segments"]}
+    titles = {s["id"]: locate.plain(s["title"]) for s in episode["segments"]}
     fallback_chunks = list(dict.fromkeys(titles[sid] for sid in ids))
     if spoken_by_other:
-        print("%s spoke these parts instead of %s: %s. Segment ids: %s."
-              % (spoken_by_other[-1]["fallback"], record["label"], ", ".join(fallback_chunks), ", ".join(ids)),
-              file=sys.stderr)
+        procs.tell("%s spoke these parts instead of %s: %s. Segment ids: %s."
+                   % (spoken_by_other[-1]["fallback"], record["label"], ", ".join(fallback_chunks), ", ".join(ids)))
     for line in result["warnings"]:
-        print(line, file=sys.stderr)
+        procs.tell(line)
     print(json.dumps({"mp3": str(out / "episode.mp3"), "seconds": round(result["seconds"], 2),
                       "chunks": len(record["parts"]), "backend": record["backend"],
                       "fallbackChunks": fallback_chunks, "fallbackSegments": ids,
@@ -538,6 +691,11 @@ def run(args: argparse.Namespace) -> int:
         episode = json.loads(Path(args.episode).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         print("Could not read the episode file.", file=sys.stderr)
+        return 1
+    try:
+        check_text(episode, "the episode file")  # first: the gate and every message below write its text
+    except RenderError as exc:
+        print(str(exc), file=sys.stderr)
         return 1
     refused = gate(episode)
     if refused:

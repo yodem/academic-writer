@@ -9,12 +9,17 @@ render after a killed one, and it can itself be stopped and run again. Only the 
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import shutil
+import sys
 import uuid
 from pathlib import Path
 from typing import Iterator, List
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "workers"))
+import procs  # noqa: E402
 
 NAMES = ("episode.mp3", "chapters.json", "show-notes.md")  # the audio first: a player is likeliest to hold it
 STAGING = ".episode-staging-"
@@ -25,6 +30,8 @@ KEPT = "new-episode-"  # finished files kept for the author; never cleaned up
 JOURNAL = "journal.json"
 WINDOWS = os.name == "nt"
 _LOCK_BYTE = 1 << 30  # Windows locks a byte far past the process number, which stays readable
+# what a lock that is really held answers (the last two are Windows); any other error: the drive has no locks
+_HELD = {errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES, errno.EDEADLK, getattr(errno, "EDEADLOCK", errno.EDEADLK)}
 
 
 class PublishError(Exception):
@@ -40,17 +47,21 @@ def _sync(path: Path) -> None:
         os.fsync(fh.fileno())
 
 
-def _try_lock(fd: int) -> bool:
+def try_lock(fd: int, at: int = _LOCK_BYTE) -> bool:
+    """False only when somebody else holds the lock. On a drive that cannot lock files the work goes on without
+    one, and one line says so."""
     try:
         if WINDOWS:
             import msvcrt
-            os.lseek(fd, _LOCK_BYTE, os.SEEK_SET)
+            os.lseek(fd, at, os.SEEK_SET)
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
+    except OSError as exc:
+        if exc.errno in _HELD:
+            return False
+        procs.tell("This drive cannot lock files, so do not start a second run on it until this one has finished.")
     return True
 
 
@@ -61,7 +72,7 @@ def locked(out: Path) -> Iterator[None]:
     path = out / LOCK
     while True:
         fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o644)
-        if not _try_lock(fd):
+        if not try_lock(fd):
             os.lseek(fd, 0, os.SEEK_SET)
             pid = os.read(fd, 20).decode("ascii", "replace").strip()
             os.close(fd)
@@ -96,6 +107,14 @@ def _discard(backup: Path) -> None:
     shutil.rmtree(str(trash), ignore_errors=True)
 
 
+def refuse_folders(folder: Path) -> None:
+    """A folder where an episode file goes is the author's: it is never moved and never deleted."""
+    for name in NAMES:
+        if (folder / name).is_dir():
+            raise PublishError("There is a folder named %s in %s, where a file of the episode goes: rename or move "
+                               "that folder, then run again." % (name, folder))
+
+
 def recover(out: Path, keep_complete: bool = True) -> None:
     """Finish an interrupted publish: put the old set back, unless (``keep_complete``) every new file had arrived."""
     backup = out / BACKUP
@@ -103,23 +122,33 @@ def recover(out: Path, keep_complete: bool = True) -> None:
         return
     try:
         journal = json.loads((backup / JOURNAL).read_text(encoding="utf-8"))
-        old: List[str] = list(journal["old"])
-        staging = out / str(journal["staging"])
-    except (OSError, ValueError, KeyError, TypeError):
-        _discard(backup)  # the journal is written before the first move, so nothing was moved
+        old, made_in = journal["old"], journal["staging"]
+        if not (isinstance(old, list) and set(old) <= set(NAMES) and isinstance(made_in, str)
+                and made_in.startswith(STAGING) and Path(made_in).name == made_in):
+            raise ValueError("not our journal")
+    except FileNotFoundError:
+        _discard(backup)  # the journal is there before the first move, so nothing was moved
         return
-    complete = (keep_complete and staging.is_dir() and all((out / n).exists() for n in NAMES)
-                and not any((staging / n).exists() for n in NAMES))
+    except (OSError, ValueError, KeyError, TypeError):
+        raise PublishError("The record of an interrupted save could not be read, so nothing was touched: your last "
+                           "episode is in %s. Close any program using that folder and run again, or copy your files "
+                           "out of it and then delete it." % backup)
+    refuse_folders(out)
+    refuse_folders(backup)
+    staging = out / made_in
+    there = os.path.lexists  # a link that points nowhere from here is still a file to move
+    complete = (keep_complete and staging.is_dir() and all(there(str(out / n)) for n in NAMES)
+                and not any(there(str(staging / n)) for n in NAMES))
     if not complete:
         for name in NAMES:
-            new_there = (((backup / name).exists() or name not in old) and (out / name).exists()
-                         and not (staging / name).exists())
+            new_there = ((there(str(backup / name)) or name not in old) and there(str(out / name))
+                         and not there(str(staging / name)))
             if new_there:  # back to staging, so the finished file is not lost
                 if staging.is_dir():
                     _move(out / name, staging / name)
                 elif name not in old:
                     (out / name).unlink()
-            if (backup / name).exists():
+            if there(str(backup / name)):
                 _move(backup / name, out / name)
     _discard(backup)
 
@@ -135,13 +164,13 @@ def _restore(out: Path) -> None:
     try:
         recover(out, keep_complete=False)
     except BaseException:  # a stop signal while putting the old set back: later ones are ignored, so once more
-        with contextlib.suppress(OSError):  # still blocked: the journal stays and the next run finishes it
+        with contextlib.suppress(OSError, PublishError):  # still blocked: the journal stays and the next run finishes it
             recover(out, keep_complete=False)
 
 
 def _keep(out: Path, staging: Path) -> str:
     """Give the finished new files a visible folder of their own; return the sentence that says where."""
-    if not all((staging / n).exists() for n in NAMES):
+    if not all(os.path.lexists(str(staging / n)) for n in NAMES):
         return ""
     kept = out / (KEPT + uuid.uuid4().hex[:8])
     try:
@@ -159,10 +188,14 @@ def publish(out: Path, staging: Path) -> None:
     """Replace NAMES in ``out`` with the files of the same names in ``staging`` (a folder inside ``out``)."""
     for name in NAMES:
         _sync(staging / name)
+    try:
+        refuse_folders(out)
+    except PublishError as exc:  # one appeared while the episode was being made
+        raise PublishError(str(exc) + _keep(out, staging))
     backup = out / BACKUP
     try:
         backup.mkdir()
-        old = [n for n in NAMES if (out / n).exists()]
+        old = [n for n in NAMES if os.path.lexists(str(out / n))]
         draft = backup / (JOURNAL + ".part")
         draft.write_text(json.dumps({"old": old, "staging": staging.name}), encoding="utf-8")
         _sync(draft)

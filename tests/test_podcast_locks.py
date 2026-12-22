@@ -500,3 +500,23 @@ def test_an_engine_cut_off_mid_swap_does_not_read_as_installed(world, monkeypatc
     monkeypatch.setattr(install.os, "replace", replace)
     world.install("bluetts")
     assert seen and not any(seen)
+
+
+# ------------------------------------------------------------------ drives without file locks
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX locks")
+@pytest.mark.parametrize("code", ["ENOTSUP", "ENOLCK", "EINVAL", "EWOULDBLOCK", "EACCES"])
+def test_only_a_lock_really_held_stops_a_second_install(tmp_path, monkeypatch, capsys, code):
+    import fcntl
+
+    def refuse(*args):
+        raise OSError(getattr(errno, code), "refused")
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    if code in ("EWOULDBLOCK", "EACCES"):
+        with pytest.raises(install.InstallError, match="already running"):
+            with install.Lock(tmp_path / "lock"):
+                pass
+    else:
+        with install.Lock(tmp_path / "lock"):
+            pass
+        assert capsys.readouterr().err.count("\n") == 1

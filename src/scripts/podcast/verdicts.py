@@ -17,11 +17,16 @@ which may hold no other turn; that row decides the turn.
 
 On a passed turn that has claims, every supported clause names the passage it rests on (one the turn cites) and
 locatorPage, the page as that passage's locator in the evidence numbers it (a printed page stays the printed page;
-it is not trove_page). The page must be one the locator names; a locator with no number is not compared. At least
-one clause must be supported. A failed turn, or one with no claims, needs none of this.
+it is not trove_page). The page must be one the locator names: the numbers after a page word, or else a single
+number or range standing alone. A locator with no number is not compared; one whose numbers cannot be read for
+certain stops the run (exit 2) until the evidence says "p. N". At least one clause must be supported. A failed turn, or one with no claims, needs none of this.
+
+Each written result carries "sha", a hash of the text, speaker, kind and claims it was given for; the render
+refuses a pass whose line has changed since.
 
 Nothing is written unless everything holds. Exit codes: 0 audit fields written, 1 a reply was refused (send the
-named turns again), 2 the check cannot run (bad arguments, unreadable episode, or it could not be saved),
+named turns again), 2 the check cannot run (bad arguments, unreadable episode or evidence, an uncertain
+page, or it could not be saved),
 3 the named turns still need the second check.
 """
 from __future__ import annotations
@@ -35,14 +40,27 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from intent import turn_hash  # noqa: E402
 from locate import write_atomically  # noqa: E402
 
 WRITTEN, REFUSED, CANNOT_RUN, NEEDS_SECOND = 0, 1, 2, 3
 CLAUSE_VERDICTS = ("supported", "not_factual", "failed")
-_NUMBERS = r"\d+(?:\s*[-\u2013\u2014\u05be]\s*\d+)?"
+# A locator is read by what it is allowed to say; anything else with a number in it is not guessed at.
+_NUMBER = r"\d+(?:ff|[abf])?(?![^\W_])"  # "12a" and "12ff" are pages, the 2 of "2nd" is not
+_RANGE = r"%s(?:\s*(?:[-\u2012\u2013\u2014\u05be]|to(?![a-z])|\u05e2\u05d3)\s*%s)?" % (_NUMBER, _NUMBER)
+_AND = r"(?:\s*(?:[,;&]|and(?![a-z])|\u05d5[-\u05be]?))+\s*"
+_PREFIX = r"[\u05d5\u05d1\u05dc\u05de\u05d4\u05e9\u05db\u05d3]{0,3}-?"  # Hebrew "and", "in", "on" and the like
+_NOTE_SAFE = _PREFIX.replace(r"\u05d4", "")  # "he" before the short page word is a footnote, not "the page"
 # the numbers after a page word, in English or Hebrew; "chap. 3" is not "p. 3"
-_PAGES = re.compile(r"(?<![^\W\d_])(?:pages?|pp?\.|\u05e2\u05de\u05d5\u05d3(?:\u05d9\u05dd)?|\u05e2\u05de['\u05f3\u2019])"
-                    r"\s*(%s(?:\s*,\s*%s)*)" % (_NUMBERS, _NUMBERS), re.I)
+_PAGES = re.compile(r"(?<![^\W\d_])(?:pages?|pgs?\.?|pp?\.?|orig\.|" +
+                    _PREFIX + r"(?:\u05e2\u05de\u05d5\u05d3(?:\u05d9\u05dd)?|\u05e2\u05de['\u05f3\u2019.]?)|" +
+                    _NOTE_SAFE + r"\u05e2['\u05f3\u2019])"
+                    r"\s*(%s(?:%s%s)*)" % (_RANGE, _AND, _RANGE), re.I)
+# with no page word: one number or range, alone or after a section or folio word
+_BARE = re.compile(r"[\s(\[]*(?:(?:\u00a7|sec(?:tion|\.)?|fol(?:io|\.)?|" + _PREFIX +
+                   r"(?:\u05e1\u05e2\u05d9\u05e3|\u05e1\u05d9\u05de\u05df|\u05d3\u05e4\u05d9\u05dd|\u05d3\u05e3))\s*)?"
+                   r"(%s)[\s.)\]]*" % _RANGE, re.I)
+_YEAR = re.compile(r"(?:1[5-9]|20)\d\d")
 FENCE = re.compile(r"\A```(?:json)?[ \t]*\r?\n(.*?)\r?\n```\Z", re.S)
 
 
@@ -64,16 +82,46 @@ def rebuilds(text: str, pieces: Sequence[str]) -> bool:
     return not text[at:].strip()
 
 
-def locator_pages(locator: str) -> List[Tuple[int, int]]:
-    """The pages a locator names, as (first, last): the numbers after its page words, else every number in it."""
-    named = ", ".join(_PAGES.findall(locator)) or locator
+def _span(ends: Sequence[str]) -> Optional[Tuple[int, int]]:
+    """(first, last) of a number or range as written, or None when it can be taken two ways."""
+    first, last = ends[0], ends[-1]
+    low, high = int(first), int(last)
+    if high >= low:
+        return low, high
+    if len(last) == len(first):  # "48-46": a range written right to left
+        return high, low
+    full = int(first[:-len(last)] + last)  # "123-5" means 123 to 125
+    return (low, full) if 0 <= full - low < low - high else None
+
+
+def locator_pages(locator: str) -> Optional[List[Tuple[int, int]]]:
+    """The pages a locator names, as (first, last). Empty when it has no number to compare; None when it has
+    numbers but which of them is the page is not certain."""
+    if not re.search(r"\d", locator):
+        return []
+    named = list(_PAGES.finditer(locator))
+    named = [m for m in named  # "orig. 1923" is the year the work first appeared
+             if not (m.group(0).lower().startswith("orig") and _YEAR.match(m.group(1)))]
+    printed = [m for m in named if not re.search(r"trove\W*\Z", locator[:m.start()], re.I)]
+    for m in printed or named:  # "p. 12, 3 vols.": a later number with a word of its own may count something else
+        if len(re.findall(_RANGE, m.group(1))) > 1 and re.match(r"\s*[^\W\d_]", locator[m.end():]):
+            return None
+    listed = [m.group(1) for m in printed or named]
+    if not listed:
+        bare = _BARE.fullmatch(locator)
+        if not bare or _YEAR.match(bare.group(1)):
+            return None
+        listed = [bare.group(1)]
     pages = []
-    for item in re.findall(_NUMBERS, named):
-        ends = re.findall(r"\d+", item)
-        first, last = ends[0], ends[-1]
-        if int(last) < int(first):  # "123-5" means 123 to 125
-            last = first[:-len(last)] + last
-        pages.append((int(first), max(int(first), int(last))))
+    for group in listed:
+        items = [re.findall(r"\d+", item) for item in re.findall(_RANGE, group)]
+        for n, ends in enumerate(items):
+            if n and len(items[0][0]) < len(ends[0]) and _YEAR.fullmatch(ends[0]):
+                break  # "p. 12, 1998": the year of the book
+            span = _span(ends)
+            if span is None:
+                return None
+            pages.append(span)
     return pages
 
 
@@ -98,10 +146,21 @@ def support_problem(clauses: Sequence[Dict[str, Any]], turn: Dict[str, Any],
         if passage not in cited or passage not in locators:
             return "a piece rests on a passage that the turn does not cite"
         pages = locator_pages(locators[passage])
+        if pages is None:  # the reply is not at fault, so it is not sent again
+            raise CannotRun("Nothing was written, because the page of passage %s cannot be read for certain: in the "
+                            "podcast's evidence file, write its locator as \"p. N\", as the source numbers the page, "
+                            "and run this again." % passage)
         if pages and not (type(page) is int and any(first <= page <= last for first, last in pages)):
             return ("a piece rests on a page other than the one its passage cites (%s)"
                     % ", ".join(str(a) if a == b else "%d-%d" % (a, b) for a, b in pages))
     return None
+
+
+def _each_key_once(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    """A repeated key would silently keep only its last value, such as a "pass" after a "fail"."""
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("a key is repeated")
+    return dict(pairs)
 
 
 def read_rows(path: str) -> Optional[List[Any]]:
@@ -109,7 +168,7 @@ def read_rows(path: str) -> Optional[List[Any]]:
     try:
         raw = Path(path).read_text(encoding="utf-8-sig").strip()
         fenced = FENCE.match(raw)
-        data = json.loads(fenced.group(1) if fenced else raw)
+        data = json.loads(fenced.group(1) if fenced else raw, object_pairs_hook=_each_key_once)
     except (OSError, ValueError):
         return None
     rows = data.get("results") if isinstance(data, dict) else None
@@ -183,12 +242,12 @@ def refuse(who: str, ids: Sequence[str], problems: Sequence[str]) -> int:
     return REFUSED
 
 
-def audit_of(row: Dict[str, Any], by: str) -> Dict[str, str]:
+def audit_of(row: Dict[str, Any], by: str, turn: Dict[str, Any]) -> Dict[str, str]:
     failed = [c["reason"].strip() for c in row["clauses"] if c["verdict"] == "failed"]
     if row["verdict"] == "pass":
-        return {"status": "pass", "by": by}
+        return {"status": "pass", "by": by, "sha": turn_hash(turn)}
     note = row["reason"].strip() or "; ".join(failed) or "failed the fact check"
-    return {"status": "fail", "note": note, "by": by}
+    return {"status": "fail", "note": note, "by": by, "sha": turn_hash(turn)}
 
 
 def load_episode(path: str) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
@@ -235,8 +294,8 @@ def run(args: argparse.Namespace) -> int:
         return NEEDS_SECOND
     for tid in batch:
         row = second.get(tid)
-        turns[tid]["audit"] = (audit_of(row, "podcast-claim-checker") if row
-                               else audit_of(first[tid], "podcast-auditor"))
+        turns[tid]["audit"] = (audit_of(row, "podcast-claim-checker", turns[tid]) if row
+                               else audit_of(first[tid], "podcast-auditor", turns[tid]))
     try:
         write_atomically(args.episode, json.dumps(episode, ensure_ascii=False, indent=2) + "\n")
     except (OSError, ValueError):

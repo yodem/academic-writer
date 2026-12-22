@@ -116,8 +116,9 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
            seconds: float) -> Dict[str, Any]:
     """Encode the joined WAV to MP3 and check the finished file, at most loudness.maxEncodes times.
 
-    While the peak is over loudness.TP the limiter ceiling drops by the overshoot plus loudness.peakMarginDb; a
-    loudness that misses the target by more than loudness.toleranceLU is fed back as gain before the limiter.
+    While the peak is over loudness.TP the limiter ceiling drops by the overshoot plus loudness.peakMarginDb. Every
+    retry also feeds how far its loudness was from the target back as gain before the limiter, even when that was
+    within loudness.toleranceLU.
     The peak does not fall steadily as the ceiling drops, so every attempt is kept and the best one wins: the
     first that meets both, else the one meeting the peak that is closest in loudness, else the lowest peak.
     Returns {"mp3", "lufs", "peakDbtp", "encodes", "warnings"}."""
@@ -159,8 +160,7 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
             break
         if not peak_ok:
             headroom += peak - ceiling + float(loud["peakMarginDb"])
-        if not loud_ok:
-            gain += target - lufs
+        gain += target - lufs
     rank, mp3, lufs, peak = min(tries, key=lambda t: t[0])
     warnings: List[str] = []
     if rank[0] == 2:

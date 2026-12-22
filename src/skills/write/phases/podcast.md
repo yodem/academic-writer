@@ -114,7 +114,7 @@ Only the script writes `pass` or `fail` into an `audit` field; by hand you may o
 - `0`: written. Read which turns failed from its output.
 - `1`: nothing written: a turn has no row, has two rows, its pieces do not rebuild the spoken line, a passed piece does not rest on a page the turn cites, or the reply cannot be read. The first line lists the turns to send again; each `- turn ...` line says which one has the problem. Send them again with the same prompt as before, never with the script's message in it (it names the expected page), and save the new reply. If the same turn has a problem line twice, repair only that turn, then audit the segment again; an unreadable reply or an extra row is never a reason to rewrite a turn.
 - `3`: nothing written yet: the turns it names need the second check. Dispatch one `podcast-claim-checker` Agent call for exactly those turns, with `model: opus` and the first-pass verdict and reason in each turn's block. Save its reply the same way (`<segment id>-second-<round>.json`) and run the same command again with `--second "<that file>"`. Its answer decides those turns only.
-- `2`: the check could not run and nothing was written: fix what the message names and run it again.
+- `2`: the check could not run and nothing was written: fix what the message names and run it again. If it asks for a page as "p. N", correct that passage's `locator` in the podcast's own evidence file from the source, never its `quote`.
 
 A turn that failed goes through `${CLAUDE_SKILL_DIR}/references/podcast-repair.md`: rewrite it (never delete it), set its status to `rewritten`, audit it again in the same way, and repeat up to `podcast.repairCycles` times from the thresholds. After that, rewrite it to an honest spoken uncertainty line (a framing turn, no claims). When every turn passes, set `"factChecked": true` in the episode file.
 
@@ -127,7 +127,7 @@ cp "podcasts/<slug>/episode.json" "podcasts/<slug>/work/episode-before.json"
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/intent.py" freeze-check "podcasts/<slug>/work/episode-before.json" "podcasts/<slug>/episode.json"
 ```
 
-Exit 1 means something frozen changed: restore those turns from the copy and run the check again. Do not go on until it exits 0. Every turn on its `check again:` line has an old audit that does not cover its new words: first set each one's `audit` to `{"status": "pending"}` and `factChecked` to `false`, then send them through Step 5, and set `factChecked` back to `true` only when every turn passes. A framing turn that now states a fact needs claims, or goes back to wording without one.
+Exit 1 means something frozen changed: restore those turns from the copy and run the check again. Do not go on until it exits 0. Every turn on its `check again:` line has an old audit that does not cover its new words or claims: first set each one's `audit` to `{"status": "pending"}` and `factChecked` to `false`, then send them through Step 5, and set `factChecked` back to `true` only when every turn passes. A framing turn that now states a fact needs claims, or goes back to wording without one.
 
 ## Step 7: Render
 
