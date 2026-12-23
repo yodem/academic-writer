@@ -399,7 +399,6 @@ export class Library implements ShadowRunner {
         missing_pages: missing,
         latency_ms: latencyMs,
         chars,
-        ...(raw.raw !== undefined && routePages.kind === 'identity' ? { raw: raw.raw } : {}),
       };
       await handle.settle();
       return output;

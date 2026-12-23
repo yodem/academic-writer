@@ -25,15 +25,14 @@ if (process.env.FAKE_TROVE_FAIL) { console.error('trove: boom'); process.exit(1)
 if (process.env.FAKE_TROVE_HANG) setTimeout(() => {}, 60000);
 else {
   const PAGES = 5;
-  const page = (n) => '── Page ' + n + ' ──\\ntrove text p' + n + '\\n';
   if (args[0] === 'shelf') console.log('No active shelf in /tmp/project');
   else if (args[0] === 'items' && args[1] === 'list') console.log(JSON.stringify({ items: [{ id: 'T-A', title: 'Book A', author: 'Au', pageCount: PAGES }] }));
   else if (args[0] === 'items' && args[1] === 'toc' && args.includes('--json')) console.log(JSON.stringify({ items: [{ id: args[2], title: 'Book A', toc: [{ title: 'Intro', page: 1, level: 1 }, { title: 'Part', page: 3, level: 2 }] }] }));
   else if (args[0] === 'items' && args[1] === 'toc') console.log('Book A\\nID: ' + args[2]);
   else if (args[0] === 'items' && args[1] === 'read') {
-    let spec = args.includes('--pages') ? args[args.indexOf('--pages') + 1] : args[2].split(':')[1];
-    const ids = spec === 'all' ? Array.from({ length: PAGES }, (_, i) => i + 1) : spec.split(',').flatMap((p) => { const [a, b] = p.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); }).filter((n) => n <= PAGES);
-    process.stdout.write('Book A\\n' + args[2].split(':')[0] + ' | ' + PAGES + ' pages\\n' + ids.map(page).join(''));
+    const spec = args[args.indexOf('--pages') + 1];
+    const ids = spec.split(',').flatMap((p) => { const [a, b] = p.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); }).filter((n) => n <= PAGES);
+    console.log(JSON.stringify({ items: [{ id: args[2], title: 'Book A', version: 1, pageCount: PAGES, pages: ids.map((n) => ({ pageNum: n, content: 'trove text p' + n })), next: null }] }));
   } else { console.error('unexpected: ' + args.join(' ')); process.exit(2); }
 }
 `;
@@ -250,7 +249,7 @@ test('route trove: list, toc, read pages and all come from the trove command', a
     const all = await library.read({ source: 'T-A', all: true });
     assert.equal(all.pages.length, 5);
     assert.equal(all.page_count, 5);
-    assert.match(all.raw ?? '', /── Page 5 ──/);
+    assert.equal(all.pages[4]?.text, 'trove text p5');
     assert.ok(calls(fx).every((line) => line.startsWith('trove ')), 'pilib must not be called on route trove');
   } finally { fx.cleanup(); }
 });
@@ -282,31 +281,29 @@ test('--printed uses the structured pageMap in sources.json', async () => {
   } finally { fx.cleanup(); }
 });
 
-// A trove that stops after 3 pages a call (the real one stops at about 20,000 bytes) and names the next range on its last line.
-// FAKE_PAGED_BIG makes page 2 one big page that comes in two parts; FAKE_PAGED_LOOP makes the Next line repeat.
+// A trove that stops after 3 pages a call (the real one stops at about 20,000 bytes) and names the next range under `next`.
+// FAKE_PAGED_BIG makes page 2 one big page that comes in two parts; FAKE_PAGED_LOOP makes `next` repeat.
 const PAGED_FAKE = `
 const args = process.argv.slice(2);
 const TOTAL = 12, STEP = Number(process.env.FAKE_STEP || 3);
-const id = args[2].split(':')[0];
+const id = args[2];
 const list = [];
-if (args.includes('--pages')) { for (const piece of args[args.indexOf('--pages') + 1].split(',')) { const [a, b] = piece.split('-').map(Number); for (let n = a; n <= (b || a); n++) if (n <= TOTAL) list.push(n); } }
-else for (let n = 1; n <= TOTAL; n++) list.push(n);
+for (const piece of args[args.indexOf('--pages') + 1].split(',')) { const [a, b] = piece.split('-').map(Number); for (let n = a; n <= (b || a); n++) if (n <= TOTAL) list.push(n); }
 const first = list[0];
 const part = args.includes('--part') ? Number(args[args.indexOf('--part') + 1]) : 1;
 const big = !!process.env.FAKE_PAGED_BIG;
 const fmt = (pages) => { const o = []; for (let i = 0; i < pages.length;) { let e = i; while (e + 1 < pages.length && pages[e + 1] === pages[e] + 1) e++; o.push(e === i ? String(pages[i]) : pages[i] + '-' + pages[e]); i = e + 1; } return o.join(','); };
-let out = 'Book P\\n' + id + ' | ' + TOTAL + ' pages\\n';
 const bigStop = big && first === 2 && part === 1;
 const served = list.filter((n, i) => i < (bigStop ? 1 : STEP));
 const rest = list.filter((n, i) => i >= served.length);
 const stop = served[served.length - 1];
-for (const n of served) out += '── Page ' + n + ' ──\\n' + (big && n === 2 ? 'big page part ' + part : 'text p' + n) + '\\n';
-const lead = 'Stopped after page ' + stop + ' to stay under 20,000 bytes. Next: trove items read ' + (process.env.FAKE_NEXT_ID || id) + ' --pages ';
-if (bigStop) out += lead + fmt(list) + ' --part 2\\n';
-else if (process.env.FAKE_PAGED_LOOP) out += lead + '1-' + list[list.length - 1] + '\\n';
-else if (process.env.FAKE_NEXT_WIDE && rest.length) out += lead + (stop + 1) + '-' + TOTAL + '\\n';
-else if (rest.length) out += lead + fmt(rest) + '\\n';
-process.stdout.write(out);
+const pages = served.map((n) => big && n === 2 ? { pageNum: n, content: 'big page part ' + part + (part === 1 ? '\\n' : ''), part, parts: 2 } : { pageNum: n, content: 'text p' + n });
+let next = null;
+if (bigStop) next = { pages: fmt(list), part: 2 };
+else if (process.env.FAKE_PAGED_LOOP) next = { pages: '1-' + list[list.length - 1] };
+else if (process.env.FAKE_NEXT_WIDE && rest.length) next = { pages: (stop + 1) + '-' + TOTAL };
+else if (rest.length) next = { pages: fmt(rest) };
+console.log(JSON.stringify({ items: [{ id: process.env.FAKE_NEXT_ID && first > 1 ? process.env.FAKE_NEXT_ID : id, title: 'Book P', version: 1, pageCount: TOTAL, pages, next }] }));
 `;
 
 function pagedBackend(extra: Record<string, string> = {}): { backend: TroveBackend; cleanup: () => void } {
@@ -321,7 +318,6 @@ test('trove read all follows the Next line until the whole book is read', async 
     const read = await fx.backend.read('book-1', 'all');
     assert.deepEqual(read.pages.map((page) => page.page), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     assert.equal(read.pages[11]?.text, 'text p12');
-    assert.doesNotMatch(read.raw ?? '', /Stopped after|Next: trove/u);
     assert.equal(read.pageCount, 12);
   } finally { fx.cleanup(); }
 });
@@ -331,7 +327,6 @@ test('trove read of a page range follows the Next line and never reads past the 
   try {
     const read = await fx.backend.read('book-1', [4, 5, 6, 7, 8, 9]);
     assert.deepEqual(read.pages.map((page) => page.page), [4, 5, 6, 7, 8, 9]);
-    assert.doesNotMatch(read.raw ?? '', /Stopped after|Next: trove/u);
   } finally { fx.cleanup(); }
 });
 
@@ -344,21 +339,19 @@ test('trove read joins a page that comes in parts into one page', async () => {
   } finally { fx.cleanup(); }
 });
 
-test('trove read follows a Next line that names a single page', async () => {
+test('trove read follows a next range that names a single page', async () => {
   const fx = pagedBackend({ FAKE_STEP: '1' });
   try {
     const read = await fx.backend.read('book-1', [6, 7]);
     assert.deepEqual(read.pages.map((page) => page.page), [6, 7]);
-    assert.doesNotMatch(read.raw ?? '', /Stopped after|Next: trove/u);
   } finally { fx.cleanup(); }
 });
 
-test('trove read follows a Next line that names a comma list of pages', async () => {
+test('trove read follows a next range that names a comma list of pages', async () => {
   const fx = pagedBackend();
   try {
     const read = await fx.backend.read('book-1', [4, 5, 6, 7, 9, 10]);
     assert.deepEqual(read.pages.map((page) => page.page), [4, 5, 6, 7, 9, 10]);
-    assert.doesNotMatch(read.raw ?? '', /Stopped after|Next: trove/u);
   } finally { fx.cleanup(); }
 });
 
@@ -367,11 +360,10 @@ test('trove read of non-contiguous pages returns exactly those pages when the Ne
   try {
     const read = await fx.backend.read('book-1', [2, 5, 9]);
     assert.deepEqual(read.pages.map((page) => page.page), [2, 5, 9]);
-    assert.doesNotMatch(read.raw ?? '', /Stopped after|Next: trove/u);
   } finally { fx.cleanup(); }
 });
 
-test('trove read throws when the Next line names another book', async () => {
+test('trove read throws when a later call answers with another book', async () => {
   const fx = pagedBackend({ FAKE_NEXT_ID: 'other-book' });
   try { await rejects(fx.backend.read('book-1', 'all'), 'parse'); } finally { fx.cleanup(); }
 });
