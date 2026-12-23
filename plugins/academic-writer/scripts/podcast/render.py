@@ -3,7 +3,7 @@
 
 Usage: render.py <episode.json> --out <dir> [--backend gemini] [--fallback bluetts|kokoro|edge|none]
                  [--profile path] [--final] [--thresholds path] [--evidence path]
-                 [--keep-audio DIR | --from-audio DIR] [--gemini-tier free|paid [--paid-yes]]
+                 [--keep-audio DIR | --from-audio DIR] [--gemini-tier free|paid [--paid-yes]] [--headroom-db DB]
 
 Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments), 3 nothing was sent to Gemini: its key
 tier is not stated, or it is a paid key and the author has not said yes to the price.
@@ -52,6 +52,8 @@ AUDIO_RECORD = "audio.json"
 KEPT_WAV = re.compile(r"chunk-\d{3,}(-[0-9a-f]{8})?\.wav\Z")  # the part files of a kept set
 UNFINISHED = "unfinished-"  # inside --keep-audio: new parts wait there until all of them are spoken
 SAVED_LINES = Path("work") / "edge-lines"
+PARTS = "parts-"  # the folder of spoken parts inside a staging folder
+ROOM_STEP_DB = 3.0  # how much more room under the peak a further try from kept parts starts with
 
 
 class RenderError(Exception):
@@ -598,10 +600,19 @@ def load_record(folder: Path, episode: Dict[str, Any]) -> Dict[str, Any]:
         raise incomplete
 
 
-def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[str, Any], stage: Path) -> str:
+def staging_of(folder: Path) -> Optional[Path]:
+    """The staging folder that ``folder`` is the spoken parts of, or None for a folder of the author's."""
+    folder = folder.resolve()
+    ours = folder.name.startswith(PARTS) and folder.parent.name.startswith(publish.STAGING)
+    return folder.parent if ours else None
+
+
+def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[str, Any], stage: Path,
+                headroom: Optional[float]) -> str:
     """After a peak failure: keep the spoken parts and give the command that makes the episode from them, without
     speaking or paying again. Parts spoken in this run stay in ``stage``, which loses its mark so that neither this
-    run nor a later one deletes it. "" when they could not be recorded."""
+    run nor a later one deletes it. ``headroom`` is that of the last try when the peak was too high: the command then
+    starts with more room, so it does not repeat the same encodes. "" when the parts could not be recorded."""
     if args.from_audio:
         folder = Path(args.from_audio)
     else:
@@ -619,8 +630,19 @@ def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[
             command += [flag, os.path.abspath(value)]
     if args.final:
         command.append("--final")
+    room = args.headroom_db if headroom is None else headroom + ROOM_STEP_DB
+    if room is not None:
+        command += ["--headroom-db", "%.2f" % room]
     line = subprocess.list2cmdline(command) if os.name == "nt" else " ".join(shlex.quote(c) for c in command)
-    return "\nThe spoken parts are kept. This command finishes the episode from them, without speaking again:\n" + line
+    kept = "The spoken parts are kept."
+    staged = staging_of(folder)
+    if staged is not None:
+        size = 0
+        with contextlib.suppress(OSError):
+            size = sum(p.stat().st_size for p in staged.rglob("*") if p.is_file())
+        kept = ("The spoken parts are kept in %s (%.1f MB); that folder is removed when the episode is finished "
+                "from them." % (staged, size / 1e6))
+    return "\n%s This command finishes the episode from them, without speaking again:\n%s" % (kept, line)
 
 
 def write_text(path: Path, text: str) -> None:
@@ -630,8 +652,11 @@ def write_text(path: Path, text: str) -> None:
 def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
     p = Path(path) if path else DEFAULT_THRESHOLDS
     try:
-        return json.loads(p.read_text(encoding="utf-8"))["podcast"]
-    except (OSError, ValueError, KeyError):
+        th = json.loads(p.read_text(encoding="utf-8"))["podcast"]
+        loud = th["loudness"]
+        loud["maxPeakDbtp"] = float(loud.get("maxPeakDbtp", assemble.MAX_PEAK_DBTP))
+        return th
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise RenderError("could not read the podcast settings from %s" % p.name)
 
 
@@ -742,7 +767,7 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
             return opened[0]
 
         def parts_folder() -> Path:
-            return Path(tempfile.mkdtemp(prefix="parts-", dir=str(staging())))
+            return Path(tempfile.mkdtemp(prefix=PARTS, dir=str(staging())))
 
         if record is None:
             record = speak(args, episode, th, keep, parts_folder)
@@ -751,10 +776,11 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
             staging()
         stage = opened[0]
         try:
-            result = assemble.assemble(record["parts"], episode, th, stage / "episode.mp3")
+            result = assemble.assemble(record["parts"], episode, th, stage / "episode.mp3",
+                                       getattr(args, "headroom_db", None))
         except assemble.PeakError as exc:
-            raise assemble.PeakError(str(exc) + finish_hint(args, episode, record, stage))
-        for parts in stage.glob("parts-*"):  # joined now; staging must hold only finished files
+            raise assemble.PeakError(str(exc) + finish_hint(args, episode, record, stage, exc.headroom))
+        for parts in stage.glob(PARTS + "*"):  # joined now; staging must hold only finished files
             shutil.rmtree(str(parts), ignore_errors=True)
         chapters = result["chapters"]
         write_text(stage / "chapters.json", json.dumps(chapters, ensure_ascii=False, indent=2) + "\n")
@@ -762,6 +788,11 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
         publish.publish(out, stage)
         if not from_audio:  # nothing was spoken, so the lines of an interrupted run stay
             drop_saved_lines(out, record)
+        staged = staging_of(Path(from_audio)) if from_audio else None
+        if staged is not None:  # the parts an earlier render left there after a peak failure
+            with contextlib.suppress(OSError):
+                publish.mark(staged)
+                publish.remove_ours(staged)
 
     spoken_by_other = [p for p in record["parts"] if p["fallback"]]
     ids = list(dict.fromkeys(sid for p in spoken_by_other for sid, _ in p["turns"]))
@@ -823,6 +854,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="the author saw the price of this render on a billed key and said yes")
     ap.add_argument("--out", required=True, help="output folder")
     ap.add_argument("--final", action="store_true", help="final render (the audit gate still applies)")
+    ap.add_argument("--headroom-db", type=float,
+                    help="start the peak limiter this far under the target; the command printed after a peak "
+                         "failure sets it")
     ap.add_argument("--thresholds", help="thresholds.json to use instead of the bundled one")
     ap.add_argument("--evidence", help="evidence.json for quotes and locators in the show notes")
     audio = ap.add_mutually_exclusive_group()

@@ -27,7 +27,15 @@ class AssembleTimeout(AssembleError):
 
 
 class PeakError(AssembleError):
-    """The finished MP3 is over the peak limit, or its peak cannot be read; the spoken parts are not at fault."""
+    """The finished MP3 is over the peak limit, or its peak cannot be read; the spoken parts are not at fault.
+    ``headroom`` is what the last try was set to when that try was measured and over the limit, else None."""
+
+    def __init__(self, message: str, headroom: Optional[float] = None) -> None:
+        super().__init__(message)
+        self.headroom = headroom
+
+
+MAX_PEAK_DBTP = -1.0  # for a settings file that has no loudness.maxPeakDbtp
 
 
 def require_ffmpeg() -> None:
@@ -119,10 +127,11 @@ def measure(mp3: Path, seconds: Optional[float] = None) -> Optional[Tuple[float,
 
 
 def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
-           seconds: float) -> Dict[str, Any]:
+           seconds: float, headroom_db: Optional[float] = None) -> Dict[str, Any]:
     """Encode the joined WAV to MP3 and check the finished file, at most loudness.maxEncodes times.
 
-    The first attempt holds the peak loudness.encoderHeadroomDb under loudness.TP and lifts by loudness.liftDb.
+    The first attempt holds the peak loudness.encoderHeadroomDb (or ``headroom_db``) under loudness.TP and lifts by
+    loudness.liftDb.
     The encoder's own peak is nearly random: it can move by over 1 dB for a 0.1 dB change of setting, and chasing
     the overshoot with a lower ceiling and more gain made real episodes worse. So a retry after a peak miss is just
     a new draw (the headroom goes up by the small loudness.encoderNudgeDb), and only a large step is reliable: the
@@ -137,7 +146,8 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
     sr = int(thresholds["sampleRate"])
     target, ceiling = float(loud["I"]), float(loud["TP"])
     first = _first_pass(joined, loud, seconds)
-    headroom, gain = float(loud["encoderHeadroomDb"]), float(loud["liftDb"])
+    headroom = float(loud["encoderHeadroomDb"]) if headroom_db is None else headroom_db
+    gain, used = float(loud["liftDb"]), headroom
     tries: List[Tuple[Tuple[int, float], Path, float, float]] = []
     count = 0
     most = max(1, int(loud["maxEncodes"]))
@@ -168,21 +178,23 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
         loud_ok = abs(target - lufs) <= float(loud["toleranceLU"])
         rank = (0, 0.0) if peak_ok and loud_ok else (1, abs(target - lufs)) if peak_ok else (2, peak)
         tries.append((rank, mp3, lufs, peak))
+        used = headroom
         if peak_ok and loud_ok:
             break
-        if count == most - 1 and all(t[0][0] == 2 for t in tries):  # last chance and no peak met yet
-            headroom = float(loud["safeHeadroomDb"])
+        safe = float(loud["safeHeadroomDb"])
+        if count == most - 1 and headroom < safe and all(t[0][0] == 2 for t in tries):  # last chance, no peak met
+            headroom = safe
             continue
         if not peak_ok:
             headroom += float(loud["encoderNudgeDb"])
         if not loud_ok:
             gain += target - lufs
     rank, mp3, lufs, peak = min(tries, key=lambda t: t[0])
-    limit = float(loud["maxPeakDbtp"])
+    limit = float(loud.get("maxPeakDbtp", MAX_PEAK_DBTP))
     if peak > limit:
         raise PeakError("The loudest moments of this episode still reach %.2f dBTP after %d %s, over the %.1f "
                         "dBTP limit, so the new episode was not saved and nothing in the output folder was "
-                        "replaced." % (peak, count, "try" if count == 1 else "tries", limit))
+                        "replaced." % (peak, count, "try" if count == 1 else "tries", limit), used)
     warnings: List[str] = []
     if rank[0] == 2:
         warnings.append("Warning: the loudest moments of this episode reach %.2f dBTP, over the %.1f limit, even "
@@ -293,7 +305,7 @@ def write_ffmetadata(path: Path, title: str, chapters: Sequence[Dict[str, Any]])
 
 
 def assemble(chunks: Sequence[Dict[str, Any]], episode: Dict[str, Any], thresholds: Dict[str, Any],
-             out_mp3: Path) -> Dict[str, Any]:
+             out_mp3: Path, headroom_db: Optional[float] = None) -> Dict[str, Any]:
     """Build out_mp3 and return {"chapters", "seconds"} plus what ``encode`` reports about the finished file."""
     require_ffmpeg()
     sr = int(thresholds["sampleRate"])
@@ -309,7 +321,8 @@ def assemble(chunks: Sequence[Dict[str, Any]], episode: Dict[str, Any], threshol
         write_ffmetadata(meta, episode["title"], chapters)
         with wave.open(str(joined), "rb") as w:
             seconds = w.getnframes() / float(w.getframerate())
-        result = encode(joined, meta, thresholds, work, _ffmpeg_seconds(seconds, thresholds))
+        result = encode(joined, meta, thresholds, work, _ffmpeg_seconds(seconds, thresholds),
+                        headroom_db)
         os.replace(str(result.pop("mp3")), str(out_mp3))
     result.update(chapters=chapters, seconds=seconds)
     return result

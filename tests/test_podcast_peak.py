@@ -526,3 +526,60 @@ def test_when_every_encode_is_over_the_limit_the_render_fails_and_keeps_the_earl
     assert "-0.70 dBTP" in err and "-1.0" in err and '"mp3"' not in stdout
     assert snapshot(out) == before
     assert [p.name[:16] for p in out.iterdir() if p.is_dir()] == [".episode-staging"]  # the spoken parts
+
+
+# ---- after a peak failure: old settings files, and finishing from the kept parts --------
+
+def settings_file(tmp_path, **loud):
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    for key, value in loud.items():
+        if value is None:
+            del data["podcast"]["loudness"][key]
+        else:
+            data["podcast"]["loudness"][key] = value
+    path = tmp_path / "thresholds.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+@needs_ffmpeg
+def test_a_settings_file_without_a_peak_limit_takes_the_default(tmp_path, capsys):
+    old = settings_file(tmp_path, maxPeakDbtp=None)
+    assert render.load_thresholds(str(old))["loudness"]["maxPeakDbtp"] == -1.0
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "a", "--thresholds", str(old))
+    assert code == 0, err
+
+
+def test_an_unusable_peak_limit_stops_before_anything_is_spoken(tmp_path, capsys, monkeypatch):
+    def no_engine(*args, **kwargs):
+        raise AssertionError("an engine was used")
+    monkeypatch.setattr(backends, "get", no_engine)
+    bad = settings_file(tmp_path, maxPeakDbtp="low")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "a", "--thresholds", str(bad))
+    assert code == 1 and "podcast settings" in err and not (tmp_path / "a").exists()
+
+
+def headroom(command):
+    return float(command[command.index("--headroom-db") + 1])
+
+
+@needs_ffmpeg
+def test_the_printed_command_gets_below_the_limit_and_then_drops_the_staging_folder(tmp_path, capsys):
+    """Real encodes and real measurements, against a limit that the first call cannot meet."""
+    out = tmp_path / "a"
+    limit = settings_file(tmp_path, maxPeakDbtp=-12.0)
+    code, _, err = run(capsys, FIX / "episode-en.json", out, "--thresholds", str(limit))
+    asked = []
+    while code == 1 and len(asked) < 6:
+        staged, = out.glob(".episode-staging-*")
+        size = sum(p.stat().st_size for p in staged.rglob("*") if p.is_file())
+        assert str(staged.resolve()) in err and "%.1f MB" % (size / 1e6) in err, err
+        command = shlex.split(err.strip().splitlines()[-1])
+        asked.append(headroom(command))
+        code = render.main(command[2:])
+        err = capsys.readouterr().err
+    assert code == 0, err
+    assert asked and all(b >= a + 3.0 for a, b in zip(asked, asked[1:])), asked
+    assert asked[0] >= LOUD["encoderHeadroomDb"] + 3.0
+    assert measure(out / "episode.mp3")[1] <= -12.0
+    assert not list(out.glob(".episode-staging-*"))

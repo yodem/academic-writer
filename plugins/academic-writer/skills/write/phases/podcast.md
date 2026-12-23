@@ -151,7 +151,7 @@ If an Edge render stops partway, run the same command again: it continues, and o
 
 When a render does not end with `0`, tell the author that the last finished episode in the folder is untouched: the audio, chapters and show notes are only replaced together, after all three are ready. If the message says an episode file is open in another program, ask them to close it; the message also says where the finished new files are.
 
-If the render fails only because of the peak (too high, or it cannot be read), the earlier episode is not replaced, the spoken parts are kept, and the last line of the message is the one command that finishes the episode from them without speaking or paying again: use it instead of rendering anew.
+If the render fails only because of the peak (too high, or it cannot be read), the earlier episode is not replaced, the spoken parts are kept, and the last line of the message is the one command that finishes the episode from them without speaking or paying again: use it instead of rendering anew. If it fails on the peak again, run the command it prints then, which starts with more room.
 
 After a `0`, if the result line lists `fallbackChunks` (the part titles; `fallbackSegments` holds their segment ids), tell the author which parts a fallback voice spoke, so they know which parts sound different. Pass on any line starting with `Warning:` in plain words.
 
