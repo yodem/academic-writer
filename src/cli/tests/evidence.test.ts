@@ -157,7 +157,8 @@ test('library.json absent: the old call pattern, cache name and output are uncha
   } finally { __stubs({}); b.restore(); }
 });
 
-test('library.json absent: a real read is exactly `trove items read ID --pages 1 --json` then `trove items toc ID`', async () => {
+// The name is from before paging: the call is now `trove items read ID --pages <range> --json`, not `ID:all`.
+test('library.json absent: a real read is exactly `trove items read ID:all` then `trove items toc ID`', async () => {
   const b = bench();
   __stubs(noPassages);
   try {

@@ -339,7 +339,8 @@ test('trove read joins a page that comes in parts into one page', async () => {
   } finally { fx.cleanup(); }
 });
 
-test('trove read follows a next range that names a single page', async () => {
+// The name is from before the structured read: a "Next line" is now the `next` field, and the call is paged.
+test('trove read follows a Next line that names a single page', async () => {
   const fx = pagedBackend({ FAKE_STEP: '1' });
   try {
     const read = await fx.backend.read('book-1', [6, 7]);
@@ -347,7 +348,8 @@ test('trove read follows a next range that names a single page', async () => {
   } finally { fx.cleanup(); }
 });
 
-test('trove read follows a next range that names a comma list of pages', async () => {
+// The name is from before the structured read: a "Next line" is now the `next` field, and the call is paged.
+test('trove read follows a Next line that names a comma list of pages', async () => {
   const fx = pagedBackend();
   try {
     const read = await fx.backend.read('book-1', [4, 5, 6, 7, 9, 10]);
@@ -363,7 +365,8 @@ test('trove read of non-contiguous pages returns exactly those pages when the Ne
   } finally { fx.cleanup(); }
 });
 
-test('trove read throws when a later call answers with another book', async () => {
+// The name is from before the structured read: a "Next line" is now the `next` field, and the call is paged.
+test('trove read throws when the Next line names another book', async () => {
   const fx = pagedBackend({ FAKE_NEXT_ID: 'other-book' });
   try { await rejects(fx.backend.read('book-1', 'all'), 'parse'); } finally { fx.cleanup(); }
 });
