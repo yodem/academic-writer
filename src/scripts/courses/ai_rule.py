@@ -4,7 +4,7 @@ A course file's `ai_rule` is "not found", or a list of rules:
     {"scope": "course" | "<task id>", "source": "<document and page>", "checked": "YYYY-MM-DD",
      "allowed": [actions], "note": "<optional condition, for example a declaration>"}
 
-The rule for the named task governs over the course-wide one. Anything missing, unreadable or
+The rule for the named task governs over the course-wide one; a named task with no rule of its own is unknown. Anything missing, unreadable or
 contradictory falls back to general study help: never text for a graded work.
 """
 from __future__ import annotations
@@ -39,7 +39,7 @@ def resolve(course: dict[str, Any], task: str | None = None) -> dict[str, Any]:
         return unknown
     wide = [r for r in rules if r.get("scope") == COURSE]
     own = [r for r in rules if task and r.get("scope") == task]
-    governing = own or wide
+    governing = own if task else wide
     if not governing or not all(_verified(r) for r in governing):
         return unknown
     if len({frozenset(r["allowed"]) for r in governing}) > 1:

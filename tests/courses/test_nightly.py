@@ -397,3 +397,15 @@ def test_retry_on_refuses_when_the_nightly_runs_in_the_retry_hour(env, capsys, t
     assert call(env, "retry", "on") == 2
     assert "08:00" in capsys.readouterr().err
     assert not (env["agents"] / "com.academic-writer.courses-retry.plist").exists()
+
+
+def test_set_refuses_the_retry_hour_while_the_retry_is_on(env, capsys):
+    script = str(env["script"])
+    assert call(env, "set", "--time", "03:30", "--script", script) == 0
+    assert call(env, "retry", "on") == 0
+    before = {p.name: p.read_bytes() for p in env["agents"].iterdir()}
+    capsys.readouterr()
+    assert call(env, "set", "--time", "08:15") == 2
+    assert "retry off" in capsys.readouterr().err
+    assert {p.name: p.read_bytes() for p in env["agents"].iterdir()} == before
+    assert call(env, "set", "--time", "09:00") == 0

@@ -219,6 +219,10 @@ def _set(args: argparse.Namespace) -> int:
     hour, minute = int(match.group(1)), int(match.group(2))
     darwin = args.platform == "darwin"
     path, data, disabled = find_plist(_agents_dir(args), args.label) if darwin else (None, None, False)
+    if darwin and hour == RETRY_HOUR and (_agents_dir(args) / (RETRY_LABEL + ".plist")).is_file():
+        print("error: the morning retry is on and runs at %02d:00, so it could hold the lock and that night would be lost. "
+              "Pick another hour, or turn it off first (`nightly retry off`)." % RETRY_HOUR, file=sys.stderr)
+        return 2
     script, problem = _resolve_script(args, data)
     if problem:
         print(problem, file=sys.stderr)
@@ -226,6 +230,9 @@ def _set(args: argparse.Namespace) -> int:
     if not darwin:
         print("Not macOS: no schedule was written. Add this line to your crontab (crontab -e):")
         print("%d %d * * * bash %s" % (minute, hour, shlex.quote(str(script))))
+        if hour == RETRY_HOUR:
+            print("Warning: if your crontab has the `%s` line, it runs at %02d:00 too and this night can be lost. "
+                  "Pick another hour or remove that line." % (RETRY_FLAG, RETRY_HOUR))
         return 0
     agents = _agents_dir(args)
     label = args.label or (_label_of(path, data) if path else DEFAULT_LABEL)

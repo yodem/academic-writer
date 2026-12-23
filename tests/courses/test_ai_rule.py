@@ -53,7 +53,8 @@ def test_conflicting(tmp_path):
 def test_the_assignment_rule_governs(tmp_path):
     recorded = [rule(["explain", "draft"]), rule(["sources"], scope="t1")]
     assert ask(tmp_path, recorded, "--task", "t1")["allowed"] == ["sources"]
-    assert ask(tmp_path, recorded, "--task", "t2")["allowed"] == ["explain", "draft"]
+    found = ask(tmp_path, recorded, "--task", "t2")  # no rule of its own: never the wider course rule
+    assert found["status"] == "unknown" and found["allowed"] == list(ai_rule.FALLBACK)
     assert ask(tmp_path, recorded)["allowed"] == []  # assignment not named: only what every rule allows
 
 
@@ -70,3 +71,15 @@ def test_each_skill_entry_point_reads_the_rule_first(skill, needs):
     for base in (ROOT / "src" / "skills", ROOT / "plugins" / "academic-writer" / "skills"):
         text = (base / skill / "SKILL.md").read_text(encoding="utf-8")
         assert all(n in text for n in needs), base
+
+
+@pytest.mark.parametrize("skill", ["courses", "write"])
+def test_a_plain_request_for_help_loads_the_skill(skill):
+    for base in (ROOT / "src" / "skills", ROOT / "plugins" / "academic-writer" / "skills"):
+        line = next(l for l in (base / skill / "SKILL.md").read_text(encoding="utf-8").splitlines() if l.startswith("description:"))
+        assert "help with an assignment, quiz or exam" in line and len(line) < 1024, base
+
+
+def test_the_skill_says_where_the_task_id_comes_from():
+    for base in (ROOT / "src" / "skills", ROOT / "plugins" / "academic-writer" / "skills"):
+        assert "task list" in (base / "courses" / "SKILL.md").read_text(encoding="utf-8"), base
