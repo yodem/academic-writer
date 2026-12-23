@@ -6,6 +6,7 @@ import { dataDir as configuredDataDir, projectDir } from './paths.ts';
 import { allowedEnv } from './library/backends.ts';
 import { callGemini } from './gemini.ts';
 import { AwError, Budget } from './ledger.ts';
+import { troveRead } from './library/trove-read.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
 let dataOverride: string | undefined;
@@ -91,20 +92,12 @@ export async function voiceMoves(runId: string): Promise<string> {
   refreshVersion(dir);
   return rules;
 }
-type TrovePage = { pageNum?: number; content?: string; part?: number; parts?: number };
-type TroveGet = { items?: Array<{ pages?: TrovePage[]; next?: { pages?: string; part?: number } | null }> };
-// `trove items get` returns a page over 20,000 bytes in parts; follow `next` until the whole book is read.
+// A long store comes over several calls and in page parts; the loop shared with the library reads all of it.
 export function readTroveItem(id: string, run: (args: string[]) => string): string {
-  let text = '';
-  let args = ['items', 'get', id, '--json', '--no-session'];
-  for (let guard = 0; guard < 500; guard++) {
-    const item = (JSON.parse(run(args)) as TroveGet).items?.[0];
-    for (const page of item?.pages ?? []) text += page.content ?? '';
-    const next = item?.next;
-    if (!next?.pages) return text;
-    args = ['items', 'get', `${id}:${next.pages.split(/[,-]/)[0]}`, '--part', String(next.part ?? 1), '--json', '--no-session'];
-  }
-  throw new AwError('ERROR', 'voice.pull', 'Trove item has too many parts to read');
+  const steps = troveRead(id, 'all', ['--no-session']);
+  let step = steps.next();
+  while (!step.done) step = steps.next(run(step.value));
+  return step.value.pages.map((page) => page.text).join('');
 }
 export function voiceSync(direction: 'push' | 'pull'): string {
   const dir = store(); mkdirSync(dir, { recursive: true });

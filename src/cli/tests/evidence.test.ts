@@ -97,7 +97,7 @@ const FAKE_TROVE = `
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, 'trove ' + args.join(' ') + '\\n');
-if (args[0] === 'items' && args[1] === 'read') setTimeout(() => process.stdout.write('**Trove Book**\\n\\n── Page 1 ──\\nהנבואה היא שפע מאת האל.\\n'), Number(process.env.FAKE_SLOW_READ_MS || 0));
+if (args[0] === 'items' && args[1] === 'read') setTimeout(() => console.log(JSON.stringify({ items: [{ id: args[2], title: 'Trove Book', version: 1, pageCount: 1, pages: [{ pageNum: 1, content: 'הנבואה היא שפע מאת האל.' }], next: null }] })), Number(process.env.FAKE_SLOW_READ_MS || 0));
 else if (args[0] === 'shelf') console.log('No active shelf');
 else if (args[0] === 'items' && args[1] === 'list') console.log(JSON.stringify({ items: JSON.parse(process.env.FAKE_LIST_JSON || '[]') }));
 else if (args[0] === 'items' && args[1] === 'toc') console.log('==========\\nTrove Title\\nID: ' + args[2] + ' | 1 pages\\n==========');
@@ -151,20 +151,21 @@ test('library.json absent: the old call pattern, cache name and output are uncha
     assert.deepEqual(Object.keys(result.sources[0] ?? {}).sort(), ['author', 'id', 'isCoreText', 'role', 'title']);
     const cached = readdirSync(join(b.data, 'sources'));
     assert.equal(cached.length, 1);
-    assert.match(cached[0] ?? '', /^S-1@[0-9a-f]{64}$/u); // the plain id: caches written before routes still hit
+    assert.match(cached[0] ?? '', /^S-1~r2@[0-9a-f]{64}$/u); // the read version: texts cached by the older reader are not reused
     assert.equal(existsSync(join(b.project, '.academic-helper', 'library.json')), false);
     assert.equal(existsSync(join(b.project, '.academic-helper', 'retrieval.jsonl')), false); // the stub never reaches the library
   } finally { __stubs({}); b.restore(); }
 });
 
+// The name is from before paging: the call is now `trove items read ID --pages <range> --json`, not `ID:all`.
 test('library.json absent: a real read is exactly `trove items read ID:all` then `trove items toc ID`', async () => {
   const b = bench();
   __stubs(noPassages);
   try {
     const result = await buildEvidence({ sources: ['T-1'], runId: 'r' });
-    assert.deepEqual(loggedCalls(b), ['trove items read T-1:all', 'trove items toc T-1']);
+    assert.deepEqual(loggedCalls(b), ['trove items read T-1 --pages 1 --json', 'trove items toc T-1']);
     assert.equal(result.sources[0]?.title, 'Trove Title'); // from the toc line before ID:, as before
-    assert.equal(readFileSync(join(b.data, 'sources', readdirSync(join(b.data, 'sources'))[0] ?? '', 'text.md'), 'utf8'), '**Trove Book**\n\n── Page 1 ──\nהנבואה היא שפע מאת האל.\n'); // Trove's own text, untouched
+    assert.equal(readFileSync(join(b.data, 'sources', readdirSync(join(b.data, 'sources'))[0] ?? '', 'text.md'), 'utf8'), '**Trove Book**\n\n── Page 1 ──\nהנבואה היא שפע מאת האל.'); // a title line and a banner per page
     const rows = readFileSync(join(b.project, '.academic-helper', 'retrieval.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { row_type: string; op: string; source_id: string });
     assert.deepEqual(rows.map((r) => [r.row_type, r.op, r.source_id]), [['lookup', 'get', 'T-1']]);
   } finally { __stubs({}); b.restore(); }
@@ -180,7 +181,7 @@ test('the source cache is keyed by route: a Trove text is never reused for PageI
     writeFileSync(join(b.data, 'sources', 'T-1@abc', 'text.md'), 'older Trove text', 'utf8');
     await buildEvidence({ sources: ['T-1'], runId: 'r' });
     assert.deepEqual(seen, ['pageindex:T-1']);
-    assert.ok(readdirSync(join(b.data, 'sources')).some((name) => name.startsWith('pageindex~T-1@')));
+    assert.ok(readdirSync(join(b.data, 'sources')).some((name) => name.startsWith('pageindex~T-1~r2@')));
   } finally { __stubs({}); b.restore(); }
 });
 
@@ -222,7 +223,7 @@ test('a whole-book read may take longer than a page lookup: readAll timeout vs l
   try {
     const library = new Library(b.project, process.env, { shadow: 'off', timeoutMs: 400, readAllTimeoutMs: 6000 });
     const whole = await library.read({ source: 'T-slow', all: true, op: 'get' });
-    assert.match(whole.raw ?? '', /Trove Book/u); // slower than the lookup timeout, inside the whole-book one
+    assert.equal(whole.title, 'Trove Book'); // slower than the lookup timeout, inside the whole-book one
     await assert.rejects(library.read({ source: 'T-slow', pages: '1' }), /did not answer within 400 ms/u); // a page range keeps the lookup timeout
   } finally { b.restore(); }
 });
@@ -233,7 +234,7 @@ test('evidence build reads a slow whole book (AW_LIBRARY_TIMEOUT_MS bounds looku
   try {
     const result = await buildEvidence({ sources: ['T-slow-evidence'], runId: 'r' });
     assert.equal(result.sources[0]?.title, 'Trove Title');
-    assert.deepEqual(loggedCalls(b), ['trove items read T-slow-evidence:all', 'trove items toc T-slow-evidence']);
+    assert.deepEqual(loggedCalls(b), ['trove items read T-slow-evidence --pages 1 --json', 'trove items toc T-slow-evidence']);
   } finally { __stubs({}); b.restore(); }
 });
 

@@ -57,6 +57,10 @@ elif a[:2] == ["items", "read"]:
     for part in spec.split(","):
         low, _, high = part.partition("-")
         ids += range(int(low), int(high or low) + 1)
+    if "--json" in a:
+        pages = [{{"pageNum": n, "content": text(n), "part": 1, "parts": 1}} for n in ids if n <= 5]
+        print(json.dumps({{"items": [{{"id": a[2], "title": "Book A", "version": 1, "pageCount": 5, "pages": pages, "next": None, "truncated": False}}]}}))
+        sys.exit(0)
     sys.stdout.write("Book A\\n" + a[2].split(":")[0] + " | 5 pages\\n"
                      + "".join("\\u2500\\u2500 Page %d \\u2500\\u2500\\n%s\\n" % (n, text(n)) for n in ids if n <= 5))
 else:

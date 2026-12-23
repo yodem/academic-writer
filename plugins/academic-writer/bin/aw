@@ -8540,7 +8540,7 @@ var require_gaxios = __commonJS({
     var retry_js_1 = require_retry3();
     var stream_1 = __require("stream");
     var interceptor_js_1 = require_interceptor();
-    var randomUUID2 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
+    var randomUUID3 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
     var HTTP_STATUS_NO_CONTENT = 204;
     var Gaxios = class {
       agentCache = /* @__PURE__ */ new Map();
@@ -8813,7 +8813,7 @@ var require_gaxios = __commonJS({
          */
         ["Blob", "File", "FormData"].includes(opts.data?.constructor?.name || "");
         if (opts.multipart?.length) {
-          const boundary = await randomUUID2();
+          const boundary = await randomUUID3();
           preparedHeaders.set("content-type", `multipart/related; boundary=${boundary}`);
           opts.body = stream_1.Readable.from(this.getMultipartRequest(opts.multipart, boundary));
         } else if (shouldDirectlyPassData) {
@@ -22630,6 +22630,7 @@ var thresholds_default = {
   },
   _piModelNote: "piModel = OpenRouter model for the isolated Pi judge. Must be a non-Claude, non-Gemini family (cross-family verification); taken from the author's Pi model roster (executor tier, machine-config/pi/model-roster.json). Runs in shadow until the Hebrew fixture shows parity.",
   evidence: {
+    maxInputTokens: 2e5,
     passagesPerSource: {
       core: {
         min: 12,
@@ -22640,7 +22641,7 @@ var thresholds_default = {
         max: 12
       }
     },
-    _comment: "aw evidence build coverage targets per source. Live rehearsal 2026-09-23: with no target, Gemini returned 5 passages for a 12-page core text and 0 for Sefer Yetzirah, missing the article's opening dilemma. The core text (author-intent coreTextSourceId) gets dense coverage; every other source a smaller floor. Concurrency for evidence.extract is 4 (sources in parallel)."
+    _comment: "aw evidence build coverage targets per source. Live rehearsal 2026-09-23: with no target, Gemini returned 5 passages for a 12-page core text and 0 for Sefer Yetzirah, missing the article's opening dilemma. The core text (author-intent coreTextSourceId) gets dense coverage; every other source a smaller floor. Concurrency for evidence.extract is 4 (sources in parallel). maxInputTokens is the most input one extraction request may carry, prompt included; a longer source is split between pages. It is set well under the model's own limit."
   },
   synthesis: {
     openerWords: 3,
@@ -23050,13 +23051,13 @@ function parseBanners(output) {
 function parseSourcePageMap(raw) {
   if (raw === void 0 || raw === null) return {};
   if (typeof raw !== "object" || Array.isArray(raw)) return { warning: 'pageMap is free text; use {"kind":"identity"|"offset"|"crosswalk"} (ignored)' };
-  const record = raw;
-  if (record.kind === "identity") return { map: { kind: "identity" } };
-  if (record.kind === "offset" && Number.isInteger(record.trove_minus_printed)) return { map: { kind: "offset", trove_minus_printed: record.trove_minus_printed } };
-  if (record.kind === "crosswalk" && typeof record.file === "string" && record.file) {
-    const volume = Number.isInteger(record.volume) ? record.volume : void 0;
-    const shift = Number.isInteger(record.stored_minus_printed) ? record.stored_minus_printed : void 0;
-    return { map: { kind: "crosswalk", file: record.file, ...volume !== void 0 ? { volume } : {}, ...shift !== void 0 ? { stored_minus_printed: shift } : {} } };
+  const record2 = raw;
+  if (record2.kind === "identity") return { map: { kind: "identity" } };
+  if (record2.kind === "offset" && Number.isInteger(record2.trove_minus_printed)) return { map: { kind: "offset", trove_minus_printed: record2.trove_minus_printed } };
+  if (record2.kind === "crosswalk" && typeof record2.file === "string" && record2.file) {
+    const volume = Number.isInteger(record2.volume) ? record2.volume : void 0;
+    const shift = Number.isInteger(record2.stored_minus_printed) ? record2.stored_minus_printed : void 0;
+    return { map: { kind: "crosswalk", file: record2.file, ...volume !== void 0 ? { volume } : {}, ...shift !== void 0 ? { stored_minus_printed: shift } : {} } };
   }
   return { warning: "pageMap has an unknown shape (ignored)" };
 }
@@ -23140,21 +23141,96 @@ ${entry.text}`;
   return [...grouped.values()].sort((a, b) => a.page - b.page);
 }
 
+// src/library/trove-read.ts
+var MAX_READ_CALLS = 500;
+var PAGE_SPEC = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/u;
+function record(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+}
+function whole(value) {
+  return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+function* troveRead(book, wanted, extra = []) {
+  const fail = (why) => new LibraryError("parse", `ERROR library: ${why} while reading ${book}; nothing is returned rather than only part of it`);
+  const read = (spec, part) => ["items", "read", book, "--pages", spec, ...part ? ["--part", String(part)] : [], "--json", ...extra];
+  const only = wanted === "all" ? void 0 : new Set(wanted);
+  const got = /* @__PURE__ */ new Map();
+  const asked = /* @__PURE__ */ new Set();
+  let probe2 = wanted === "all";
+  let args2 = read(wanted === "all" ? "1" : formatPageRanges(wanted));
+  let pageCount = 0;
+  let version = null;
+  let title = "";
+  for (let call = 0; ; call += 1) {
+    if (call >= MAX_READ_CALLS) throw new LibraryError("too_large", `ERROR library: reading ${book} needed more than ${MAX_READ_CALLS} trove calls`);
+    asked.add(args2.join(" "));
+    const raw = yield args2;
+    let item;
+    try {
+      const items = record(JSON.parse(raw))?.items;
+      item = Array.isArray(items) ? record(items[0]) : void 0;
+    } catch {
+      throw fail("trove did not return JSON");
+    }
+    if (!item) throw fail("trove returned no book");
+    if (typeof item.id === "string" && item.id !== book) throw fail(`trove answered with another book (${item.id})`);
+    if (item.truncated === true || item.proRestricted === true) throw fail("trove gave only a preview");
+    const count2 = whole(item.pageCount);
+    if (count2 === null || count2 < 0) throw fail("trove did not say how many pages the book has");
+    if (call === 0) {
+      pageCount = count2;
+      version = whole(item.version);
+      title = typeof item.title === "string" ? item.title : "";
+    } else if (count2 !== pageCount || whole(item.version) !== version) throw fail("the book changed");
+    for (const entry of Array.isArray(item.pages) ? item.pages : []) {
+      const page = record(entry);
+      const number2 = whole(page?.pageNum);
+      if (!page || number2 === null || number2 < 1 || number2 > pageCount || typeof page.content !== "string") throw fail("trove returned a page that is not in the book");
+      if (only && !only.has(number2)) continue;
+      const part = whole(page.part) ?? 1;
+      const parts = whole(page.parts) ?? 1;
+      const have = got.get(number2);
+      if (part !== (have ? have.part + 1 : 1) || part > parts || have && have.parts !== parts) throw fail(`part ${part} of page ${number2} came twice or out of order`);
+      got.set(number2, { text: `${have?.text ?? ""}${page.content}`, part, parts });
+    }
+    if (item.next !== void 0 && item.next !== null) {
+      const next = record(item.next);
+      const spec = typeof next?.pages === "string" ? next.pages : "";
+      if (!PAGE_SPEC.test(spec)) throw fail("could not read the next page range trove named");
+      const ranges = spec.split(",").map((piece) => {
+        const [from, to] = piece.split("-").map(Number);
+        return { from, to: to ?? from };
+      });
+      const hits = [];
+      for (const range of ranges) for (let page = range.from; page <= Math.min(range.to, pageCount); page += 1) if (!only || only.has(page)) hits.push(page);
+      if (hits.length) {
+        const part = whole(next?.part);
+        args2 = read(formatPageRanges(hits), part && hits[0] === ranges[0]?.from ? part : void 0);
+        if (asked.has(args2.join(" "))) throw fail(`trove named the same next range twice (${spec})`);
+        continue;
+      }
+    }
+    if (probe2) {
+      probe2 = false;
+      const rest = Array.from({ length: pageCount }, (_, index) => index + 1).filter((page) => !got.has(page));
+      if (rest.length) {
+        args2 = read(formatPageRanges(rest));
+        continue;
+      }
+    }
+    break;
+  }
+  const expected = wanted === "all" ? Array.from({ length: pageCount }, (_, index) => index + 1) : [...new Set(wanted)].filter((page) => page <= pageCount).sort((a, b) => a - b);
+  const missing = expected.filter((page) => {
+    const have = got.get(page);
+    return !have || have.part < have.parts;
+  });
+  if (missing.length) throw fail(`only ${expected.length - missing.length} of ${expected.length} pages arrived complete (missing ${formatPageRanges(missing)})`);
+  return { pages: expected.map((page) => ({ page, text: got.get(page)?.text ?? "" })), pageCount, version, title };
+}
+
 // src/library/backends.ts
 var limits = thresholds_default.library;
-var NEXT_LINE = /Next: trove items read (\S+) --pages (\S+?)(?: --part (\d+))?\s*$/u;
-var NEXT_MARK = /Next: trove items read\b/u;
-var PAGE_SPEC = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/u;
-function parsePageSpec2(spec) {
-  if (!PAGE_SPEC.test(spec)) return void 0;
-  const ranges = spec.split(",").map((part) => {
-    const [a, b] = part.split("-").map(Number);
-    return { from: a, to: b ?? a };
-  });
-  return ranges.every((range) => range.from <= range.to) ? ranges : void 0;
-}
-var FIRST_BANNER = /^[─—-]{2}\s*Page\s+\d+\s*[─—-]{2}\s*$/mu;
-var MAX_READ_CALLS = 200;
 function spokenTime(ms2) {
   const seconds = Math.max(1, Math.round(ms2 / 1e3));
   const [count2, unit] = seconds >= 120 ? [Math.round(seconds / 60), "minute"] : [seconds, "second"];
@@ -23221,7 +23297,7 @@ function asRecord(value) {
 function text(value) {
   return typeof value === "string" ? value : "";
 }
-function whole(value) {
+function whole2(value) {
   return typeof value === "number" && Number.isInteger(value) ? value : null;
 }
 function titleFromToc(toc) {
@@ -23255,17 +23331,17 @@ var TroveBackend = class {
     const raw = asRecord(parseJson(await this.run(["items", "list", ...shelf ? ["--shelf", shelf] : [], "--json"]), "trove items list"));
     const items = Array.isArray(raw?.items) ? raw.items : [];
     return items.flatMap((item) => {
-      const record = asRecord(item);
-      return record && text(record.id) ? [{ id: text(record.id), title: text(record.title), author: text(record.author), pageCount: whole(record.pageCount) }] : [];
+      const record2 = asRecord(item);
+      return record2 && text(record2.id) ? [{ id: text(record2.id), title: text(record2.title), author: text(record2.author), pageCount: whole2(record2.pageCount) }] : [];
     });
   }
   async toc(book) {
     const raw = asRecord(parseJson(await this.run(["items", "toc", book, "--json"]), "trove items toc"));
     const first = Array.isArray(raw?.items) ? asRecord(raw.items[0]) : void 0;
     const entries = (Array.isArray(first?.toc) ? first.toc : []).flatMap((entry) => {
-      const record = asRecord(entry);
-      const page = whole(record?.page);
-      return record && page !== null ? [{ title: text(record.title), page, endPage: null, level: whole(record.level) ?? 1 }] : [];
+      const record2 = asRecord(entry);
+      const page = whole2(record2?.page);
+      return record2 && page !== null ? [{ title: text(record2.title), page, endPage: null, level: whole2(record2.level) ?? 1 }] : [];
     });
     return { title: text(first?.title) || await this.title(book), toc: entries };
   }
@@ -23276,11 +23352,7 @@ var TroveBackend = class {
       return void 0;
     }
   }
-  /**
-   * One read, or as many as the book needs: Trove stops a read at about 20,000 bytes (and a book the reader cannot edit at 50 pages) and
-   * names the rest on its last line (`Stopped after page N ... Next: trove items read <id> --pages A-B [--part K]`). That line is
-   * followed here, so a whole-book read and a page range both return every page asked for.
-   */
+  /** A whole book or a page list, over as many calls as Trove needs (see trove-read.ts), all within one time limit. */
   async read(book, pages) {
     const timeoutMs = pages === "all" ? this.options.readAllTimeoutMs ?? this.options.timeoutMs : this.options.timeoutMs;
     const totalMs = pages === "all" ? this.options.readAllTotalMs ?? Math.max(limits.timeoutMs.readAllTotal, timeoutMs) : this.options.readTotalMs ?? Math.max(limits.timeoutMs.readTotal, timeoutMs);
@@ -23289,64 +23361,22 @@ var TroveBackend = class {
       "timeout",
       `ERROR library: reading ${book} from Trove took too long: gave up after ${spokenTime(performance.now() - started)} and ${calls} trove call${calls === 1 ? "" : "s"}, so nothing is returned rather than only part of it`
     );
-    const wanted = pages === "all" ? void 0 : new Set(pages);
-    const lastWanted = pages === "all" ? Infinity : Math.max(...pages);
-    let args2 = pages === "all" ? ["items", "read", `${book}:all`] : ["items", "read", book, "--pages", formatPageRanges(pages)];
-    const seen = /* @__PURE__ */ new Set();
-    const raws = [];
-    const merged = [];
-    let first;
-    for (let call = 0; ; call += 1) {
-      if (call >= MAX_READ_CALLS) throw new LibraryError("too_large", `ERROR library: reading ${book} needed more than ${MAX_READ_CALLS} trove calls`);
-      seen.add(args2.join(" "));
+    const steps = troveRead(book, pages);
+    let step = steps.next();
+    for (let call = 0; !step.done; call += 1) {
       const left = totalMs - (performance.now() - started);
       if (left <= 0) throw tooLong(call);
       let raw;
       try {
-        raw = await this.run(args2, Math.min(timeoutMs, Math.ceil(left)));
+        raw = await this.run(step.value, Math.min(timeoutMs, Math.ceil(left)));
       } catch (error) {
         if (left < timeoutMs && error instanceof LibraryError && error.code === "timeout") throw tooLong(call + 1);
         throw error;
       }
-      const lines = raw.replace(/\s+$/u, "").split("\n");
-      const lastLine = lines[lines.length - 1] ?? "";
-      const next = lastLine.match(NEXT_LINE);
-      if (!next && NEXT_MARK.test(lastLine)) throw new LibraryError("parse", `ERROR library: could not read the next page range trove named while reading ${book}: ${lastLine.trim()}`);
-      if (next) {
-        lines.pop();
-        raw = `${lines.join("\n")}
-`;
-      }
-      const parsed = parseBanners(raw);
-      first ??= parsed;
-      raws.push(call === 0 ? raw : raw.slice(Math.max(0, raw.search(FIRST_BANNER))));
-      for (const page of parsed.pages) {
-        const last = merged[merged.length - 1];
-        if (last && last.page === page.page) last.text = `${last.text}
-${page.text}`;
-        else merged.push({ ...page });
-      }
-      if (!next) break;
-      if (next[1] !== book) throw new LibraryError("parse", `ERROR library: trove continued with another book (${next[1]}) while reading ${book}; stopped instead of returning a partial read`);
-      const ranges = parsePageSpec2(next[2]);
-      if (!ranges) throw new LibraryError("parse", `ERROR library: could not read the next page range trove named (${next[2]}) while reading ${book}`);
-      const specFirst = ranges[0].from;
-      let nextPages;
-      let firstPage;
-      if (wanted) {
-        const hit = [];
-        for (const range of ranges) for (let page = range.from; page <= Math.min(range.to, lastWanted); page += 1) if (wanted.has(page) && !hit.includes(page)) hit.push(page);
-        if (hit.length === 0) break;
-        nextPages = formatPageRanges(hit);
-        firstPage = Math.min(...hit);
-      } else {
-        nextPages = ranges.map((range) => range.from === range.to ? String(range.from) : `${range.from}-${range.to}`).join(",");
-        firstPage = specFirst;
-      }
-      args2 = ["items", "read", book, "--pages", nextPages, ...next[3] && firstPage === specFirst ? ["--part", next[3]] : []];
-      if (seen.has(args2.join(" "))) throw new LibraryError("parse", `ERROR library: trove named the same next range twice (${nextPages}) while reading ${book}; stopped instead of looping`);
+      step = steps.next(raw);
     }
-    return { pages: wanted ? merged.filter((page) => wanted.has(page.page)) : merged, raw: raws.join(""), title: first?.header[0], pageCount: first?.pageCount ?? null };
+    const { pages: got, title, pageCount } = step.value;
+    return { pages: got.map((page) => ({ page: page.page, text: page.text.replace(/\s+$/u, "") })), title: title || void 0, pageCount };
   }
 };
 var PageIndexBackend = class {
@@ -23365,8 +23395,8 @@ var PageIndexBackend = class {
     const raw = asRecord(parseJson(await this.run(["catalog"]), "pilib catalog")) ?? {};
     const map = /* @__PURE__ */ new Map();
     for (const [id, value] of Object.entries(raw)) {
-      const record = asRecord(value);
-      if (record) map.set(id, { title: text(record.title), author: text(record.author), n_pages: whole(record.n_pages) });
+      const record2 = asRecord(value);
+      if (record2) map.set(id, { title: text(record2.title), author: text(record2.author), n_pages: whole2(record2.n_pages) });
     }
     this.catalogCache = map;
     return map;
@@ -23379,7 +23409,7 @@ var PageIndexBackend = class {
       const raw = asRecord(parseJson(await this.run(["meta", book]), "pilib meta"));
       if (raw) {
         const pagemap = Array.isArray(raw.pagemap) && raw.pagemap.every((n) => Number.isInteger(n)) ? raw.pagemap : null;
-        meta = { book_id: text(raw.book_id) || book, title: text(raw.title), n_pages: whole(raw.n_pages), origin: asRecord(raw.origin) ?? {}, trove_id: text(raw.trove_id) || null, pagemap };
+        meta = { book_id: text(raw.book_id) || book, title: text(raw.title), n_pages: whole2(raw.n_pages), origin: asRecord(raw.origin) ?? {}, trove_id: text(raw.trove_id) || null, pagemap };
       }
     } catch (error) {
       if (error instanceof LibraryError && (error.code === "timeout" || error.code === "spawn")) throw error;
@@ -23396,10 +23426,10 @@ var PageIndexBackend = class {
     const walk = (nodes, level) => {
       if (!Array.isArray(nodes)) return;
       for (const node of nodes) {
-        const record = asRecord(node);
-        const start = whole(record?.start_index);
-        if (record && start !== null) entries.push({ title: text(record.title), page: start, endPage: whole(record.end_index), level });
-        walk(record?.nodes, level + 1);
+        const record2 = asRecord(node);
+        const start = whole2(record2?.start_index);
+        if (record2 && start !== null) entries.push({ title: text(record2.title), page: start, endPage: whole2(record2.end_index), level });
+        walk(record2?.nodes, level + 1);
       }
     };
     walk(raw?.structure, 1);
@@ -23421,9 +23451,9 @@ var PageIndexBackend = class {
         if (!list) throw new LibraryError("parse", "ERROR library: pilib read --json returned no pages");
         this.jsonRead = true;
         return { pages: list.flatMap((entry) => {
-          const record = asRecord(entry);
-          const page = whole(record?.page);
-          return record && page !== null ? [{ page, text: text(record.content) }] : [];
+          const record2 = asRecord(entry);
+          const page = whole2(record2?.page);
+          return record2 && page !== null ? [{ page, text: text(record2.content) }] : [];
         }) };
       } catch (error) {
         const old = error instanceof LibraryError && error.code === "exit" && /unrecognized arguments/iu.test(error.stderr);
@@ -41836,7 +41866,7 @@ var Budget = class {
     const pipeline2 = pipelineFor(step);
     const persisted = CUMULATIVE.includes(pipeline2);
     const id = randomUUID();
-    const record = (amount) => {
+    const record2 = (amount) => {
       this.held.set(id, amount);
       if (persisted) appendLine(join2(runDir(this.runId), "charges.jsonl"), { id, pipeline: pipeline2, usd: amount });
     };
@@ -41847,13 +41877,13 @@ var Budget = class {
       if (cap !== void 0 && spent + usd3 > cap + 1e-9) {
         throw new AwError("CAP_REACHED", step, `dollar limit budget.${pipeline2}.maxUsd = $${cap} reached for run ${this.runId}: $${spent.toFixed(4)} already spent or set aside, this request may cost up to $${usd3.toFixed(4)}. To raise the limit (the author's decision), set AW_MAX_USD=<dollars> for this command`);
       }
-      record(usd3);
+      record2(usd3);
     };
     if (persisted) withRunLock(this.runId, take);
     else take();
     return { usd: usd3, settle: (actualUsd) => {
-      if (persisted) withRunLock(this.runId, () => record(actualUsd));
-      else record(actualUsd);
+      if (persisted) withRunLock(this.runId, () => record2(actualUsd));
+      else record2(actualUsd);
     } };
   }
   /** Refuse a request before it is sent once the answers so far are over the token limit. */
@@ -41921,6 +41951,11 @@ async function maxInputTokens(req, model, key) {
   const bytes = sent.reduce((sum3, text4) => sum3 + Buffer.byteLength(text4, "utf8"), 0);
   const counted = sent.length ? await countInTime({ model, key, texts: sent }) : void 0;
   return requestOverheadTokens + images + (counted && counted > 0 ? Math.min(bytes, Math.ceil(counted * countMargin)) : bytes);
+}
+async function fitsInput(req, limit) {
+  const bytes = [req.system, JSON.stringify(req.responseSchema ?? ""), ...req.parts.filter((part) => typeof part === "string")].reduce((sum3, text4) => sum3 + Buffer.byteLength(text4, "utf8"), 0);
+  if (thresholds_default.reservation.requestOverheadTokens + bytes <= limit) return true;
+  return await maxInputTokens({ ...req, runId: "" }, routeFor(req.step).model, (process.env.GOOGLE_API_KEY ?? "").trim()) <= limit;
 }
 var pending = /* @__PURE__ */ new Map();
 async function reserveInTurn(budget, usd3, runId2, step) {
@@ -42025,9 +42060,9 @@ function matchesSchema(value, schema3) {
   if (rule.enum && !rule.enum.some((entry) => JSON.stringify(entry) === JSON.stringify(value))) return false;
   if (rule.type === "object") {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-    const record = value;
-    if (rule.required?.some((key) => !(key in record))) return false;
-    return Object.entries(rule.properties ?? {}).every(([key, child]) => !(key in record) || matchesSchema(record[key], child));
+    const record2 = value;
+    if (rule.required?.some((key) => !(key in record2))) return false;
+    return Object.entries(rule.properties ?? {}).every(([key, child]) => !(key in record2) || matchesSchema(record2[key], child));
   }
   if (rule.type === "array") return Array.isArray(value);
   if (rule.type === "string") return typeof value === "string";
@@ -42556,8 +42591,8 @@ ${all.length} changes found; ${all.filter((change) => change.status === "refuted
 }
 
 // src/evidence.ts
-import { createHash as createHash4 } from "node:crypto";
-import { appendFileSync as appendFileSync3, existsSync as existsSync8, mkdirSync as mkdirSync4, readFileSync as readFileSync8, readdirSync as readdirSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
+import { appendFileSync as appendFileSync3, copyFileSync, existsSync as existsSync8, mkdirSync as mkdirSync4, readFileSync as readFileSync8, readdirSync as readdirSync2, renameSync as renameSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join11 } from "node:path";
 
 // src/sefaria.ts
@@ -42566,11 +42601,11 @@ async function fetchSefaria(reference) {
   if (!response.ok) throw new Error(`ERROR sefaria.fetch: HTTP ${response.status}`);
   const payload = await response.json();
   if (typeof payload !== "object" || payload === null) throw new Error("ERROR sefaria.fetch: invalid response");
-  const record = payload;
+  const record2 = payload;
   const flatten2 = (value) => Array.isArray(value) ? value.flatMap(flatten2) : typeof value === "string" ? [value] : [];
-  const text4 = flatten2(record.he).join("\n");
+  const text4 = flatten2(record2.he).join("\n");
   if (!text4) throw new Error("ERROR sefaria.fetch: missing Hebrew text");
-  return { title: typeof record.ref === "string" ? record.ref : reference, author: "", text: text4 };
+  return { title: typeof record2.ref === "string" ? record2.ref : reference, author: "", text: text4 };
 }
 
 // src/library/adapter.ts
@@ -47024,7 +47059,7 @@ async function runInstall(options) {
     const degraded = chosen.tier === "structure" && health.tier !== "structure";
     if (degraded) warnings.push(`The full helper could not start (${health.weasyprint ? "PageIndex did not load" : "the PDF library WeasyPrint did not load"}), so the basic helper is ready and books with no table of contents are not covered yet.${system?.macos && process.platform === "darwin" ? ` On a Mac, run: ${system.macos}, then run this install again.` : system?.debian_ubuntu && process.platform === "linux" ? ` On Linux, run: ${system.debian_ubuntu}, then run this install again.` : " Install the pango system library, then run this install again."}`);
     const real = await probePython(paths.python, env);
-    const record = {
+    const record2 = {
       schema: 1,
       tier: health.tier === "structure" ? "structure" : "core",
       requested_tier: chosen.tier,
@@ -47035,10 +47070,10 @@ async function runInstall(options) {
       litellm: health.litellm,
       installed_at: (options.now ?? (() => /* @__PURE__ */ new Date()))().toISOString()
     };
-    if (degraded) record.requirements_sha256 = pinned.tiers.core.requirements_sha256;
-    await writeAtomic(paths.installed, `${JSON.stringify(record, null, 2)}
+    if (degraded) record2.requirements_sha256 = pinned.tiers.core.requirements_sha256;
+    await writeAtomic(paths.installed, `${JSON.stringify(record2, null, 2)}
 `);
-    return { ok: true, action: "installed", ...plan2, rebuild_venv: rebuild !== null, rebuild_reason: rebuild, tier: record.tier, degraded, pilib_version: record.pilib_version, litellm: record.litellm ?? null, installed_at: record.installed_at, warnings };
+    return { ok: true, action: "installed", ...plan2, rebuild_venv: rebuild !== null, rebuild_reason: rebuild, tier: record2.tier, degraded, pilib_version: record2.pilib_version, litellm: record2.litellm ?? null, installed_at: record2.installed_at, warnings };
   } catch (error) {
     await abandon();
     throw error;
@@ -47739,8 +47774,8 @@ function pidAlive(pid) {
 async function readToken(file) {
   try {
     const parsed = JSON.parse(await readFile3(file, "utf8"));
-    const record = typeof parsed === "object" && parsed !== null ? parsed : {};
-    return typeof record.pid === "number" && typeof record.nonce === "string" ? { pid: record.pid, nonce: record.nonce, ts: String(record.ts ?? "") } : null;
+    const record2 = typeof parsed === "object" && parsed !== null ? parsed : {};
+    return typeof record2.pid === "number" && typeof record2.nonce === "string" ? { pid: record2.pid, nonce: record2.nonce, ts: String(record2.ts ?? "") } : null;
   } catch {
     return null;
   }
@@ -48006,10 +48041,10 @@ function loadShelf(path2) {
     throw bad(error instanceof SyntaxError ? "is not valid JSON" : "cannot be read");
   }
   const strings = (value) => Array.isArray(value) && value.every((entry) => typeof entry === "string");
-  const record = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : void 0;
-  if (!Array.isArray(raw) && !record) throw bad('must be a list of book ids or an object with "books" and/or "map"');
-  const books = Array.isArray(raw) ? raw : record?.books;
-  const mapRaw = record?.map;
+  const record2 = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : void 0;
+  if (!Array.isArray(raw) && !record2) throw bad('must be a list of book ids or an object with "books" and/or "map"');
+  const books = Array.isArray(raw) ? raw : record2?.books;
+  const mapRaw = record2?.map;
   if (books !== void 0 && !strings(books)) throw bad('has a "books" list that is not a list of book id strings');
   if (mapRaw !== void 0 && (typeof mapRaw !== "object" || mapRaw === null || Array.isArray(mapRaw))) throw bad('has a "map" that is not an object');
   if (books === void 0 && mapRaw === void 0) throw bad('has neither "books" nor "map"');
@@ -48300,11 +48335,11 @@ var Library = class _Library {
       const printed = parsePageSpec(request.printed);
       if (printed === "all") throw new LibraryError("usage", "ERROR library: --printed needs page numbers, not all");
       printedPages = printed;
-      const record = findSource(this.project, request.source);
+      const record2 = findSource(this.project, request.source);
       try {
-        wanted = printedToTrove(printed, record?.pageMap, this.project);
+        wanted = printedToTrove(printed, record2?.pageMap, this.project);
       } catch (error) {
-        if (error instanceof LibraryError && error.code === "page_map") throw new LibraryError("usage", `${error.message}${record?.warning ? ` (${record.warning})` : ""}`);
+        if (error instanceof LibraryError && error.code === "page_map") throw new LibraryError("usage", `${error.message}${record2?.warning ? ` (${record2.warning})` : ""}`);
         throw error;
       }
     } else throw new LibraryError("usage", "ERROR library read: give --pages A-B, --printed A-B or all");
@@ -48363,8 +48398,7 @@ var Library = class _Library {
         pages: canonical.map((page) => ({ trove_page: page.page, text: page.text, route_pages: page.routePages })),
         missing_pages: missing,
         latency_ms: latencyMs,
-        chars,
-        ...raw.raw !== void 0 && routePages.kind === "identity" ? { raw: raw.raw } : {}
+        chars
       };
       await handle.settle();
       return output;
@@ -48420,6 +48454,7 @@ var evidence_schema_default = {
   type: "object",
   required: ["sources", "passages"],
   properties: {
+    readVersion: { type: "integer", description: "The version of the source reader that built this file." },
     incomplete: {
       type: "object",
       description: "Present only when the dollar limit stopped the build: these sources have no new passages yet.",
@@ -48467,6 +48502,7 @@ var evidence_schema_default = {
 };
 
 // src/evidence.ts
+var READ_VERSION = 2;
 var sourceCache = /* @__PURE__ */ new Map();
 var prompt2 = (min, max, isCore) => [
   "Extract evidence passages from the supplied source for the author thesis. Use only the supplied author intent and source text.",
@@ -48486,7 +48522,7 @@ function normalize(value) {
   return value.normalize("NFC").replace(/\s+/gu, " ").trim();
 }
 function cacheKeyFor(route, id) {
-  return route === "trove" ? id : `${route}~${id}`;
+  return `${route === "trove" ? id : `${route}~${id}`}~r${READ_VERSION}`;
 }
 function cachePath(id, text4) {
   const digest = createHash4("sha256").update(text4).digest("hex");
@@ -48513,7 +48549,6 @@ function ckMetadata(text4) {
 }
 async function fetchViaLibrary(library, id, runId2) {
   const output = await library.read({ source: id, all: true, op: "get", run: runId2 });
-  if (output.raw !== void 0) return output.raw;
   const body = output.pages.map((page) => `\u2500\u2500 Page ${page.trove_page} \u2500\u2500
 ${page.text}`).join("\n\n");
   return output.title ? `**${output.title}**
@@ -48529,27 +48564,41 @@ async function titleViaLibrary(library, id) {
     return void 0;
   }
 }
+var BANNER_LINE = /^── Page \d+ ──$/u;
+function extractionRequest(sourceId, text4, intent, isCore) {
+  const target = thresholds_default.evidence.passagesPerSource[isCore ? "core" : "other"];
+  return { step: "evidence.extract", system: prompt2(target.min, target.max, isCore), parts: [`Author intent (thesis and must-use passages):
+${intent}`, `Source ${sourceId}:
+${text4}`], responseSchema: extractionSchema };
+}
+async function splitForInput(text4, fits) {
+  if (await fits(text4)) return [text4];
+  const halves = async (units, banner) => {
+    const joined = `${banner}${units.join("")}`;
+    if (await fits(joined)) return [joined];
+    if (units.length > 1) {
+      const middle = Math.ceil(units.length / 2);
+      return [...await halves(units.slice(0, middle), banner), ...await halves(units.slice(middle), banner)];
+    }
+    const lines = (units[0] ?? "").split(/(?<=\n)/u);
+    const head = BANNER_LINE.test((lines[0] ?? "").trimEnd()) ? lines.shift() ?? "" : "";
+    if (lines.length < 2 && !head) throw new AwError("ERROR", "evidence.extract", "one line of a source is over the input limit (evidence.maxInputTokens in thresholds.json)");
+    return halves(lines, `${banner}${head}`);
+  };
+  return halves(text4.split(/(?=^── Page \d+ ──$)/mu), "");
+}
 async function extract(sourceId, text4, intent, runId2, isCore = false) {
   if (stubState.value?.extract) return stubState.value.extract(sourceId, text4, intent, runId2);
-  const target = thresholds_default.evidence.passagesPerSource[isCore ? "core" : "other"];
-  const result = await callGemini({
-    step: "evidence.extract",
-    runId: runId2,
-    system: prompt2(target.min, target.max, isCore),
-    parts: [`Author intent (thesis and must-use passages):
-${intent}`, `Source ${sourceId}:
-${text4}`],
-    responseSchema: extractionSchema
-  });
+  const result = await callGemini({ ...extractionRequest(sourceId, text4, intent, isCore), runId: runId2 });
   if (typeof result.json !== "object" || result.json === null || !Array.isArray(result.json.passages)) {
     throw new Error("ERROR evidence.extract: missing passages");
   }
   return { passages: result.json.passages };
 }
-function event(runId2, record, reason) {
+function event(runId2, record2, reason) {
   const path2 = join11(projectDir(), ".academic-helper", "runs", runId2, "events.jsonl");
   mkdirSync4(join11(projectDir(), ".academic-helper", "runs", runId2), { recursive: true });
-  appendFileSync3(path2, `${JSON.stringify({ type: "evidence.quote_dropped", passageId: record.id, sourceId: record.sourceId, reason })}
+  appendFileSync3(path2, `${JSON.stringify({ type: "evidence.quote_dropped", passageId: record2.id, sourceId: record2.sourceId, reason })}
 `, "utf8");
 }
 async function buildEvidence(options) {
@@ -48600,29 +48649,35 @@ async function buildEvidence(options) {
     }
   }
   const paid = new Set(previous?.incomplete?.done ?? []);
-  const hashOf = (source) => createHash4("sha256").update(JSON.stringify([source.id, source.text, intent, source.isCoreText])).digest("hex");
+  const hashOf = (source, text4) => createHash4("sha256").update(JSON.stringify([source.id, text4, intent, source.isCoreText])).digest("hex");
   const done = [...paid];
-  const missing = [];
+  const missing = /* @__PURE__ */ new Set();
   let limit = "";
+  const jobs = [];
+  for (const source of fetched) {
+    const fits = (piece) => fitsInput(extractionRequest(source.id, piece, intent, source.isCoreText), thresholds_default.evidence.maxInputTokens);
+    for (const text4 of await splitForInput(source.text, fits)) jobs.push({ source, text: text4 });
+  }
   const extracted = [];
   let next = 0;
   const concurrency = routeFor("evidence.extract").concurrency;
   if (concurrency < 1) throw new Error("ERROR evidence.extract: configured concurrency must be positive");
-  await Promise.all(Array.from({ length: Math.min(concurrency, fetched.length) }, async () => {
-    while (next < fetched.length) {
+  await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
+    while (next < jobs.length) {
       const index = next;
       next += 1;
-      const source = fetched[index];
-      if (!source) continue;
-      const hash = hashOf(source);
+      const job = jobs[index];
+      if (!job) continue;
+      const { source, text: text4 } = job;
+      const hash = hashOf(source, text4);
       if (paid.has(hash)) continue;
       try {
-        extracted[index] = { source, result: await extract(source.id, source.text, intent, options.runId, source.isCoreText) };
+        extracted[index] = { source, result: await extract(source.id, text4, intent, options.runId, source.isCoreText) };
         done.push(hash);
       } catch (error) {
         if (!(error instanceof AwError && error.code === "CAP_REACHED")) throw error;
         limit = error.message;
-        missing.push(source.id);
+        missing.add(source.id);
       }
     }
   }));
@@ -48652,17 +48707,20 @@ async function buildEvidence(options) {
     } catch {
     }
   }
-  const output = { sources, passages };
-  if (missing.length) {
-    const note = `The evidence is incomplete: no passages were extracted from ${missing.join(", ")}${limit ? ` (${limit})` : ""}. Run the command again to extract them; the sources already done are not sent again.`;
-    output.incomplete = { note, missing, done };
+  const output = { readVersion: READ_VERSION, sources, passages };
+  if (missing.size) {
+    const note = `The evidence is incomplete: extraction did not finish for ${[...missing].join(", ")}${limit ? ` (${limit})` : ""}. Run the command again to extract them; the sources already done are not sent again.`;
+    output.incomplete = { note, missing: [...missing], done };
     process.stderr.write(`${note}
 `);
   }
   const target = join11(projectDir(), ".academic-helper", "evidence.json");
   mkdirSync4(join11(projectDir(), ".academic-helper"), { recursive: true });
-  writeFileSync3(target, `${JSON.stringify(output, null, 2)}
+  const temporary = `${target}.${randomUUID2()}.tmp`;
+  writeFileSync3(temporary, `${JSON.stringify(output, null, 2)}
 `, "utf8");
+  if (previous && !previous.incomplete) copyFileSync(target, join11(projectDir(), ".academic-helper", "evidence.previous.json"));
+  renameSync2(temporary, target);
   appendLedger({ run_id: options.runId, step: "evidence.build", provider: "code", model: "code", input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, exit: output.incomplete ? "CAP_REACHED" : "OK", same_family: false });
   return output;
 }
@@ -48764,16 +48822,10 @@ async function voiceMoves(runId2) {
   return rules;
 }
 function readTroveItem(id, run) {
-  let text4 = "";
-  let args2 = ["items", "get", id, "--json", "--no-session"];
-  for (let guard = 0; guard < 500; guard++) {
-    const item = JSON.parse(run(args2)).items?.[0];
-    for (const page of item?.pages ?? []) text4 += page.content ?? "";
-    const next = item?.next;
-    if (!next?.pages) return text4;
-    args2 = ["items", "get", `${id}:${next.pages.split(/[,-]/)[0]}`, "--part", String(next.part ?? 1), "--json", "--no-session"];
-  }
-  throw new AwError("ERROR", "voice.pull", "Trove item has too many parts to read");
+  const steps = troveRead(id, "all", ["--no-session"]);
+  let step = steps.next();
+  while (!step.done) step = steps.next(run(step.value));
+  return step.value.pages.map((page) => page.text).join("");
 }
 function voiceSync(direction) {
   const dir = store();
@@ -49199,9 +49251,9 @@ function quoteIndex() {
   }
 }
 function substituteQuotes(text4, quotes) {
-  return text4.replace(/⟦Q:([^⟧\s]+)⟧([.,;:]?)/gu, (whole3, id, after) => {
+  return text4.replace(/⟦Q:([^⟧\s]+)⟧([.,;:]?)/gu, (whole4, id, after) => {
     const quote2 = quotes.get(id);
-    if (quote2 === void 0) return whole3;
+    if (quote2 === void 0) return whole4;
     const body = after ? quote2.replace(/[.,;:]+\s*$/u, "") : quote2;
     return (/[\u0590-\u05FF]/u.test(body) ? `"${body}"` : `\u201C${body}\u201D`) + after;
   });
@@ -49293,7 +49345,7 @@ async function draftUnits(outline, options) {
     const raw = await generate(unit, predecessors);
     const quotes = quoteIndex();
     const text4 = renderFootnotes(substituteQuotes(raw, quotes), footnoteMeta());
-    const modelQuotesText = raw.replace(/⟦Q:([^⟧\s]+)⟧/gu, (whole3, id) => quotes.has(id) ? "\u27E8quote\u27E9" : whole3);
+    const modelQuotesText = raw.replace(/⟦Q:([^⟧\s]+)⟧/gu, (whole4, id) => quotes.has(id) ? "\u27E8quote\u27E9" : whole4);
     draftedText.set(unit.id, text4);
     writeDraft(unit.id, text4);
     drafted.push(unit.id);
@@ -50992,7 +51044,7 @@ function indexOutput(indexer, outcome, request) {
 
 // src/library/backfill.ts
 var limits6 = thresholds_default.library;
-var whole2 = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+var whole3 = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 async function listTrove(indexer, selector) {
   const env = childEnv(indexer.env, { kind: "trove" });
   const timeoutMs = limits6.timeoutMs.readAll;
@@ -51007,8 +51059,8 @@ async function listTrove(indexer, selector) {
   }
   const items = Array.isArray(parsed?.items) ? parsed.items : [];
   return items.flatMap((item) => {
-    const record = typeof item === "object" && item !== null ? item : {};
-    return typeof record.id === "string" && PLAIN_ID.test(record.id) ? [{ id: record.id, title: typeof record.title === "string" ? record.title : "", pages: whole2(record.pageCount) }] : [];
+    const record2 = typeof item === "object" && item !== null ? item : {};
+    return typeof record2.id === "string" && PLAIN_ID.test(record2.id) ? [{ id: record2.id, title: typeof record2.title === "string" ? record2.title : "", pages: whole3(record2.pageCount) }] : [];
   });
 }
 async function candidates(indexer, request) {
@@ -51035,8 +51087,8 @@ async function alreadyIndexed(indexer, book) {
   const meta = await pilibJson(indexer, ["meta", book.id]);
   const origin = (typeof meta?.origin === "object" && meta.origin !== null ? meta.origin : {}).trove;
   if (!origin) return false;
-  const pages = whole2(origin.trove_pages);
-  const entries = whole2(origin.toc_entries);
+  const pages = whole3(origin.trove_pages);
+  const entries = whole3(origin.toc_entries);
   return pages !== null && entries !== null && entries === book.tocEntries && (book.pages === null || book.pages === pages);
 }
 async function plan(indexer, request) {
@@ -51109,9 +51161,9 @@ async function runBackfill(indexer, request) {
     try {
       const outcome = await indexBook(indexer, one);
       const result = outcome.result;
-      calls += whole2(result.calls) ?? 0;
-      promptTokens += whole2(result.prompt_tokens) ?? 0;
-      completionTokens += whole2(result.completion_tokens) ?? 0;
+      calls += whole3(result.calls) ?? 0;
+      promptTokens += whole3(result.prompt_tokens) ?? 0;
+      completionTokens += whole3(result.completion_tokens) ?? 0;
       if (typeof result.cost_usd === "number") {
         cost += result.cost_usd;
         costKnown = true;
@@ -52385,10 +52437,10 @@ function surnamesOf(author) {
     return out;
   }
   if (typeof author === "object" && author !== null) {
-    const record = author;
-    const family = textOf(record.family ?? record.surname ?? record.last ?? record.lastName);
+    const record2 = author;
+    const family = textOf(record2.family ?? record2.surname ?? record2.last ?? record2.lastName);
     if (family) add(family);
-    else out.push(...surnamesOf(textOf(record.name ?? record.literal)));
+    else out.push(...surnamesOf(textOf(record2.name ?? record2.literal)));
     return out;
   }
   const text4 = textOf(author).trim();
@@ -53451,8 +53503,8 @@ import { join as join25 } from "node:path";
 var limits7 = thresholds_default.library;
 var LOCATE_STEP = "library.eval.locate";
 var INDEX_STEP2 = "library.index";
-function rate2(part, whole3) {
-  return whole3 === 0 ? null : Math.round(part / whole3 * 1e3) / 1e3;
+function rate2(part, whole4) {
+  return whole4 === 0 ? null : Math.round(part / whole4 * 1e3) / 1e3;
 }
 function percentile(values, p) {
   if (values.length === 0) return null;

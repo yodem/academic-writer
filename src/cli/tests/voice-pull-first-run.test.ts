@@ -18,8 +18,8 @@ test('voice pull on an empty data dir writes the Trove store instead of failing 
   // Serve the store the way the Trove CLI does for a page over 20,000 bytes: in JSON parts linked by `next`.
   const body = JSON.stringify(remote, null, 2);
   const half = Math.floor(body.length / 2);
-  writeFileSync(join(root, 'part1.json'), JSON.stringify({ items: [{ pages: [{ pageNum: 1, part: 1, parts: 2, content: body.slice(0, half) }], next: { pages: '1', part: 2 } }] }));
-  writeFileSync(join(root, 'part2.json'), JSON.stringify({ items: [{ pages: [{ pageNum: 1, part: 2, parts: 2, content: body.slice(half) }], next: null }] }));
+  writeFileSync(join(root, 'part1.json'), JSON.stringify({ items: [{ pageCount: 1, pages: [{ pageNum: 1, part: 1, parts: 2, content: body.slice(0, half) }], next: { pages: '1', part: 2 } }] }));
+  writeFileSync(join(root, 'part2.json'), JSON.stringify({ items: [{ pageCount: 1, pages: [{ pageNum: 1, part: 2, parts: 2, content: body.slice(half) }], next: null }] }));
   writeFileSync(join(bin, 'trove'), `#!/bin/sh\nif [ "$2" = "list" ]; then echo '{"items":[{"id":"abc","title":"Voice Store — tester"}]}'; exit 0; fi\ncase "$*" in *"--part 2"*) cat ${JSON.stringify(join(root, 'part2.json'))};; *) cat ${JSON.stringify(join(root, 'part1.json'))};; esac\n`);
   chmodSync(join(bin, 'trove'), 0o755);
   const data = join(root, 'data');

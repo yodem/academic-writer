@@ -143,6 +143,11 @@ elif args[:2] == ["items", "read"] and len(args) >= 3:
             low, _, high = part.partition("-")
             ids += range(int(low), int(high or low) + 1)
         by_number = {p["pageNum"]: p["content"] for p in book["pages"]}
+        if "--json" in args:
+            pages = [{"pageNum": n, "content": by_number[n], "part": 1, "parts": 1} for n in ids if n in by_number]
+            print(json.dumps({"items": [{"id": book_id, "title": book["title"], "version": 1, "pageCount": len(by_number), "pages": pages,
+                                         "next": None, "truncated": False}]}, ensure_ascii=False))
+            sys.exit(0)
         sys.stdout.write(book["title"] + "\\n" + book_id + " | " + str(len(by_number)) + " pages\\n"
                          + "".join("\\u2500\\u2500 Page %d \\u2500\\u2500\\n%s\\n" % (n, by_number[n]) for n in ids if n in by_number))
 else:

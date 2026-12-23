@@ -1,25 +1,11 @@
 import thresholds from '../../../thresholds.json' with { type: 'json' };
 import { runCommand, type CommandScope } from './exec.ts';
 import { formatPageRanges, parseBanners } from './pages.ts';
+import { troveRead } from './trove-read.ts';
 import { LibraryError, type BookInfo, type LibraryBackend, type PageText, type RawRead, type TocEntry, type TocResult } from './types.ts';
 
 export type BackendOptions = { command: string[]; env?: NodeJS.ProcessEnv; timeoutMs: number; /** Timeout of a whole-book read (`all`); defaults to timeoutMs. */ readAllTimeoutMs?: number; /** Limit on all calls of one page read together; default thresholds.json library.timeoutMs.readTotal, never under the per-call limit. */ readTotalMs?: number; /** The same for a whole-book read (`all`); default library.timeoutMs.readAllTotal. */ readAllTotalMs?: number; /** The project folder: the child runs there, not in the caller's directory. */ cwd?: string; /** Commands of one lookup that must stop together (the shadow worker). */ scope?: CommandScope };
 const limits = thresholds.library;
-/** The last line of a read that Trove cut short: where the rest of the pages (or of a page too big for one call) starts. */
-const NEXT_LINE = /Next: trove items read (\S+) --pages (\S+?)(?: --part (\d+))?\s*$/u;
-const NEXT_MARK = /Next: trove items read\b/u;
-/** The trove page grammar: a page, a range A-B, or a comma list mixing both. */
-const PAGE_SPEC = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/u;
-type PageRange = { from: number; to: number };
-function parsePageSpec(spec: string): PageRange[] | undefined {
-  if (!PAGE_SPEC.test(spec)) return undefined;
-  const ranges = spec.split(',').map((part) => { const [a, b] = part.split('-').map(Number) as [number, number | undefined]; return { from: a, to: b ?? a }; });
-  return ranges.every((range) => range.from <= range.to) ? ranges : undefined;
-}
-const FIRST_BANNER = /^[─—-]{2}\s*Page\s+\d+\s*[─—-]{2}\s*$/mu;
-/** A guard on that loop, not a quality gate: a book never needs more than a few dozen calls. */
-const MAX_READ_CALLS = 200;
-
 function spokenTime(ms: number): string {
   const seconds = Math.max(1, Math.round(ms / 1000));
   const [count, unit] = seconds >= 120 ? [Math.round(seconds / 60), 'minute'] : [seconds, 'second'];
@@ -139,11 +125,7 @@ export class TroveBackend implements LibraryBackend {
     try { return titleFromToc(await this.run(['items', 'toc', book])); } catch { return undefined; }
   }
 
-  /**
-   * One read, or as many as the book needs: Trove stops a read at about 20,000 bytes (and a book the reader cannot edit at 50 pages) and
-   * names the rest on its last line (`Stopped after page N ... Next: trove items read <id> --pages A-B [--part K]`). That line is
-   * followed here, so a whole-book read and a page range both return every page asked for.
-   */
+  /** A whole book or a page list, over as many calls as Trove needs (see trove-read.ts), all within one time limit. */
   async read(book: string, pages: number[] | 'all'): Promise<RawRead> {
     const timeoutMs = pages === 'all' ? this.options.readAllTimeoutMs ?? this.options.timeoutMs : this.options.timeoutMs;
     // One limit for all the calls together: each call may be quick enough while the read as a whole never ends.
@@ -153,59 +135,22 @@ export class TroveBackend implements LibraryBackend {
     const started = performance.now();
     const tooLong = (calls: number): LibraryError => new LibraryError('timeout',
       `ERROR library: reading ${book} from Trove took too long: gave up after ${spokenTime(performance.now() - started)} and ${calls} trove call${calls === 1 ? '' : 's'}, so nothing is returned rather than only part of it`);
-    const wanted = pages === 'all' ? undefined : new Set(pages);
-    const lastWanted = pages === 'all' ? Infinity : Math.max(...pages);
-    let args = pages === 'all' ? ['items', 'read', `${book}:all`] : ['items', 'read', book, '--pages', formatPageRanges(pages)];
-    const seen = new Set<string>();
-    const raws: string[] = [];
-    const merged: PageText[] = [];
-    let first: ReturnType<typeof parseBanners> | undefined;
-    for (let call = 0; ; call += 1) {
-      if (call >= MAX_READ_CALLS) throw new LibraryError('too_large', `ERROR library: reading ${book} needed more than ${MAX_READ_CALLS} trove calls`);
-      seen.add(args.join(' '));
+    const steps = troveRead(book, pages);
+    let step = steps.next();
+    for (let call = 0; !step.done; call += 1) {
       const left = totalMs - (performance.now() - started);
       if (left <= 0) throw tooLong(call);
       let raw: string;
-      try { raw = await this.run(args, Math.min(timeoutMs, Math.ceil(left))); }
+      try { raw = await this.run(step.value, Math.min(timeoutMs, Math.ceil(left))); }
       catch (error) {
         // The call got only what was left of the total: running out of that is the total's doing.
         if (left < timeoutMs && error instanceof LibraryError && error.code === 'timeout') throw tooLong(call + 1);
         throw error;
       }
-      const lines = raw.replace(/\s+$/u, '').split('\n');
-      const lastLine = lines[lines.length - 1] ?? '';
-      const next = lastLine.match(NEXT_LINE);
-      if (!next && NEXT_MARK.test(lastLine)) throw new LibraryError('parse', `ERROR library: could not read the next page range trove named while reading ${book}: ${lastLine.trim()}`);
-      if (next) { lines.pop(); raw = `${lines.join('\n')}\n`; }
-      const parsed = parseBanners(raw);
-      first ??= parsed;
-      raws.push(call === 0 ? raw : raw.slice(Math.max(0, raw.search(FIRST_BANNER))));
-      for (const page of parsed.pages) {
-        const last = merged[merged.length - 1];
-        if (last && last.page === page.page) last.text = `${last.text}\n${page.text}`;
-        else merged.push({ ...page });
-      }
-      if (!next) break;
-      if (next[1] !== book) throw new LibraryError('parse', `ERROR library: trove continued with another book (${next[1]}) while reading ${book}; stopped instead of returning a partial read`);
-      const ranges = parsePageSpec(next[2] as string);
-      if (!ranges) throw new LibraryError('parse', `ERROR library: could not read the next page range trove named (${next[2]}) while reading ${book}`);
-      const specFirst = (ranges[0] as PageRange).from;
-      let nextPages: string;
-      let firstPage: number;
-      if (wanted) {
-        const hit: number[] = [];
-        for (const range of ranges) for (let page = range.from; page <= Math.min(range.to, lastWanted); page += 1) if (wanted.has(page) && !hit.includes(page)) hit.push(page);
-        if (hit.length === 0) break;
-        nextPages = formatPageRanges(hit);
-        firstPage = Math.min(...hit);
-      } else {
-        nextPages = ranges.map((range) => range.from === range.to ? String(range.from) : `${range.from}-${range.to}`).join(',');
-        firstPage = specFirst;
-      }
-      args = ['items', 'read', book, '--pages', nextPages, ...(next[3] && firstPage === specFirst ? ['--part', next[3]] : [])];
-      if (seen.has(args.join(' '))) throw new LibraryError('parse', `ERROR library: trove named the same next range twice (${nextPages}) while reading ${book}; stopped instead of looping`);
+      step = steps.next(raw);
     }
-    return { pages: wanted ? merged.filter((page) => wanted.has(page.page)) : merged, raw: raws.join(''), title: first?.header[0], pageCount: first?.pageCount ?? null };
+    const { pages: got, title, pageCount } = step.value;
+    return { pages: got.map((page) => ({ page: page.page, text: page.text.replace(/\s+$/u, '') })), title: title || undefined, pageCount };
   }
 }
 
