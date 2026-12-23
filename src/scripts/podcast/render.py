@@ -3,9 +3,12 @@
 
 Usage: render.py <episode.json> --out <dir> [--backend gemini] [--fallback bluetts|kokoro|edge|none]
                  [--profile path] [--final] [--thresholds path] [--evidence path]
-                 [--keep-audio DIR | --from-audio DIR]
+                 [--keep-audio DIR | --from-audio DIR] [--gemini-tier free|paid [--paid-yes]]
 
-Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments).
+Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments), 3 nothing was sent to Gemini: its key
+tier is not stated, or it is a paid key and the author has not said yes to the price.
+A key's tier cannot be read from the key, so a Gemini render needs it stated (the flag, or "geminiTier" in the
+profile). A paid render prints the price first and needs --paid-yes every time.
 The gate has no bypass: every turn, claim or not, must have audit.status "pass".
 The episode and the evidence are checked before any audio. The three output files are replaced as one set
 (publish.py). Edge keeps each finished line in <out>/work/edge-lines, so a render that stopped continues; after a
@@ -16,8 +19,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -49,6 +54,10 @@ SAVED_LINES = Path("work") / "edge-lines"
 
 class RenderError(Exception):
     pass
+
+
+class PriceError(RenderError):
+    """Gemini may charge for this render and the author has not agreed to that."""
 
 
 def _list(value: Any) -> List[Any]:
@@ -294,9 +303,9 @@ def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str
 FALLBACK_NAMES = ("bluetts", "kokoro", "edge", "none")
 
 
-def profile_fallback(path: Optional[str], language: str) -> Optional[str]:
-    """The author's standing ``fallback`` from the ``## Podcast`` json block of profile.md: a name, or a
-    {language: name} map. None when the file, the block or the key is missing, unreadable or not a known name."""
+def profile_setting(path: Optional[str], key: str) -> Any:
+    """``key`` from the ``## Podcast`` json block of profile.md; None when the file, the block or the key is missing
+    or unreadable."""
     if not path:
         return None
     try:
@@ -310,9 +319,14 @@ def profile_fallback(path: Optional[str], language: str) -> Optional[str]:
     if not block:
         return None
     try:
-        value = json.loads(block.group(1)).get("fallback")
+        return json.loads(block.group(1)).get(key)
     except (ValueError, AttributeError):
         return None
+
+
+def profile_fallback(path: Optional[str], language: str) -> Optional[str]:
+    """The author's standing ``fallback``: a name, or a {language: name} map. None when it is not a known name."""
+    value = profile_setting(path, "fallback")
     if isinstance(value, dict):
         value = value.get(language)
     return value if isinstance(value, str) and value in FALLBACK_NAMES else None
@@ -328,6 +342,39 @@ def resolve_fallback(flag: Optional[str], profile: Optional[str], th: Dict[str, 
         print("Kokoro speaks English only, so BlueTTS is the fallback voice for this episode.", file=sys.stderr)
         name = "bluetts"
     return name
+
+
+TIERS = ("free", "paid")
+
+
+def price_line(episode: Dict[str, Any], th: Dict[str, Any], wpm: float) -> str:
+    """About what a paid Gemini render of this script costs, from the settings' price and today's date."""
+    words = sum(len(t["text"].split()) for s in episode["segments"] for t in s["turns"])
+    minutes = words / float(wpm)
+    try:
+        price = th["engines"]["gemini"]["price"]
+        later = datetime.date.today() > datetime.date.fromisoformat(price["until"])
+        usd = minutes / 20 * float(price["usdPer20MinutesAfter" if later else "usdPer20Minutes"])
+    except (KeyError, TypeError, ValueError):
+        return "Price: unknown (no Gemini price in the settings) for about %.1f minutes of audio." % minutes
+    tries = 1 + int(th["engines"]["gemini"].get("retries", 1))
+    return ("Price: about $%.2f for about %.1f minutes of Gemini audio (an estimate). A part that fails is tried "
+            "up to %d times, and each try may be charged." % (math.ceil(usd * 100) / 100.0, minutes, tries))
+
+
+def check_price(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any], wpm: float) -> None:
+    """Before anything is sent to Gemini: the key is stated to be free, or the author has said yes to the price."""
+    tier = getattr(args, "gemini_tier", None) or profile_setting(getattr(args, "profile", None), "geminiTier")
+    if tier == "free":
+        print("Gemini key stated as free tier: no charge is expected.", file=sys.stderr, flush=True)
+        return
+    print(price_line(episode, th, wpm), file=sys.stderr, flush=True)
+    if tier not in TIERS:
+        raise PriceError("Nothing was sent to Gemini: it is not stated whether this Google key is on the free tier "
+                         "or is billed. Run again with --gemini-tier free, or with --gemini-tier paid.")
+    if not getattr(args, "paid_yes", False):
+        raise PriceError("Nothing was sent to Gemini: this key is billed. If the author says yes to the price "
+                         "above, run again with --paid-yes.")
 
 
 def mmss(ms: int) -> str:
@@ -581,6 +628,8 @@ def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
         wpm = th["wpm"][args.backend][language]
     except KeyError:
         raise RenderError("backend '%s' has no speaking-speed setting for language '%s'" % (args.backend, language))
+    if args.backend == "gemini":  # never a fallback (FALLBACK_NAMES), so this is the only way to reach it
+        check_price(args, episode, th, wpm)
     max_s = th["geminiChunkMinutes"] * 60 if args.backend == "gemini" else None
     # An engine whose turn timings are only estimates is never sliced, so it gets one segment per chunk and
     # every chapter starts at a chunk boundary.
@@ -723,7 +772,7 @@ def run(args: argparse.Namespace) -> int:
         return render_episode(args, episode, load_thresholds(args.thresholds), evidence)
     except (RenderError, assemble.AssembleError, publish.PublishError) as exc:
         print(str(exc), file=sys.stderr)
-        return 1
+        return 3 if isinstance(exc, PriceError) else 1
     except (OSError, ValueError) as exc:
         print("Rendering stopped: %s" % exc, file=sys.stderr)
         return 1
@@ -737,7 +786,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--fallback", choices=FALLBACK_NAMES,
                     help="voice for a part the first engine fails on; none stops instead. Default: the profile, "
                          "then thresholds podcast.fallback for the language")
-    ap.add_argument("--profile", help=".academic-helper/profile.md, read for its ## Podcast fallback setting")
+    ap.add_argument("--profile", help=".academic-helper/profile.md, read for its ## Podcast settings")
+    ap.add_argument("--gemini-tier", choices=TIERS,
+                    help="whether the Google key is on the free tier or billed. Default: the profile's geminiTier")
+    ap.add_argument("--paid-yes", action="store_true",
+                    help="the author saw the price of this render on a billed key and said yes")
     ap.add_argument("--out", required=True, help="output folder")
     ap.add_argument("--final", action="store_true", help="final render (the audit gate still applies)")
     ap.add_argument("--thresholds", help="thresholds.json to use instead of the bundled one")

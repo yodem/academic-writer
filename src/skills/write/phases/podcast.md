@@ -28,6 +28,7 @@ Gemini speaks every episode by default, drafts and finals alike (`--final` only 
 2. Pick the engine: `--backend` if given, else `gemini`. Pick the fallback in this order: `--fallback` if given, else the profile's `fallback`, else the plugin's default for the episode's language: Kokoro for English, BlueTTS for Hebrew. Kokoro speaks English only, so a Hebrew episode never gets it; the render uses BlueTTS and says so in one line.
 3. Edge is used only when the author asks for it (`--fallback edge`). Tell them first: "Edge sends the episode text to Microsoft, and it is an unofficial service that can stop working or close a long run." `--fallback none` stops at the first part Gemini cannot speak, with a message, instead of using another voice.
 4. Cloud notice. Before any Gemini or Edge render, say one line to the author. Gemini: "Gemini sends the episode text to Google, and Google's free tier may use it for training." Edge: "Edge sends the episode text to Microsoft." BlueTTS and Kokoro run on this computer and need no notice.
+5. Gemini price. A key's tier cannot be read from the key. Unless the profile's `## Podcast` block has `"geminiTier": "free"` or `"paid"`, ask with AskUserQuestion ("Is your Google key on the free tier or billed?" with "Free tier" and "Billed") and pass the answer as `--gemini-tier free|paid`. Never guess it. On a billed key the render first prints the price and stops with exit 3 without sending anything: show the author that price line, ask with AskUserQuestion ("Pay this and render?" with "Yes, render" and "No, use a free voice"), and only after "Yes, render" run it again with `--paid-yes`. Ask again for every render; a yes never carries over.
 
 ## Install and tools
 
@@ -132,7 +133,7 @@ Exit 1 means something frozen changed: restore those turns from the copy and run
 ## Step 7: Render
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/render.py" "podcasts/<slug>/episode.json" --backend <engine> [--fallback <bluetts|kokoro|edge|none>] --profile ".academic-helper/profile.md" --out "podcasts/<slug>" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" [--final]
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/podcast/render.py" "podcasts/<slug>/episode.json" --backend <engine> [--fallback <bluetts|kokoro|edge|none>] --profile ".academic-helper/profile.md" --out "podcasts/<slug>" --evidence "podcasts/<slug>/work/.academic-helper/evidence.json" [--final] [--gemini-tier free|paid] [--paid-yes]
 ```
 
 Say the cloud notice from Engine choice first, if it applies.
@@ -143,6 +144,7 @@ Exit codes (130 or 143 means it was stopped):
 
 - `0`: done.
 - `2`: the audit gate refused (some turn, of any kind, is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.
+- `3`: nothing was sent to Gemini, because the key's tier is not stated or the price has no yes yet. Follow Engine choice, point 5.
 - Anything else: report the message in plain words and offer to try another engine. If the message says a part failed and the fallback is off or not installed, offer to install the fallback voice or to run with `--fallback`.
 
 If an Edge render stops partway, run the same command again: it continues, and only the lines not yet spoken are sent to Microsoft.

@@ -398,12 +398,13 @@
     "sampleRate": 24000,
     "fallback": { "he": "bluetts", "en": "kokoro" },
     "engines": {
-      "_comment": "Voice engines behind the speech backends. voices is host gender to voice name (edge by language first); gemini model is the multi-speaker speech model, style the one direction channel it has per language, retries the extra Gemini attempts before the local fallback; edge attempts is tries per turn, retrySeconds the wait after the first failed try, doubled after each further one up to retryMaxSeconds, and retryJitterShare the largest part of a wait that is taken off at random; bluetts seed fixes the voice between runs.",
+      "_comment": "Voice engines behind the speech backends. voices is host gender to voice name (edge by language first); gemini model is the multi-speaker speech model, style the one direction channel it has per language, retries the extra Gemini attempts before the local fallback, price the approximate cost of 20 minutes of audio on a billed key, up to and after the until date; edge attempts is tries per turn, retrySeconds the wait after the first failed try, doubled after each further one up to retryMaxSeconds, and retryJitterShare the largest part of a wait that is taken off at random; bluetts seed fixes the voice between runs.",
       "gemini": {
         "model": "gemini-3.8-flash-tts",
         "voices": { "female": "Kore", "male": "Charon" },
         "style": { "he": "חם, סקרן, שיחתי, כמו בפודקאסט", "en": "warm, curious, conversational podcast" },
-        "retries": 1
+        "retries": 1,
+        "price": { "usdPer20Minutes": 0.27, "until": "2026-12-31", "usdPer20MinutesAfter": 0.54 }
       },
       "bluetts": {
         "voices": { "female": "noa", "male": "david" },

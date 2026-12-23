@@ -445,3 +445,58 @@ def test_the_key_goes_only_to_the_gemini_worker_environment(monkeypatch, tmp_pat
     for engine in ("edge", "bluetts"):
         env = _run_with_env(monkeypatch, tmp_path / engine, engine)
         assert "GOOGLE_API_KEY" not in env and "GEMINI_API_KEY" not in env
+
+
+# ---------------------------------------------------------------- a billed key is never used without a yes
+
+@pytest.mark.parametrize("tier,yes,profile,sends", [
+    (None, False, None, False),      # tier not stated: a billed key would be charged silently
+    (None, True, None, False),       # a yes does not replace the tier
+    ("paid", False, None, False),
+    (None, False, "paid", False),    # a standing "paid" in the profile is not a yes
+    ("paid", True, None, True),
+    (None, True, "paid", True),
+    ("free", False, None, True),
+    (None, False, "free", True),
+    ("paid", False, "free", False),  # the flag wins over the profile
+])
+def test_gemini_is_sent_nothing_until_the_key_is_free_or_the_price_has_a_yes(
+        tmp_path, monkeypatch, capsys, tier, yes, profile, sends):
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    spoken = []
+
+    def stop(self, *a, **k):
+        spoken.append(1)
+        raise BackendError("stopped by the test")
+
+    monkeypatch.setattr(backends.gemini.Backend, "render_chunk", stop)
+    monkeypatch.setattr(render.assemble, "require_ffmpeg", lambda: None)
+    path = None
+    if profile:
+        path = tmp_path / "profile.md"
+        path.write_text('## Podcast\n\n```json\n{"geminiTier": "%s"}\n```\n' % profile, encoding="utf-8")
+    args = render.argparse.Namespace(
+        episode=str(ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json"), backend="gemini",
+        out=str(tmp_path / "o"), final=False, thresholds=None, evidence=None, fallback="none",
+        profile=str(path) if path else None, gemini_tier=tier, paid_yes=yes)
+    code = render.run(args)
+    err = capsys.readouterr().err
+    assert bool(spoken) is sends
+    assert code == (1 if sends else 3)
+    if not sends:
+        assert "Nothing was sent to Gemini" in err and "Price: about $" in err
+        assert not (tmp_path / "o").exists()
+    elif "paid" in (tier, profile):
+        assert "Price: about $" in err
+
+
+@pytest.mark.parametrize("today,usd", [("2026-12-31", "$0.27"), ("2027-01-01", "$0.54")])
+def test_the_price_line_follows_the_date(monkeypatch, today, usd):
+    class Day(render.datetime.date):
+        @classmethod
+        def today(cls):
+            return cls.fromisoformat(today)
+
+    monkeypatch.setattr(render.datetime, "date", Day)
+    episode = {"segments": [{"turns": [{"text": "w " * (160 * 20)}]}]}  # 20 minutes at 160 words a minute
+    assert usd in render.price_line(episode, THRESHOLDS, 160)

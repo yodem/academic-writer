@@ -254,7 +254,7 @@ def world(tmp_path, monkeypatch):
         def run(self, error, fallback="kokoro"):
             monkeypatch.setenv("GEMINI_STUB_ERROR", json.dumps(error))
             return render.main([str(tmp_path / "ep.json"), "--backend", "gemini", "--fallback", fallback,
-                                "--out", str(tmp_path / "o")])
+                                "--out", str(tmp_path / "o"), "--gemini-tier", "free"])
 
         def count(self, name="calls"):
             path = tmp_path / name
