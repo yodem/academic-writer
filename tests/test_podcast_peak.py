@@ -78,8 +78,9 @@ def test_one_encode_overshoots_and_the_published_file_does_not(tmp_path):
         th["mp3Bitrate"] = "48k"
         return th
     (tmp_path / "one").mkdir()
-    result, once = build(tmp_path / "one", at_48k(maxEncodes=1))
-    assert measure(once)[1] > LOUD["TP"] + 0.5, "the signal no longer overshoots, so this test proves nothing"
+    # the hard limit is lifted here, to get the overshooting file and measure it
+    result, once = build(tmp_path / "one", at_48k(maxEncodes=1, maxPeakDbtp=9.0))
+    assert measure(once)[1] > LOUD["maxPeakDbtp"], "the signal no longer overshoots, so this test proves nothing"
     assert result["encodes"] == 1 and any("dBTP" in w for w in result["warnings"])
     (tmp_path / "full").mkdir()
     result, out = build(tmp_path / "full", at_48k())
@@ -156,14 +157,14 @@ def test_a_failed_retry_keeps_the_attempt_already_made(tmp_path, monkeypatch, br
     def measured(mp3, seconds=None):
         seen.append(Path(mp3).read_bytes())
         if len(seen) == 1:
-            return (-16.0, -0.2)
+            return (-16.0, -1.2)
         if broken == "measurement_fails":
             raise assemble.AssembleError("ffmpeg failed")
         return None
     monkeypatch.setattr(assemble, "_run_capture", run_capture)
     monkeypatch.setattr(assemble, "measure", measured)
     result, out = build(tmp_path, thresholds())
-    assert out.read_bytes() == seen[0] and result["peakDbtp"] == -0.2 and result["warnings"]
+    assert out.read_bytes() == seen[0] and result["peakDbtp"] == -1.2 and result["warnings"]
 
 
 # ---- what each attempt is set to (scripted: no ffmpeg, no audio) ----------
@@ -493,3 +494,18 @@ def test_a_stop_while_switching_sets_keeps_the_new_parts_together(tmp_path, caps
     assert not list((tmp_path / "raw").glob("*.wav")) and len(list((tmp_path / "raw").glob("unfinished-*/*.wav"))) == 2
     monkeypatch.undo()
     assert keep(capsys, tmp_path)[0] == 0
+
+
+# ---- over the hard limit nothing is replaced ----------------------------
+
+@needs_ffmpeg
+def test_when_every_encode_is_over_the_limit_the_render_fails_and_keeps_the_earlier_file(tmp_path, capsys,
+                                                                                        monkeypatch):
+    out = tmp_path / "a"
+    assert run(capsys, FIX / "episode-en.json", out)[0] == 0
+    before = snapshot(out)
+    fake_measure(monkeypatch, [(-16.0, -0.2), (-16.0, -0.7), (-16.0, -0.4)])
+    code, stdout, err = run(capsys, FIX / "episode-en.json", out)
+    assert code == 1, err
+    assert "-0.70 dBTP" in err and "-1.0" in err and '"mp3"' not in stdout
+    assert snapshot(out) == before and sorted(p.name for p in out.iterdir()) == sorted(before)

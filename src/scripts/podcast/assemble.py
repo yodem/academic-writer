@@ -126,7 +126,8 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
     ends a little quiet. On any other retry, a loudness outside loudness.toleranceLU is corrected as gain before
     the limiter.
     Every attempt is kept and the best one wins: the first that meets both, else the one meeting the peak that is
-    closest in loudness, else the lowest peak.
+    closest in loudness, else the lowest peak. When even that one is over loudness.maxPeakDbtp, AssembleError is
+    raised and no file is handed on.
     Returns {"mp3", "lufs", "peakDbtp", "encodes", "warnings"}."""
     loud = thresholds["loudness"]
     sr = int(thresholds["sampleRate"])
@@ -173,6 +174,11 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
         if not loud_ok:
             gain += target - lufs
     rank, mp3, lufs, peak = min(tries, key=lambda t: t[0])
+    limit = float(loud["maxPeakDbtp"])
+    if peak > limit:
+        raise AssembleError("The loudest moments of this episode still reach %.2f dBTP after %d %s, over the %.1f "
+                            "dBTP limit, so the new episode was not saved and nothing in the output folder was "
+                            "replaced." % (peak, count, "try" if count == 1 else "tries", limit))
     warnings: List[str] = []
     if rank[0] == 2:
         warnings.append("Warning: the loudest moments of this episode reach %.2f dBTP, over the %.1f limit, even "
