@@ -20,7 +20,7 @@ test('voice pull on an empty data dir writes the Trove store instead of failing 
   const half = Math.floor(body.length / 2);
   writeFileSync(join(root, 'part1.json'), JSON.stringify({ items: [{ pageCount: 1, pages: [{ pageNum: 1, part: 1, parts: 2, content: body.slice(0, half) }], next: { pages: '1', part: 2 } }] }));
   writeFileSync(join(root, 'part2.json'), JSON.stringify({ items: [{ pageCount: 1, pages: [{ pageNum: 1, part: 2, parts: 2, content: body.slice(half) }], next: null }] }));
-  writeFileSync(join(bin, 'trove'), `#!/bin/sh\nif [ "$2" = "list" ]; then echo '{"items":[{"id":"abc","title":"Voice Store — tester"}]}'; exit 0; fi\ncase "$*" in *"--part 2"*) cat ${JSON.stringify(join(root, 'part2.json'))};; *) cat ${JSON.stringify(join(root, 'part1.json'))};; esac\n`);
+  writeFileSync(join(bin, 'trove'), `#!/bin/sh\nif [ "$2" = "history" ]; then echo '{"currentVersion":1}'; exit 0; fi\nif [ "$2" = "list" ]; then echo '{"items":[{"id":"abc","title":"Voice Store — tester"}]}'; exit 0; fi\ncase "$*" in *"--part 2"*) cat ${JSON.stringify(join(root, 'part2.json'))};; *) cat ${JSON.stringify(join(root, 'part1.json'))};; esac\n`);
   chmodSync(join(bin, 'trove'), 0o755);
   const data = join(root, 'data');
   mkdirSync(join(root, 'proj/.academic-helper'), { recursive: true });
@@ -30,7 +30,7 @@ test('voice pull on an empty data dir writes the Trove store instead of failing 
   const savedPath = process.env.PATH;
   process.env.PATH = `${bin}:${savedPath ?? ''}`;
   try {
-    assert.match(voiceSync('pull'), /voice pull: synchronized Voice Store — tester/);
+    assert.match(voiceSync('pull'), /voice pull: synchronized Voice Store — tester \(version 1\)/);
   } finally { process.env.PATH = savedPath; }
   const profile = JSON.parse(readFileSync(join(data, 'voice/profile.json'), 'utf8')) as { voiceVersion?: string };
   assert.equal(profile.voiceVersion, 'remote-v');

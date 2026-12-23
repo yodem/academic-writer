@@ -34,6 +34,9 @@ All notable changes to the academic-writer plugin are documented here.
 - **The loudness and peak of the finished MP3 are now measured.** If it peaks too high or its loudness is off, it is encoded again, and the plugin warns you if it still misses the target.
 - **Tested on Linux only.** The automated checks run no podcast tests on Windows and none at all on macOS, so stopping a render, replacing the episode files and installing a voice have not been tried on either.
 
+### Fixed
+- **The voice store sync no longer overwrites newer data.** `voice push` is refused when the Trove store moved on since the last sync, or when it would empty a file that has content there (`--allow-empty`). `voice pull` takes the side that changed; when both changed it changes nothing, keeps both copies and writes a report, and you choose one (`voice pull --take-trove` or `voice push --over-version <N>`). The first sync on a machine whose store differs from Trove reports such a conflict.
+
 ## [0.25.0] — 2026-12-21
 ### Added
 - **A new `podcast` phase: `/academic-writer:write podcast`.** Give it a topic or an article and it makes a cited, fact-checked audio episode from your Trove sources. The episode is a two-host dialogue or a single lecture, in Hebrew or English. You approve the sources and the outline before any audio is made.

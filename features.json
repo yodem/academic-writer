@@ -100,7 +100,7 @@
         },
         {
           "id": "trove-sync",
-          "name": "voice-sync.sh pull/push (last-write-wins, CHANGELOG.jsonl merge)",
+          "name": "voice-sync.sh pull/push (Trove version check, conflict report, no merging)",
           "status": "ok",
           "tested": "unit"
         },

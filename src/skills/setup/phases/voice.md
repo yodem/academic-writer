@@ -20,8 +20,9 @@ Run `aw --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" voice moves --ru
 
 Skip this section unless the profile has Trove enabled (`tools.trove.enabled: true`, or `tools.candlekeep.enabled` in older profiles); without it, the store in the plugin data folder is the only copy, and uninstalling the plugin without `--keep-data` deletes it — say so once.
 
-Run `bash "${CLAUDE_PLUGIN_ROOT}/skills/setup/voice-sync.sh" push "${CLAUDE_PLUGIN_DATA}" "$PWD"` to save local changes to Trove. Run `bash "${CLAUDE_PLUGIN_ROOT}/skills/setup/voice-sync.sh" pull "${CLAUDE_PLUGIN_DATA}" "$PWD"` only when the author explicitly asks for a pull, because a pull replaces local changes. The wrapper runs `aw --data-dir … --project-dir … voice push` / `voice pull` with both required paths.
+Run `bash "${CLAUDE_PLUGIN_ROOT}/skills/setup/voice-sync.sh" push "${CLAUDE_PLUGIN_DATA}" "$PWD"` to save local changes to Trove. Run `bash "${CLAUDE_PLUGIN_ROOT}/skills/setup/voice-sync.sh" pull "${CLAUDE_PLUGIN_DATA}" "$PWD"` to fetch the Trove copy, which is the authoritative one. The wrapper runs `aw --data-dir … --project-dir … voice push` / `voice pull` with both required paths.
 
-- Resolve conflicts by comparing `voiceVersion`, and keep both change histories by merging `CHANGELOG.jsonl`.
+- A push is refused when Trove moved on since the last sync, or when it would empty a file that has content there. A pull changes nothing when both sides changed, and writes a report that names the files that differ.
+- On a conflict, show the author the report and let them choose one complete store: `aw … voice pull --take-trove`, or `aw … voice push --over-version <N>` with the number in the report. Never join the two line by line, and add `--allow-empty` only when the author says the file is meant to be emptied.
 - Report sync errors as errors.
 - Never copy the store into `$HOME` or into another project; the store belongs to this author's plugin data only.
