@@ -26,6 +26,10 @@ class AssembleTimeout(AssembleError):
     pass
 
 
+class PeakError(AssembleError):
+    """The finished MP3 is over the peak limit, or its peak cannot be read; the spoken parts are not at fault."""
+
+
 def require_ffmpeg() -> None:
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         raise AssembleError("ffmpeg is not installed: see setup health")
@@ -126,8 +130,8 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
     ends a little quiet. On any other retry, a loudness outside loudness.toleranceLU is corrected as gain before
     the limiter.
     Every attempt is kept and the best one wins: the first that meets both, else the one meeting the peak that is
-    closest in loudness, else the lowest peak. When even that one is over loudness.maxPeakDbtp, AssembleError is
-    raised and no file is handed on.
+    closest in loudness, else the lowest peak. When even that one is over loudness.maxPeakDbtp, or the peak of the
+    first attempt cannot be read, PeakError is raised and no file is handed on.
     Returns {"mp3", "lufs", "peakDbtp", "encodes", "warnings"}."""
     loud = thresholds["loudness"]
     sr = int(thresholds["sampleRate"])
@@ -157,8 +161,8 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
         if got is None:
             if tries:
                 break
-            return {"mp3": mp3, "lufs": None, "peakDbtp": None, "encodes": count,
-                    "warnings": ["Warning: the loudness of the finished episode could not be checked."]}
+            raise PeakError("The loudest moments of the finished episode could not be measured, so the new episode "
+                            "was not saved and nothing in the output folder was replaced.")
         lufs, peak = got
         peak_ok = peak <= ceiling
         loud_ok = abs(target - lufs) <= float(loud["toleranceLU"])
@@ -176,9 +180,9 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
     rank, mp3, lufs, peak = min(tries, key=lambda t: t[0])
     limit = float(loud["maxPeakDbtp"])
     if peak > limit:
-        raise AssembleError("The loudest moments of this episode still reach %.2f dBTP after %d %s, over the %.1f "
-                            "dBTP limit, so the new episode was not saved and nothing in the output folder was "
-                            "replaced." % (peak, count, "try" if count == 1 else "tries", limit))
+        raise PeakError("The loudest moments of this episode still reach %.2f dBTP after %d %s, over the %.1f "
+                        "dBTP limit, so the new episode was not saved and nothing in the output folder was "
+                        "replaced." % (peak, count, "try" if count == 1 else "tries", limit))
     warnings: List[str] = []
     if rank[0] == 2:
         warnings.append("Warning: the loudest moments of this episode reach %.2f dBTP, over the %.1f limit, even "

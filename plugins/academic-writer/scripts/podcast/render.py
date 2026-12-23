@@ -25,7 +25,9 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -596,6 +598,31 @@ def load_record(folder: Path, episode: Dict[str, Any]) -> Dict[str, Any]:
         raise incomplete
 
 
+def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[str, Any], stage: Path) -> str:
+    """After a peak failure: keep the spoken parts and give the command that makes the episode from them, without
+    speaking or paying again. Parts spoken in this run stay in ``stage``, which loses its mark so that neither this
+    run nor a later one deletes it. "" when they could not be recorded."""
+    if args.from_audio:
+        folder = Path(args.from_audio)
+    else:
+        folder = Path(record["parts"][0]["wav"]).parent
+        try:
+            save_record(folder, episode, record["backend"], record["label"], record["parts"],
+                        [Path(part["wav"]).name for part in record["parts"]], stage)
+            (stage / publish.MARKER).rmdir()
+        except OSError:
+            return ""
+    command = [sys.executable, str(HERE / "render.py"), os.path.abspath(args.episode),
+               "--from-audio", os.path.abspath(str(folder)), "--out", os.path.abspath(args.out)]
+    for flag, value in (("--evidence", args.evidence), ("--profile", args.profile), ("--thresholds", args.thresholds)):
+        if value:
+            command += [flag, os.path.abspath(value)]
+    if args.final:
+        command.append("--final")
+    line = subprocess.list2cmdline(command) if os.name == "nt" else " ".join(shlex.quote(c) for c in command)
+    return "\nThe spoken parts are kept. This command finishes the episode from them, without speaking again:\n" + line
+
+
 def write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
@@ -723,7 +750,10 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
             assemble.require_ffmpeg()
             staging()
         stage = opened[0]
-        result = assemble.assemble(record["parts"], episode, th, stage / "episode.mp3")
+        try:
+            result = assemble.assemble(record["parts"], episode, th, stage / "episode.mp3")
+        except assemble.PeakError as exc:
+            raise assemble.PeakError(str(exc) + finish_hint(args, episode, record, stage))
         for parts in stage.glob("parts-*"):  # joined now; staging must hold only finished files
             shutil.rmtree(str(parts), ignore_errors=True)
         chapters = result["chapters"]

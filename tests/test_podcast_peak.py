@@ -2,6 +2,7 @@
 import copy
 import json
 import random
+import shlex
 import shutil
 import struct
 import subprocess
@@ -136,10 +137,25 @@ def test_a_quiet_passing_encode_is_retried_with_gain_and_else_warned(tmp_path, m
 
 
 @needs_ffmpeg
-def test_an_unreadable_measurement_saves_the_episode_with_a_warning(tmp_path, monkeypatch):
-    fake_measure(monkeypatch, [None])
-    result, out = build(tmp_path, thresholds())
-    assert out.is_file() and result["peakDbtp"] is None and result["lufs"] is None and result["warnings"]
+@pytest.mark.parametrize("why", ["unreadable", "too_high"])
+def test_an_unreadable_measurement_saves_the_episode_with_a_warning(tmp_path, capsys, monkeypatch, why):
+    """Despite the name: an episode whose peak cannot be read, like one over the limit, replaces nothing. The spoken
+    parts stay, and the command named in the message makes the episode from them."""
+    out = tmp_path / "a"
+    assert run(capsys, FIX / "episode-en.json", out)[0] == 0
+    before = snapshot(out)
+    fake_measure(monkeypatch, [None] if why == "unreadable" else [(-16.0, -0.2)] * 3)
+    code, stdout, err = run(capsys, FIX / "episode-en.json", out)
+    assert code == 1 and '"mp3"' not in stdout, err
+    assert snapshot(out) == before
+    monkeypatch.undo()
+
+    def no_engine(*args, **kwargs):
+        raise AssertionError("an engine was used")
+    monkeypatch.setattr(backends, "get", no_engine)
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert render.main(command[2:]) == 0, capsys.readouterr().err
+    assert (out / "episode.mp3").is_file()
 
 
 @needs_ffmpeg
@@ -508,4 +524,5 @@ def test_when_every_encode_is_over_the_limit_the_render_fails_and_keeps_the_earl
     code, stdout, err = run(capsys, FIX / "episode-en.json", out)
     assert code == 1, err
     assert "-0.70 dBTP" in err and "-1.0" in err and '"mp3"' not in stdout
-    assert snapshot(out) == before and sorted(p.name for p in out.iterdir()) == sorted(before)
+    assert snapshot(out) == before
+    assert [p.name[:16] for p in out.iterdir() if p.is_dir()] == [".episode-staging"]  # the spoken parts
