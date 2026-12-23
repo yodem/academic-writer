@@ -57,7 +57,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/anki/lea
 
 `<folder>/course.json`, format in `${CLAUDE_PLUGIN_ROOT}/schemas/anki-course.schema.json`.
 
-- First run: propose it from the syllabus, the course book's table of contents (look it up with the Trove skill) and the registry record. Per lesson: number, title, thinker, topic, the recording's lesson key (`canonical`, a second transcript of it in `alternates`), required readings (Trove book, pages, title, language, PDF path, cite style `printed`, `stephanus`, `section` or `none`), exclusions, and name corrections from a term list. In the same question show the card types of the domain (`${CLAUDE_PLUGIN_ROOT}/scripts/anki/domains/philosophy.json`) and ask which to leave out (`typeOverrides.exclude`). Ask once; save only after a yes.
+- First run: propose it from the syllabus, the course book's table of contents (look it up with the Trove skill) and the registry record. Per lesson: number, title, thinker, topic, the recording's lesson key (`canonical`, a second transcript of it in `alternates`), required readings (Trove book, pages, title, language, PDF path, cite style `printed`, `stephanus`, `section` or `none`), exclusions, and name corrections from a term list. `domain` is the set of card types: `philosophy` for texts that argue, `language` for lessons that teach rules of writing, grammar, spelling or punctuation; a single lesson can name its own. In the same question show the types of the set (`${CLAUDE_PLUGIN_ROOT}/scripts/anki/domains/<domain>.json`) and ask which to leave out (`typeOverrides.exclude`). Ask once; save only after a yes.
 - Later runs: show only what changes, and save it after a yes.
 
 ## 3. Gather

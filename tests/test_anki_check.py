@@ -152,6 +152,34 @@ def test_failures(change, expected):
     assert any(expected in p for p in run(card)[0]), run(card)[0]
 
 
+def correction(text, wrong, short):
+    pack = load("pack.json")
+    pack["works"][0]["paragraphs"][1].update(text=text, sentences=[text])
+    card = dict(written(2), type="correction", wrong=wrong, short=short)
+    card["sources"][0]["sentences"] = [1]
+    return check.check_card(card, dict(load("course.json"), domain="language"), {1: pack})[0]
+
+
+@pytest.mark.parametrize("text, wrong, short, expected", [
+    ("שימו לב ש'ב כדי' אינה תקינה, אלא 'כדי'.", "בכדי", "כדי", None),  # a stray space of the extraction
+    ("כך , ולא כך.", "כך , ולא", "כך, ולא", "the same"),  # only the spacing differs
+    ("הגן, גדול.", "הגן, גדול.", "הגן גדול.", None),  # the comma is the mistake
+    ("שימו לב ש'בכדי' אינה תקינה.", "על מנת", "כדי", "not in the quoted text"),
+    ("שימו לב ש'בכדי' אינה תקינה.", "?!", "כדי", "not in the quoted text"),
+])
+def test_a_wrong_form_comes_from_the_quoted_text(text, wrong, short, expected):
+    problems = correction(text, wrong, short)
+    assert problems == [] if expected is None else any(expected in p for p in problems), problems
+
+
+def test_a_lesson_can_name_its_own_card_set():
+    course = load("course.json")
+    card = dict(written(2), type="rule")
+    assert any("rule" in p for p in check.check_card(copy.deepcopy(card), course, {1: load("pack.json")})[0])
+    course["lessons"][0]["domain"] = "language"
+    assert check.check_card(card, course, {1: load("pack.json")})[0] == []
+
+
 def test_excluded_type_fails():
     course = load("course.json")
     course["typeOverrides"] = {"exclude": ["claim"]}

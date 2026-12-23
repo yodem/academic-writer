@@ -71,6 +71,8 @@ It shows how the whole text's argument runs and how its main concepts stand to e
 |---|---|---|
 | `term` | The text defines a term or first uses it technically | `term`, `original` |
 | `claim` | The paragraph asserts and supports one main point | none |
+| `rule` | The text states how to write something, and when (language set only) | none |
+| `correction` | The text marks a form as wrong (language set only) | `wrong`: the wrong form, word for word from the quoted paragraph |
 | `distinction` | Two things contrasted on one axis | `axis`, two `sides`, one value each |
 | `reason` | A reason is given for a claim | `chain`: the claim, then `"GAP"`; `link` if not "משום ש" |
 | `argument` | The main argument: premises and conclusion | `chain`: premises, then `"GAP"` as the conclusion, `link` "לכן" |
@@ -86,6 +88,10 @@ A chain has two steps or more and exactly one `"GAP"`, placed where the answer b
 `term`: question "מה ברוש מכנה 'גן פתוח' ב'על הגנים'?", short "גן שאין בו נקודת תצפית אחת.", `term` "גן פתוח", `original` "open garden".
 
 `claim`: "מה טוען ברוש על ערכו של גן ב'על הגנים'?" / "הוא נקנה בהליכה ולא במבט."
+
+`rule`: "מה כותב ברוש על סימן הפיסוק שבא אחרי כותרת?" / "אין מפסקים כותרות." One rule per card, with its condition; an exception stated beside it goes into `elaboration`, or gets its own card when the text dwells on it.
+
+`correction`: question "כיצד יש לתקן את המשפט?", `wrong` "הגן, גדול.", short "הגן גדול.", and the rule itself in `elaboration`. The question never says what kind of mistake it is. A list of wrong forms gets a card for each form worth knowing, not one card for the list.
 
 `distinction`: `axis` "מה מסדר את החוויה", `sides` `[{"name": "גן סגור", "values": ["התוכנית"]}, {"name": "גן פתוח", "values": ["ההולך"]}]`.
 

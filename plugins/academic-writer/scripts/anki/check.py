@@ -182,6 +182,9 @@ def check_card(card: Dict[str, Any], course_map: Dict[str, Any], packs: Dict[int
     if not overview and len(cited_works) > 1:
         problems.append("a card that is not an overview quotes one work only")
 
+    if card.get("wrong"):
+        problems += _wrong_form(card)
+
     names = _names(lecturers)
     for field in ("question", "short"):
         value = str(card.get(field) or "")
@@ -192,6 +195,23 @@ def check_card(card: Dict[str, Any], course_map: Dict[str, Any], packs: Dict[int
         found = _warnings(card, deck.lesson_of(course_map, at), packs[at])
         warnings += [warning for warning in found if warning not in warnings]
     return problems, warnings
+
+
+def _letters(text: str) -> str:
+    """Letters and digits only: extraction leaves stray spaces inside words, so spacing proves nothing here."""
+    return re.sub(r"[\W_]+", "", plain(text))
+
+
+def _wrong_form(card: Dict[str, Any]) -> List[str]:
+    """The wrong form is shown to the student, so it must be one the quoted text gives, and never the answer."""
+    out: List[str] = []
+    wrong, short = str(card["wrong"]), str(card.get("short") or "")
+    # punctuation may be the whole mistake, so there only the spacing is ignored
+    if "".join(wrong.split()) == "".join(short.split()):
+        out.append("the wrong form and the answer are the same")
+    if not _letters(wrong) or not any(_letters(wrong) in _letters(s.get("text", "")) for s in card.get("sources") or []):
+        out.append("the wrong form is not in the quoted text: take it from there word for word")
+    return out
 
 
 def _warnings(card: Dict[str, Any], lesson: Dict[str, Any], pack: Dict[str, Any]) -> List[str]:
@@ -232,7 +252,7 @@ def _pack(folder: Path, slug: str, number: int) -> Dict[str, Any]:
     return pack
 
 
-FIXABLE = ("question", "short", "elaboration", "context", "chain", "link", "roles", "sides", "rows", "axis", "term",
+FIXABLE = ("question", "short", "elaboration", "context", "wrong", "chain", "link", "roles", "sides", "rows", "axis", "term",
            "original", "sources")
 REVIEW_LOG = "review-log.json"
 

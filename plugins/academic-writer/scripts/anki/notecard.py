@@ -206,6 +206,8 @@ def fields(card: Dict[str, Any], domain: Dict[str, Any]) -> Dict[str, str]:
         values.update(Term=_esc(card["term"]), Original=_esc(card.get("original", "")))
     elif layout == "argument":
         _argument(card, values)
+    elif layout == "repair":
+        values["Before"] = _node(card["wrong"], "wrong", "לא תקין")
     elif layout == "sides":
         _sides(card, values)
     elif layout == "map":

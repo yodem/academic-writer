@@ -103,6 +103,11 @@
           "type": "string",
           "minLength": 1
         },
+        "wrong": {
+          "type": "string",
+          "minLength": 1,
+          "description": "the wrong form a correction card shows on its front, as the source gives it"
+        },
         "chain": {
           "type": "array",
           "items": {

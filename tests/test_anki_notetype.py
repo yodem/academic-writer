@@ -117,6 +117,26 @@ def test_layout_per_type():
     assert seen == {"entry", "statement", "sides", "argument", "map", "spoken"}
 
 
+def test_language_cards():
+    language = deck.load_domain("language")
+    front, back = notecard.templates()
+    style = notecard.style()
+    for name in ("rule", "correction"):
+        card = dict(by_type("claim"), type=name, short="כדי <b>")
+        if name == "correction":
+            card["wrong"] = "בכדי <b>"
+        values = notecard.fields(card, language)
+        assert list(values) == FIELD_LIST and values["Kind"] == name
+        shown_front, shown_back = mustache(front, values), mustache(back, values)
+        Tags(shown_front), Tags(shown_back)
+        assert "כדי &lt;b&gt;" in shown_back and f"k-{name}" in shown_front
+        assert f".k-{name}{{" in style and f".nightMode .k-{name}{{" in style
+        shown = "".join(Tags(shown_front).text)
+        assert ("בכדי <b>" in shown) == (name == "correction")
+        assert "כדי <b>" not in shown.replace("בכדי <b>", "")
+        assert shown_back.count('class="s s-fig"') == (name == "correction")
+
+
 def test_argument_wires():
     reason = by_type("reason")
     reason["short"] = "משום שהחובה תלויה בהנאה."
