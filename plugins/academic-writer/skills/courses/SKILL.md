@@ -43,7 +43,7 @@ When a phase shows a shell command, replace those four names with the values abo
 
 This comes before every phase and every request that touches an assignment, quiz, exam or other graded work.
 
-1. Read the course's rule on AI use: `sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/courses/courses.py" ai-rule <slug> [--task <task id>]`. The task id is the `id` of that assignment in the course file's `tasks[]`, printed by `courses.py task list --course <slug>`; never make one up. An id with no rule of its own answers unknown: do not ask again without `--task` to get a wider answer.
+1. Read the course's rule on AI use: `sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/courses/courses.py" ai-rule <slug> [--task <task id>]`. The task id is the `id` of that assignment in the course file's `tasks[]`, printed by `courses.py task list --course <slug>`; never make one up. An id with no entry of its own gets the course-wide rule, and the line says so and names the ids that have one: check the id for a typo.
 2. Say the line it prints to the student, and stay inside it. If the command fails, or the course is not known, treat the rule as unknown: general study help, help finding the rule, and no answer or draft for a graded work.
 3. The student opens quizzes, submits and makes any declaration. Never do these for them.
 

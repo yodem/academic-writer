@@ -53,9 +53,21 @@ def test_conflicting(tmp_path):
 def test_the_assignment_rule_governs(tmp_path):
     recorded = [rule(["explain", "draft"]), rule(["sources"], scope="t1")]
     assert ask(tmp_path, recorded, "--task", "t1")["allowed"] == ["sources"]
-    found = ask(tmp_path, recorded, "--task", "t2")  # no rule of its own: never the wider course rule
-    assert found["status"] == "unknown" and found["allowed"] == list(ai_rule.FALLBACK)
     assert ask(tmp_path, recorded)["allowed"] == []  # assignment not named: only what every rule allows
+
+
+@pytest.mark.parametrize("allowed", [[], ["sources", "check", "wording"]])
+def test_a_task_without_an_entry_gets_the_course_rule_and_says_so(tmp_path, allowed):
+    found = ask(tmp_path, [rule(allowed), rule(["draft"], scope="t1")], "--task", "t2")
+    assert found["status"] == "verified" and found["allowed"] == allowed
+    line = ai_rule.one_line(found)
+    assert "no entry for task t2" in line and "t1" in line and "typo" in line
+
+
+def test_a_task_without_an_entry_and_no_course_rule_is_unknown(tmp_path):
+    found = ask(tmp_path, [rule(["draft"], scope="t1")], "--task", "t2")
+    assert found["status"] == "unknown" and found["allowed"] == list(ai_rule.FALLBACK)
+    assert "no entry for task t2" in ai_rule.one_line(found)
 
 
 def test_an_unknown_course_fails(tmp_path):

@@ -4,7 +4,8 @@ A course file's `ai_rule` is "not found", or a list of rules:
     {"scope": "course" | "<task id>", "source": "<document and page>", "checked": "YYYY-MM-DD",
      "allowed": [actions], "note": "<optional condition, for example a declaration>"}
 
-The rule for the named task governs over the course-wide one; a named task with no rule of its own is unknown. Anything missing, unreadable or
+The rule for the named task governs over the course-wide one. A named task with no entry of its own gets the course-wide rule, in full, and the output
+says that it has no entry. Anything missing, unreadable or
 contradictory falls back to general study help: never text for a graded work.
 """
 from __future__ import annotations
@@ -32,25 +33,30 @@ def _verified(rule: Any) -> bool:
 
 
 def resolve(course: dict[str, Any], task: str | None = None) -> dict[str, Any]:
-    """{status: verified|unknown|conflict, allowed: [...], rules: [the rules that govern]}."""
+    """{status: verified|unknown|conflict, allowed: [...], rules: [the rules that govern]}.
+
+    A task with no entry of its own also gets no_entry (its id) and entries (the ids that have one)."""
     unknown = {"status": "unknown", "allowed": list(FALLBACK), "rules": []}
     rules = course.get("ai_rule")
     if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
         return unknown
     wide = [r for r in rules if r.get("scope") == COURSE]
     own = [r for r in rules if task and r.get("scope") == task]
-    governing = own if task else wide
+    governing = own or wide
+    if task and not own:
+        ids = sorted({r["scope"] for r in rules if isinstance(r.get("scope"), str) and r["scope"] not in ("", COURSE)})
+        unknown.update(no_entry=task, entries=ids)
     if not governing or not all(_verified(r) for r in governing):
         return unknown
     if len({frozenset(r["allowed"]) for r in governing}) > 1:
-        return {"status": "conflict", "allowed": list(FALLBACK), "rules": governing}
+        return {**unknown, "status": "conflict", "rules": governing}
     allowed = set(governing[0]["allowed"])
     if not task:  # which assignment is not known: only what every recorded rule allows
         for r in rules:
             if not _verified(r):
                 return unknown
             allowed &= set(r["allowed"])
-    return {"status": "verified", "allowed": [a for a in ACTIONS if a in allowed], "rules": governing}
+    return {**unknown, "status": "verified", "allowed": [a for a in ACTIONS if a in allowed], "rules": governing}
 
 
 def one_line(found: dict[str, Any]) -> str:
@@ -64,4 +70,7 @@ def one_line(found: dict[str, Any]) -> str:
         why = "the recorded rules contradict each other" if found["status"] == "conflict" else "no verified rule is recorded"
         head = ("AI rule: %s, so give general study help only (%s), help find the rule, and write no answer or draft "
                 "for a graded work." % (why, allowed))
+    if "no_entry" in found:
+        head += " There is no entry for task %s (ids with an entry: %s): check the id for a typo." % (
+            found["no_entry"], ", ".join(found["entries"]) or "none")
     return head + " The student opens quizzes, submits and makes any declaration."

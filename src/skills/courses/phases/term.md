@@ -48,7 +48,7 @@ Look in the course's own documents (syllabus, forum, guidelines) for a rule on A
              "allowed": ["explain", "questions", "sources"], "note": "declaration required"}]
 ```
 
-- `scope` is `course`, or a task id for a rule about one assignment; the assignment's rule governs over the course-wide one, and a named assignment with no entry of its own counts as unknown.
+- `scope` is `course`, or a task id for a rule about one assignment; the assignment's rule governs over the course-wide one, and a named assignment with no entry of its own gets the course-wide rule, with a note to check the id (unknown only when there is no course-wide rule either).
 - `allowed` lists only what the source explicitly supports, from `explain`, `questions`, `sources`, `check`, `wording`, `draft`.
 - An entry with no source or check date counts as unknown, and two entries of one scope that disagree count as a conflict. Both give general study help only, with no text for a graded work.
 
