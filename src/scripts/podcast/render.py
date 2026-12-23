@@ -33,7 +33,7 @@ import tempfile
 import uuid
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -350,6 +350,73 @@ def resolve_fallback(flag: Optional[str], profile: Optional[str], th: Dict[str, 
 
 TIERS = ("free", "paid")
 
+ABOVE_ZERO = "above 0"
+_SECONDS = (float, ABOVE_ZERO, None)  # a time limit: no time at all would stop every program at once
+_WAIT = (float, 0, None)  # an extra wait or margin, which may be nothing
+# Every number in the podcast settings, by key: (whole number or not, lowest, highest; None for no highest).
+# load_thresholds checks each before anything is spoken. The price rows are checked by price_line instead, since only
+# a billed key needs a price.
+SETTING_RANGES: Dict[str, Tuple[type, Any, Optional[float]]] = {
+    "timeouts.pollSeconds": (float, ABOVE_ZERO, 60),
+    "timeouts.graceSeconds": _WAIT,
+    "timeouts.progressSeconds": _SECONDS,
+    "timeouts.heartbeatSeconds": _SECONDS,
+    "timeouts.startSeconds": _SECONDS,
+    "timeouts.stallSeconds": _SECONDS,
+    "timeouts.voiceBaseSeconds": _WAIT,
+    "timeouts.localSecondsPerWord": _SECONDS,
+    "timeouts.edgeSecondsPerWord": _SECONDS,
+    "timeouts.edgeAttemptSeconds": _WAIT,
+    "timeouts.geminiSeconds": _SECONDS,
+    "timeouts.ffmpegSeconds": _SECONDS,
+    "timeouts.ffmpegSecondsPerAudioSecond": _WAIT,
+    "timeouts.awMarginSeconds": _WAIT,
+    "timeouts.probeSeconds": _SECONDS,
+    "timeouts.venvSeconds": _SECONDS,
+    "timeouts.pipSeconds": _SECONDS,
+    "timeouts.modelSeconds": _SECONDS,
+    "timeouts.downloadSeconds": _SECONDS,
+    "timeouts.socketSeconds": _SECONDS,
+    "wpm.gemini.he": (float, ABOVE_ZERO, None),
+    "wpm.gemini.en": (float, ABOVE_ZERO, None),
+    "wpm.bluetts.he": (float, ABOVE_ZERO, None),
+    "wpm.bluetts.en": (float, ABOVE_ZERO, None),
+    "wpm.edge.he": (float, ABOVE_ZERO, None),
+    "wpm.edge.en": (float, ABOVE_ZERO, None),
+    "wpm.kokoro.en": (float, ABOVE_ZERO, None),
+    "wpm.fake.he": (float, ABOVE_ZERO, None),
+    "wpm.fake.en": (float, ABOVE_ZERO, None),
+    "pauseMs.speakerChange": (int, 0, 60000),
+    "pauseMs.sameSpeaker": (int, 0, 60000),
+    "pauseMs.segment": (int, 0, 60000),
+    "defaultMinutes": (float, ABOVE_ZERO, None),
+    "maxWordsPerTurn": (int, 1, None),
+    "geminiChunkMinutes": (float, ABOVE_ZERO, None),
+    "repairCycles": (int, 0, 10),
+    "lengthTolerance": (float, 0, 1),
+    "loudness.I": (float, -70, -5),  # I, TP and LRA: what ffmpeg's loudnorm takes
+    "loudness.TP": (float, -9, 0),
+    "loudness.maxPeakDbtp": (float, -70, 0),
+    "loudness.LRA": (float, 1, 50),
+    "loudness.encoderHeadroomDb": (float, 0, 24),
+    "loudness.liftDb": (float, 0, 24),
+    "loudness.encoderNudgeDb": (float, 0, 24),
+    "loudness.safeHeadroomDb": (float, 0, 24),
+    "loudness.maxEncodes": (int, 1, 20),
+    "loudness.toleranceLU": (float, 0, None),
+    "sampleRate": (int, 8000, 48000),  # 48000 is the most an MP3 holds
+    "engines.gemini.retries": (int, 0, 10),
+    "engines.gemini.price.usdPer20Minutes": (float, ABOVE_ZERO, None),
+    "engines.gemini.price.usdPer20MinutesAfter": (float, ABOVE_ZERO, None),
+    "engines.bluetts.seed": (int, 0, 2 ** 32 - 1),
+    "engines.edge.attempts": (int, 1, 11),  # the first try and up to 10 retries
+    "engines.edge.retrySeconds": _WAIT,
+    "engines.edge.retryMaxSeconds": _WAIT,
+    "engines.edge.retryJitterShare": (float, 0, 1),
+    "engines.kokoro.speed": (float, 0.5, 2),  # what Kokoro takes
+}
+PRICE_PREFIX = "engines.gemini.price."
+
 
 def finite(value: Any) -> float:
     """``value`` from a settings file as a number. ValueError for NaN, Infinity or a number too large to hold."""
@@ -362,25 +429,23 @@ def finite(value: Any) -> float:
     return number
 
 
-def check_finite(node: Any, path: tuple = ()) -> None:
-    """Every number in the settings, written as a number or as text, is finite. The price is left to
-    ``price_line``: only a billed key needs it, and a bad one there is a PriceError."""
-    if path == ("engines", "gemini", "price"):
-        return
-    if isinstance(node, dict):
-        for key, value in node.items():
-            check_finite(value, path + (key,))
-    elif isinstance(node, list):
-        for value in node:
-            check_finite(value, path)
-    elif isinstance(node, str):
-        try:
-            float(node)
-        except ValueError:
-            return  # a name or a sentence, not a number
-        finite(node)
-    elif isinstance(node, (int, float)):
-        finite(node)
+def setting_number(value: Any, name: str) -> Any:
+    """``value`` as the number SETTING_RANGES allows for ``name``; ValueError or TypeError for anything else."""
+    kind, low, high = SETTING_RANGES[name]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(name)
+    number = finite(value)
+    too_low = number <= 0 if low == ABOVE_ZERO else number < low
+    if too_low or (high is not None and number > high) or (kind is int and number != int(number)):
+        raise ValueError(name)
+    return kind(value)
+
+
+def allowed_range(name: str) -> str:
+    kind, low, high = SETTING_RANGES[name]
+    text = "a whole number" if kind is int else "a number"
+    text += " above 0" if low == ABOVE_ZERO else " of at least %s" % low
+    return text if high is None else "%s and at most %s" % (text, high)
 
 
 def price_line(episode: Dict[str, Any], th: Dict[str, Any], wpm: float) -> str:
@@ -394,7 +459,7 @@ def price_line(episode: Dict[str, Any], th: Dict[str, Any], wpm: float) -> str:
         later = datetime.date.today() > datetime.date.fromisoformat(price["until"])
         name = "usdPer20MinutesAfter" if later else "usdPer20Minutes"
         key = "price." + name
-        usd = minutes / 20 * finite(price[name])
+        usd = minutes / 20 * setting_number(price[name], PRICE_PREFIX + name)
     except (KeyError, TypeError, ValueError):
         raise PriceError("Nothing was sent to Gemini: the setting podcast.engines.gemini.%s is missing or not valid, "
                          "so the price of this render is unknown." % key)
@@ -688,26 +753,39 @@ def write_text(path: Path, text: str) -> None:
 
 
 def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
-    """The podcast settings, with every missing part of loudness taken from the bundled settings. Everything a
-    render reads after it has spoken is checked here, so a bad file stops before anything is spoken."""
+    """The podcast settings, with every missing part of loudness and timeouts taken from the bundled settings.
+    Everything a render reads after it has spoken is checked here, so a bad file stops before anything is spoken."""
     p = Path(path) if path else DEFAULT_THRESHOLDS
+    unreadable = "could not read the podcast settings from %s" % p.name
+
+    def bad(name: str, allowed: str) -> RenderError:
+        return RenderError("%s: the setting podcast.%s is missing or not valid (it must be %s)"
+                           % (unreadable, name, allowed))
+
     try:
         th = json.loads(p.read_text(encoding="utf-8"))["podcast"]
-        bundled = json.loads(DEFAULT_THRESHOLDS.read_text(encoding="utf-8"))["podcast"]["loudness"]
-        check_finite(th)
-        loud = dict(bundled, **th.get("loudness", {}))
-        th["loudness"] = {key: (int if key == "maxEncodes" else float)(loud[key]) for key in bundled}
-        for key in ("speakerChange", "sameSpeaker", "segment"):
-            int(th["pauseMs"][key])
-        int(th["sampleRate"])
-        float(th["geminiChunkMinutes"])
-        if not re.match(r"\d+[kK]?\Z", str(th["mp3Bitrate"])):
-            raise ValueError("mp3Bitrate")
-        for value in (th.get("timeouts") or {}).values():
-            float(value)
+        bundled = json.loads(DEFAULT_THRESHOLDS.read_text(encoding="utf-8"))["podcast"]
+        for block in ("loudness", "timeouts"):
+            own = th.get(block, {})
+            if not isinstance(own, dict):
+                raise bad(block, "a group of settings")
+            th[block] = dict(bundled[block], **own)
+        for name in SETTING_RANGES:
+            if name.startswith(PRICE_PREFIX):
+                continue
+            *blocks, key = name.split(".")
+            node = th
+            try:
+                for block in blocks:
+                    node = node[block]
+                node[key] = setting_number(node[key], name)
+            except (KeyError, TypeError, ValueError):
+                raise bad(name, allowed_range(name))
+        if not re.match(r"[1-9]\d*[kK]?\Z", str(th["mp3Bitrate"])):
+            raise bad("mp3Bitrate", "a bit rate such as 64k")
         return th
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        raise RenderError("could not read the podcast settings from %s" % p.name)
+        raise RenderError(unreadable)
 
 
 def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any], keep: Optional[Path],

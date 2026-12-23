@@ -157,9 +157,10 @@ def test_thresholds_file_is_read(tmp_path):
     assert assemble.pause_ms(a, b, THRESHOLDS["pauseMs"]) == THRESHOLDS["pauseMs"]["speakerChange"]
     # the CLI reads --thresholds: a file with no fake speaking speed stops the run with a plain message
     bad = tmp_path / "t.json"
-    bad.write_text(json.dumps({"podcast": {"wpm": {"fake": {}}}}), encoding="utf-8")
+    speeds = dict(THRESHOLDS["wpm"], fake={})
+    bad.write_text(json.dumps({"podcast": dict(THRESHOLDS, wpm=speeds)}), encoding="utf-8")
     r = render(FIX / "episode-en.json", tmp_path / "o", "--thresholds", str(bad))
-    assert r.returncode == 1 and "speaking-speed" in r.stderr
+    assert r.returncode == 1 and "podcast.wpm.fake." in r.stderr
 
 
 def test_join_uses_pause_thresholds(tmp_path):
