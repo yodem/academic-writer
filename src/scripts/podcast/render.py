@@ -355,12 +355,17 @@ def price_line(episode: Dict[str, Any], th: Dict[str, Any], wpm: float) -> str:
     """About what a paid Gemini render of this script costs, from the settings' price and today's date."""
     words = sum(len(t["text"].split()) for s in episode["segments"] for t in s["turns"])
     minutes = words / float(wpm)
+    key = "price"
     try:
-        price = th["engines"]["gemini"]["price"]
+        price = th["engines"]["gemini"][key]
+        key = "price.until"
         later = datetime.date.today() > datetime.date.fromisoformat(price["until"])
-        usd = minutes / 20 * float(price["usdPer20MinutesAfter" if later else "usdPer20Minutes"])
+        name = "usdPer20MinutesAfter" if later else "usdPer20Minutes"
+        key = "price." + name
+        usd = minutes / 20 * float(price[name])
     except (KeyError, TypeError, ValueError):
-        return "Price: unknown (no Gemini price in the settings) for about %.1f minutes of audio." % minutes
+        raise PriceError("Nothing was sent to Gemini: the setting podcast.engines.gemini.%s is missing or not valid, "
+                         "so the price of this render is unknown." % key)
     tries = 1 + int(th["engines"]["gemini"].get("retries", 1))
     return ("Price: about $%.2f for about %.1f minutes of Gemini audio (an estimate). A part that fails is tried "
             "up to %d times, and each try may be charged." % (math.ceil(usd * 100) / 100.0, minutes, tries))
@@ -600,18 +605,19 @@ def load_record(folder: Path, episode: Dict[str, Any]) -> Dict[str, Any]:
         raise incomplete
 
 
-def staging_of(folder: Path) -> Optional[Path]:
-    """The staging folder that ``folder`` is the spoken parts of, or None for a folder of the author's."""
-    folder = folder.resolve()
-    ours = folder.name.startswith(PARTS) and folder.parent.name.startswith(publish.STAGING)
-    return folder.parent if ours else None
+def kept_note(folder: Path) -> str:
+    """Where the kept parts are and how large. This program never deletes that folder."""
+    size = 0
+    with contextlib.suppress(OSError):
+        size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+    return "The spoken parts are kept in %s (%.1f MB)" % (folder.resolve(), size / 1e6)
 
 
 def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[str, Any], stage: Path,
                 headroom: Optional[float]) -> str:
     """After a peak failure: keep the spoken parts and give the command that makes the episode from them, without
-    speaking or paying again. Parts spoken in this run stay in ``stage``, which loses its mark so that neither this
-    run nor a later one deletes it. ``headroom`` is that of the last try when the peak was too high: the command then
+    speaking or paying again. Parts spoken in this run stay in ``stage``: once their record is saved there, neither
+    this run nor a later one deletes it (publish.remove_ours). ``headroom`` is that of the last try when the peak was too high: the command then
     starts with more room, so it does not repeat the same encodes. "" when the parts could not be recorded."""
     if args.from_audio:
         folder = Path(args.from_audio)
@@ -620,9 +626,10 @@ def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[
         try:
             save_record(folder, episode, record["backend"], record["label"], record["parts"],
                         [Path(part["wav"]).name for part in record["parts"]], stage)
-            (stage / publish.MARKER).rmdir()
         except OSError:
             return ""
+        with contextlib.suppress(OSError):
+            (stage / publish.MARKER).rmdir()
     command = [sys.executable, str(HERE / "render.py"), os.path.abspath(args.episode),
                "--from-audio", os.path.abspath(str(folder)), "--out", os.path.abspath(args.out)]
     for flag, value in (("--evidence", args.evidence), ("--profile", args.profile), ("--thresholds", args.thresholds)):
@@ -630,19 +637,12 @@ def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[
             command += [flag, os.path.abspath(value)]
     if args.final:
         command.append("--final")
-    room = args.headroom_db if headroom is None else headroom + ROOM_STEP_DB
+    room = getattr(args, "headroom_db", None) if headroom is None else headroom + ROOM_STEP_DB
     if room is not None:
         command += ["--headroom-db", "%.2f" % room]
     line = subprocess.list2cmdline(command) if os.name == "nt" else " ".join(shlex.quote(c) for c in command)
-    kept = "The spoken parts are kept."
-    staged = staging_of(folder)
-    if staged is not None:
-        size = 0
-        with contextlib.suppress(OSError):
-            size = sum(p.stat().st_size for p in staged.rglob("*") if p.is_file())
-        kept = ("The spoken parts are kept in %s (%.1f MB); that folder is removed when the episode is finished "
-                "from them." % (staged, size / 1e6))
-    return "\n%s This command finishes the episode from them, without speaking again:\n%s" % (kept, line)
+    return ("\n%s; you may delete that folder once the episode is finished. This command finishes the episode from "
+            "them, without speaking again:\n%s" % (kept_note(folder), line))
 
 
 def write_text(path: Path, text: str) -> None:
@@ -788,11 +788,6 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
         publish.publish(out, stage)
         if not from_audio:  # nothing was spoken, so the lines of an interrupted run stay
             drop_saved_lines(out, record)
-        staged = staging_of(Path(from_audio)) if from_audio else None
-        if staged is not None:  # the parts an earlier render left there after a peak failure
-            with contextlib.suppress(OSError):
-                publish.mark(staged)
-                publish.remove_ours(staged)
 
     spoken_by_other = [p for p in record["parts"] if p["fallback"]]
     ids = list(dict.fromkeys(sid for p in spoken_by_other for sid, _ in p["turns"]))
@@ -803,6 +798,8 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
                    % (spoken_by_other[-1]["fallback"], record["label"], ", ".join(fallback_chunks), ", ".join(ids)))
     for line in result["warnings"]:
         procs.tell(line)
+    if from_audio:
+        procs.tell(kept_note(Path(from_audio)) + "; you may delete that folder.")
     print(json.dumps({"mp3": str(out / "episode.mp3"), "seconds": round(result["seconds"], 2),
                       "chunks": len(record["parts"]), "backend": record["backend"],
                       "fallbackChunks": fallback_chunks, "fallbackSegments": ids,

@@ -490,6 +490,23 @@ def test_gemini_is_sent_nothing_until_the_key_is_free_or_the_price_has_a_yes(
         assert "Price: about $" in err
 
 
+def test_a_paid_render_without_a_price_in_the_settings_sends_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    spoken = []
+    monkeypatch.setattr(backends.gemini.Backend, "render_chunk", lambda *a, **k: spoken.append(1))
+    monkeypatch.setattr(render.assemble, "require_ffmpeg", lambda: None)
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    del data["podcast"]["engines"]["gemini"]["price"]
+    settings = tmp_path / "thresholds.json"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    code = render.main([str(ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json"), "--out",
+                        str(tmp_path / "o"), "--thresholds", str(settings), "--fallback", "none",
+                        "--gemini-tier", "paid", "--paid-yes"])
+    err = capsys.readouterr().err
+    assert code == 3 and not spoken and "podcast.engines.gemini.price" in err, err
+    assert not (tmp_path / "o").exists()
+
+
 @pytest.mark.parametrize("today,usd", [("2026-12-31", "$0.27"), ("2027-01-01", "$0.54")])
 def test_the_price_line_follows_the_date(monkeypatch, today, usd):
     class Day(render.datetime.date):

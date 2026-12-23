@@ -121,8 +121,8 @@ def mark(folder: Path) -> None:
 
 def remove_ours(folder: Path) -> None:
     """Delete a working folder that bears our mark, the mark last. Without the mark only an empty folder goes, and a
-    link or a file is left alone."""
-    if os.path.islink(str(folder)) or not folder.is_dir():
+    link or a file is left alone, and so is a folder whose spoken parts have a record (kept after a peak failure)."""
+    if os.path.islink(str(folder)) or not folder.is_dir() or any(folder.glob("parts-*/audio.json")):
         return
     with contextlib.suppress(OSError):
         if (folder / MARKER).is_dir():

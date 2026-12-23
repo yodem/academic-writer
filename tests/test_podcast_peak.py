@@ -564,14 +564,14 @@ def headroom(command):
 
 
 @needs_ffmpeg
-def test_the_printed_command_gets_below_the_limit_and_then_drops_the_staging_folder(tmp_path, capsys):
+def test_the_printed_command_gets_below_the_limit_and_keeps_the_parts(tmp_path, capsys):
     """Real encodes and real measurements, against a limit that the first call cannot meet."""
     out = tmp_path / "a"
     limit = settings_file(tmp_path, maxPeakDbtp=-12.0)
     code, _, err = run(capsys, FIX / "episode-en.json", out, "--thresholds", str(limit))
     asked = []
     while code == 1 and len(asked) < 6:
-        staged, = out.glob(".episode-staging-*")
+        staged, = out.glob(".episode-staging-*/parts-*")
         size = sum(p.stat().st_size for p in staged.rglob("*") if p.is_file())
         assert str(staged.resolve()) in err and "%.1f MB" % (size / 1e6) in err, err
         command = shlex.split(err.strip().splitlines()[-1])
@@ -582,4 +582,49 @@ def test_the_printed_command_gets_below_the_limit_and_then_drops_the_staging_fol
     assert asked and all(b >= a + 3.0 for a, b in zip(asked, asked[1:])), asked
     assert asked[0] >= LOUD["encoderHeadroomDb"] + 3.0
     assert measure(out / "episode.mp3")[1] <= -12.0
-    assert not list(out.glob(".episode-staging-*"))
+    assert str(staged.resolve()) in err and "delete" in err and (staged / "audio.json").is_file()
+
+
+@needs_ffmpeg
+def test_a_folder_that_from_audio_names_is_never_deleted_whatever_its_name(tmp_path, capsys):
+    staged = tmp_path / ".episode-staging-mine"
+    kept = staged / "parts-mine"
+    assert run(capsys, FIX / "episode-en.json", tmp_path / "a", "--keep-audio", str(kept))[0] == 0
+    (kept / "notes.txt").write_text("the author's", encoding="utf-8")
+    (staged / "other.txt").write_text("the author's", encoding="utf-8")
+    before = snapshot(kept), snapshot(staged)
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "b", "--from-audio", str(kept))
+    assert code == 0, err
+    assert (snapshot(kept), snapshot(staged)) == before
+    size = sum(len(b) for b in before[0].values())
+    last = err.strip().splitlines()[-1]
+    assert str(kept.resolve()) in last and "%.1f MB" % (size / 1e6) in last and "delete" in last, err
+
+
+@needs_ffmpeg
+def test_a_caller_without_headroom_db_still_gets_the_command(tmp_path, capsys, monkeypatch):
+    fake_measure(monkeypatch, [None])
+    args = render.argparse.Namespace(
+        episode=str(FIX / "episode-en.json"), backend="fake", out=str(tmp_path / "a"), final=False,
+        thresholds=None, evidence=None, profile=None, from_audio=None, keep_audio=None)
+    assert render.run(args) == 1
+    assert "--from-audio" in capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_recorded_parts_survive_when_the_mark_cannot_be_removed(tmp_path, capsys, monkeypatch):
+    out = tmp_path / "a"
+    real = Path.rmdir
+
+    def stuck(self):
+        if self.name == render.publish.MARKER:
+            raise OSError("stuck")
+        real(self)
+    with monkeypatch.context() as patch:
+        fake_measure(patch, [None])
+        patch.setattr(Path, "rmdir", stuck)
+        code, _, err = run(capsys, FIX / "episode-en.json", out)
+    assert code == 1, err
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert render.main(command[2:]) == 0, capsys.readouterr().err  # the next run does not clean them away either
+    assert list(out.glob(".episode-staging-*/parts-*/chunk-*.wav"))
