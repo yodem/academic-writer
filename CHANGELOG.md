@@ -3,8 +3,16 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+
+## [0.27.0] — 2026-12-30
 ### Added
 - **A switch for the AI rule check.** The empty file `~/.academic-writer/ai-rules-off` turns it off on your computer: drafts are then allowed for every course. Without the file nothing changes.
+
+### Fixed
+- **`scripts/verify` counts the CLI tests on Node 24.**
+- **Setup no longer hands the voice profile to helpers that were removed.** The style step now points to `/academic-writer:setup voice`.
+- **A Lemida hand-in row with an address that cannot be read is reported as a bad row** instead of stopping the run.
+- **The draft's word limit no longer counts footnote definitions.**
 
 ## [0.26.0] — 2026-12-24
 ### Added

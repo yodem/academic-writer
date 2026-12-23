@@ -410,3 +410,10 @@ def test_sync_refuses_close_when_module_type_changes_after_listing(tmp_path, cap
     assert "changed since it was listed" in report["errors"][0]["reason"]
     assert status_of(reg, "kane", tid) == "open"
     assert all(c["status"] != "done" for c in chores.load(reg))
+
+
+def test_row_problem_names_a_url_that_cannot_be_parsed_instead_of_raising(tmp_path):
+    reg = make_reg(tmp_path)
+    good = row(add(reg, "kane", "assignment", "701"), status="submitted")
+    for url in ("http://[lemida", "https://lemida]/x", "http://[not-an-address]/"):
+        assert "url" in tasks.row_problem({**good, "url": url}), url

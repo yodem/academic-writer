@@ -559,7 +559,10 @@ def row_problem(row: Any) -> str | None:
         return "cmid is not a positive integer or a string of digits"
     if not isinstance(row.get("url"), str):
         return "url is not an http or https URL with a host"
-    parts = urllib.parse.urlsplit(row["url"])
+    try:
+        parts = urllib.parse.urlsplit(row["url"])
+    except ValueError:  # for example an unclosed "[" in the host
+        return "url is not an http or https URL with a host"
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return "url is not an http or https URL with a host"
     if row.get("type") not in ROW_TYPES:

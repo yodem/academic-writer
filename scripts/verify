@@ -73,7 +73,8 @@ else
   # aw CLI tests (node --test): require a nonzero pass count
   cli_out="$(npm run test:cli 2>&1)" || { echo "$cli_out"; fail; }
   echo "$cli_out"
-  cli_n="$(echo "$cli_out" | sed -n -E 's/^# pass ([0-9]+)$/\1/p' | tail -1)"
+  # "# pass N" is the TAP reporter (Node 22 piped); "ℹ pass N" is the spec reporter (the default from Node 24)
+  cli_n="$(echo "$cli_out" | sed -n -E 's/^(#|ℹ) pass ([0-9]+)$/\2/p' | tail -1)"
   if [ -z "$cli_n" ] || [ "$cli_n" -eq 0 ]; then
     echo "verify: 0 tests collected" >&2
     fail

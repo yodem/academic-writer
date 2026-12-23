@@ -55030,6 +55030,9 @@ function topoSort(units) {
 function normalize2(value) {
   return value.normalize("NFC").replace(/\s+/gu, " ").trim();
 }
+function withoutFootnoteDefinitions(text4) {
+  return text4.replace(/^\[\^[^\]]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*$/gmu, "");
+}
 function splitParagraphs(text4) {
   return text4.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
 }
@@ -55147,7 +55150,7 @@ function runGates(unit, text4, paragraphs2, ctx) {
     }
   }
   if (Array.isArray(unit.paragraphs)) {
-    const words = (ctx.quoteCheckText ?? text4).split(/\s+/).filter(Boolean).length;
+    const words = withoutFootnoteDefinitions(ctx.quoteCheckText ?? text4).split(/\s+/).filter(Boolean).length;
     const para = thresholds_default.paragraph;
     const n = Math.max(1, unit.paragraphs.length);
     const bonus = unit.role === "intro" || unit.role === "conclusion" ? para.wordCeilingIntroConclusionBonus : 0;
