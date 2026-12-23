@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "course": "river-ethics",
+  "title": "אתיקה של נהרות",
+  "domain": "philosophy",
+  "quoteLanguage": "source",
+  "lessons": [
+    {
+      "number": 1,
+      "title": "חובת הגדה",
+      "thinker": "תלמור",
+      "topic": "חובה והנאה",
+      "canonical": "2030-01-07-1000",
+      "alternates": [
+        "2030-01-14-1000"
+      ],
+      "readings": [
+        {
+          "book": "example-book",
+          "pages": "three",
+          "title": "מכתבים על הגאות",
+          "thinker": "תלמור",
+          "language": "he",
+          "pdf": "sources/tides.pdf",
+          "cite": {
+            "style": "printed",
+            "text": "תלמור, מכתבים על הגאות"
+          },
+          "untrustedMarkers": []
+        }
+      ],
+      "exclusions": [
+        {
+          "book": "example-book",
+          "pages": "6",
+          "reason": "not assigned"
+        }
+      ],
+      "nameCorrections": [
+        {
+          "wrong": "תל מור",
+          "right": "תלמור"
+        }
+      ]
+    }
+  ]
+}

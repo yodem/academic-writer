@@ -920,6 +920,58 @@
           "subfeatures": []
         }
       ]
+    },
+    {
+      "id": "anki-cards",
+      "name_he": "כרטיסיות Anki משיעור",
+      "description_he": "כרטיסיות בדוקות מההרצאה ומחומר הקריאה של שיעור אחד, עם הציטוט בהקשרו, שאפשר לעדכן בלי לאבד את החזרות.",
+      "command": "/academic-writer:courses anki",
+      "status": "partial",
+      "tested": "unit",
+      "subfeatures": [
+        {
+          "id": "anki-quotes",
+          "name": "Each card carries its whole source paragraph, copied by code, with the printed page when the scan has one",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "anki-check-gate",
+          "name": "A card that failed its check, was never checked or changed after it is not loaded",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "anki-update",
+          "name": "Loading a lesson again adds nothing twice, keeps review history and leaves the student's own changes",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "anki-source-fixes",
+          "name": "The text is compared with its page images, and the corrections are applied again on every later gather",
+          "status": "partial",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "anki-gap-check",
+          "name": "A fresh reader looks for missing points before cards are written; every claim that a point is covered is checked, and no card is saved without it",
+          "status": "partial",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "anki-learn",
+          "name": "Proposes rules from what the student did with the cards and why points were missed; only accepted rules are used, and Anki is only read",
+          "status": "partial",
+          "tested": "unit",
+          "subfeatures": []
+        }
+      ]
     }
   ],
   "onboarding": {

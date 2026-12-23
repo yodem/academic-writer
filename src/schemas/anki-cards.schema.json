@@ -1,0 +1,333 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Anki card file",
+  "description": "cards.json of one course. $defs/card is also the shape of one card in a writer batch (no id for a new idea, no results, no quote keys). $defs/loadLog is load-log.json.",
+  "type": "object",
+  "required": [
+    "version",
+    "course",
+    "cards"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "course": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "cards": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/card"
+          },
+          {
+            "required": [
+              "id"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "card": {
+      "type": "object",
+      "required": [
+        "lesson",
+        "layer",
+        "type",
+        "work",
+        "question",
+        "short",
+        "elaboration",
+        "context",
+        "sources"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*-[0-9a-f]{12}$"
+        },
+        "lesson": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0 is a course-wide overview"
+        },
+        "layer": {
+          "enum": [
+            "lecture",
+            "text",
+            "overview",
+            "terms"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "idea": {
+          "type": "string",
+          "minLength": 1,
+          "description": "idea id in the card plan"
+        },
+        "work": {
+          "type": "string",
+          "minLength": 1,
+          "description": "the work and place line shown on the card"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "short": {
+          "type": "string",
+          "minLength": 1
+        },
+        "elaboration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "context": {
+          "type": "string",
+          "minLength": 1
+        },
+        "term": {
+          "type": "string",
+          "minLength": 1
+        },
+        "original": {
+          "type": "string",
+          "minLength": 1
+        },
+        "chain": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2
+        },
+        "link": {
+          "type": "string",
+          "minLength": 1
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sides": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "values"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 2
+        },
+        "axis": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source"
+          },
+          "minItems": 1
+        },
+        "thinker": {
+          "type": "string",
+          "minLength": 1,
+          "description": "set on a whole-argument overview of one thinker; absent on a course overview"
+        },
+        "codeCheck": {
+          "$ref": "#/$defs/result"
+        },
+        "verdict": {
+          "$ref": "#/$defs/result"
+        }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "para",
+        "sentences"
+      ],
+      "properties": {
+        "para": {
+          "type": "string",
+          "minLength": 1,
+          "description": "paragraph or lecture topic id in the pack"
+        },
+        "lesson": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "the pack the paragraph is in; default is the card's own lesson"
+        },
+        "sentences": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "whole paragraph, copied by code"
+        },
+        "key": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "cite": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lang": {
+          "enum": [
+            "he",
+            "en"
+          ]
+        },
+        "translation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "model-written Hebrew, shown labelled under the quote"
+        }
+      },
+      "additionalProperties": false
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "pass",
+        "hash"
+      ],
+      "properties": {
+        "pass": {
+          "type": "boolean"
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "loadLog": {
+      "type": "object",
+      "required": [
+        "version",
+        "course",
+        "cards"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "course": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "noteType": {
+          "type": "object",
+          "required": [],
+          "properties": {
+            "templatesHash": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "cards": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/loaded"
+          }
+        }
+      }
+    },
+    "loaded": {
+      "type": "object",
+      "required": [
+        "noteId",
+        "hash",
+        "fieldsHash",
+        "deck"
+      ],
+      "properties": {
+        "noteId": {
+          "type": "integer"
+        },
+        "hash": {
+          "type": "string",
+          "minLength": 1,
+          "description": "content hash that was loaded"
+        },
+        "fieldsHash": {
+          "type": "string",
+          "minLength": 1,
+          "description": "hash of the fields as written, to see a student's edit"
+        },
+        "deck": {
+          "type": "string",
+          "minLength": 1
+        },
+        "loadedAt": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

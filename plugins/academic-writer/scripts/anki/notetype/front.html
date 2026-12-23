@@ -1,0 +1,13 @@
+<div class="board front k-{{Kind}}" dir="rtl">
+<div class="ours">
+<div class="meta"><b>{{Type}}</b> <span>{{Work}}</span></div>
+<div class="ask">
+{{#Term}}<div class="headword">{{Term}} <span lang="en" dir="ltr">{{Original}}</span></div>{{/Term}}
+<div class="question">{{Question}}</div>
+{{#SidesFront}}<div class="sides">{{SidesFront}}</div>{{/SidesFront}}
+{{^SidesFront}}<div class="fig">{{Before}}<div class="n ans open {{#After}}prem{{/After}}"><p><span class="sr">כאן באה התשובה</span></p></div>{{After}}</div>{{/SidesFront}}
+{{#TableFront}}<div class="map">{{TableFront}}</div>{{/TableFront}}
+</div>
+</div>
+<div class="text"></div>
+</div>

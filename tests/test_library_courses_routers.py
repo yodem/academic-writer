@@ -10,7 +10,7 @@ SKILLS = ROOT / "src" / "skills"
 # router -> (phases in table order, default phase or None)
 ROUTERS = {
     "library": (["ingest", "ingest-book", "ocr", "kotar-fetch", "library-eval"], None),
-    "courses": (["term", "dashboard", "lesson-notes"], "term"),
+    "courses": (["term", "dashboard", "lesson-notes", "anki"], "term"),
 }
 # arguments the default phase of a router handles itself (not phases of their own)
 DEFAULT_PHASE_STEPS = {"courses": {"extract-handoff", "trove-notes", "calendar-sync", "validate"}}

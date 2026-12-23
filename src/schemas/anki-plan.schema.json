@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Anki card plan",
+  "description": "plan-<lesson>.json: ideas per paragraph or lecture topic, one card per idea.",
+  "type": "object",
+  "required": [
+    "version",
+    "course",
+    "lesson",
+    "paragraphs"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "course": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "lesson": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "paragraphs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "gapCheck": {
+      "type": "object",
+      "description": "written by plan.py add: the plan the gap check read",
+      "required": [
+        "hash",
+        "added"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "added": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "causes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "id",
+        "labels",
+        "ideas"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ideas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/idea"
+          }
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "a few words on why there is no card"
+        },
+        "kind": {
+          "enum": [
+            "covered",
+            "side",
+            "example",
+            "apparatus",
+            "heading"
+          ],
+          "description": "why there is no card; required by plan.py when ideas is empty"
+        },
+        "by": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "covered: the ideas that say it, N:ID for lesson N"
+        }
+      },
+      "additionalProperties": false
+    },
+    "idea": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "sentences"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sentences": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 1
+        },
+        "gist": {
+          "type": "string",
+          "minLength": 1
+        },
+        "main": {
+          "type": "boolean",
+          "description": "kept at the main depth; absent counts as true"
+        },
+        "link": {
+          "type": "string",
+          "minLength": 1,
+          "description": "the reading idea that a lecture idea repeats or adds to"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

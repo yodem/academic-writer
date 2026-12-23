@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "course": "river-ethics",
+  "lesson": 1,
+  "paragraphs": [
+    {
+      "id": "p14",
+      "labels": [
+        "definition"
+      ],
+      "ideas": [
+        {
+          "id": "p14.i1",
+          "type": "term",
+          "sentences": [
+            0
+          ],
+          "gist": "הגדרת חובה"
+        }
+      ]
+    },
+    {
+      "id": "p16",
+      "labels": [
+        "premise",
+        "inference"
+      ],
+      "ideas": [
+        {
+          "id": "p16.i1",
+          "type": "premise",
+          "sentences": [
+            2
+          ],
+          "gist": "בלי קבלה אין חובה"
+        },
+        {
+          "id": "p16.i2",
+          "type": "argument",
+          "sentences": [
+            1,
+            2,
+            3
+          ],
+          "gist": "החובה תלויה בהנאה"
+        }
+      ]
+    },
+    {
+      "id": "e1",
+      "labels": [
+        "thesis",
+        "objection",
+        "reply"
+      ],
+      "ideas": [
+        {
+          "id": "e1.i1",
+          "type": "objection",
+          "sentences": [
+            1,
+            2,
+            3
+          ],
+          "gist": "אין חוב למים"
+        }
+      ]
+    },
+    {
+      "id": "e2",
+      "labels": [
+        "transition"
+      ],
+      "ideas": [],
+      "reason": "the lesson does not use it"
+    },
+    {
+      "id": "l1",
+      "labels": [
+        "thesis"
+      ],
+      "ideas": [
+        {
+          "id": "l1.i1",
+          "type": "claim",
+          "sentences": [
+            3
+          ],
+          "gist": "החובה נולדת מן ההנאה",
+          "link": "p16.i2"
+        }
+      ]
+    }
+  ]
+}

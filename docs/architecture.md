@@ -1,5 +1,5 @@
 ---
-last-reviewed: 2026-11-25
+last-reviewed: 2026-12-22
 covers:
   - src/skills
   - src/agents
@@ -7,6 +7,7 @@ covers:
   - src/hooks/src/lifecycle
   - src/hooks/hooks.json
   - src/scripts/courses
+  - src/scripts/anki
   - src/scripts/pageindex
   - src/thresholds.json
   - src/brand/DESIGN.md
@@ -20,15 +21,16 @@ Draft by Claude, 2026-11-24, from the tree, CLAUDE.md and CHANGELOG. Plugin vers
 ## Parts
 - Skills (`src/skills/`): four user-facing routers, `write`, `setup`, `library`, `courses`, each with phase files
   under `phases/`. A phase is a command: `/academic-writer:write edit`. See adr/0002.
-- Agents (`src/agents/`): `architect` (thesis options, outline) and `auditor` (citation hard gate against
-  `sources.json`).
+- Agents (`src/agents/`): `architect` (thesis options, outline), `auditor` (citation hard gate against
+  `sources.json`), and `card-writer` and `card-auditor` (Anki cards of one lesson).
 - `aw` CLI (`src/cli/src/`, TypeScript, bundled by esbuild): `draft`, `synthesize`, `evidence`, `proofread`, `revise`,
   `ocr`, `docx`, `voice`, `library/` (Trove default, optional PageIndex, retrieval ledger, blind eval).
 - Hooks (`src/hooks/src/lifecycle/`, registry `src/hooks/hooks.json`): session env, subagent start/stop (activity
   events), gate enforcement, voice pull, stop notice. Every hook skips silently without `.academic-helper/profile.md`.
 - Python scripts (`src/scripts/`): DOCX generation and diff, citation guard, voice scoring, `gate.py`, `home.py`,
   `setup_checks.py`, `courses/` (term registry, Lemida sync, nightly job, local dashboard), `ocr/`, `kotar/`,
-  `pageindex/` (pinned local helper `pilib`).
+  `pageindex/` (pinned local helper `pilib`), `anki/` (lesson pack, card plan, checks, note type and the loader that
+  talks to AnkiConnect on 127.0.0.1; see adr/0007).
 - Dashboard (`src/scripts/courses/dashboard/`): Python stdlib server on 127.0.0.1, SSE, brand tokens from
   `src/brand/DESIGN.md`. See adr/0004.
 - Mod (`src/mod/`): TSX pane showing live activity in Claude Code only; every feature has a dashboard equivalent.
@@ -63,7 +65,7 @@ Sources come from Trove (default) or a PageIndex library per project (`.academic
 ## Quality bar
 CI (`.github/workflows/ci.yml`) runs the same gates as `release.yml`: version agreement, privacy, brand, pytest,
 CLI tests, typechecks, smoke of the built plugin, dashboard e2e (Playwright, baselines from CI rendering). Skill
-routing has a 10-prompt eval and a listing-size budget (docs/skill-budget.md).
+routing has an 11-prompt eval and a listing-size budget (docs/skill-budget.md).
 
 ## Known debt
 - `src/pi-skills/`, `src/cli/src/pi.ts` and the `piModel` routes in thresholds.json (an optional cross-family judge)

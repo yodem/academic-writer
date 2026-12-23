@@ -5,7 +5,9 @@ Read-only: no installs, no writes, no model calls. The Gemini key is only tested
 is never read into any output.
 
 Usage:
-  python3 setup_checks.py [--json]
+  python3 setup_checks.py [--json] [--anki]
+
+--anki also asks the Anki on this computer whether it answers (AnkiConnect); without it nothing is contacted.
 """
 from __future__ import annotations
 
@@ -21,6 +23,9 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 MIN_PYTHON = (3, 9)
 MIN_NODE = 20
 SETUP_FIX = "/academic-writer:setup"
+ANKI_ADDON = "2055492159"  # AnkiConnect's add-on code, also the name of its folder
+ANKI_TEXT = ("Optional, only for Anki cards. Install Anki from https://apps.ankiweb.net%s, open it, then "
+             "Tools > Add-ons > Get Add-ons, type the code " + ANKI_ADDON + " and restart Anki.")
 ADDONS = {"python-docx": "docx", "lxml": "lxml", "pdfplumber": "pdfplumber",
           "pymupdf": "fitz", "jsonschema": "jsonschema"}
 
@@ -76,6 +81,7 @@ FIX_LINES = {
               "then sign in to Kotar through your university library."),
     "moodle": ("Sign in to your course site (Moodle) in Chrome with the Claude in Chrome extension; the plugin never asks for your password.",
                "Sign in to your course site (Moodle) in Chrome with the Claude in Chrome extension; the plugin never asks for your password."),
+    "ankiconnect": (ANKI_TEXT % " (or winget install --id Anki.Anki -e)", ANKI_TEXT % " (or brew install --cask anki)"),
     "pageindex": ("Optional. Run /academic-writer:setup update-tools to add it.",
                   "Optional. Run /academic-writer:setup update-tools to add it."),
     "ffmpeg": ("Needed only for podcast episodes. Open PowerShell and run: winget install ffmpeg. Then restart Claude Code.",
@@ -314,6 +320,55 @@ def _manual(cid: str, label: str, reason: str) -> Check:
     return _check(cid, label, None, optional=True, reason_he=reason, fix=SETUP_FIX)
 
 
+def anki_answers(env: Mapping[str, str]) -> bool:
+    """True when AnkiConnect answers on this computer. One read-only request; only main() passes this in."""
+    folder = str(Path(__file__).resolve().parent / "anki")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    import connect
+    try:
+        connect.Client(env.get("ANKI_CONNECT_URL"), env.get("ANKI_CONNECT_KEY")).call("version")
+    except connect.AnkiError:
+        return False
+    return True
+
+
+def _anki_app_and_data(env: Mapping[str, str], platform: str) -> Tuple[List[str], Path]:
+    """Where the Anki program may be, and the folder Anki keeps its profiles and add-ons in."""
+    home = Path(env.get("HOME") or str(Path.home()))
+    if platform == "darwin":
+        apps = ["/Applications/Anki.app", str(home / "Applications" / "Anki.app")]
+        data = home / "Library" / "Application Support" / "Anki2"
+    elif platform.startswith("win") or platform in ("cygwin", "msys"):
+        roots = [env.get("LOCALAPPDATA", "") + "\\Programs" if env.get("LOCALAPPDATA") else None,
+                 env.get("ProgramFiles") or r"C:\Program Files"]
+        apps = [r + "\\Anki\\anki.exe" for r in roots if r]
+        data = Path(env.get("APPDATA") or str(home / "AppData" / "Roaming")) / "Anki2"
+    else:
+        apps = []
+        data = home / ".local" / "share" / "Anki2"
+    return apps, Path(env["ANKI_BASE"]) if env.get("ANKI_BASE") else data
+
+
+def _anki(env: Mapping[str, str], which: Callable[[str], Optional[str]], platform: str,
+          exists: Callable[[str], bool], anki: Optional[Callable[[Mapping[str, str]], bool]]) -> Check:
+    label = "Anki (לכרטיסיות)"
+    answers = anki(env) if anki else None
+    if answers:
+        return _check("ankiconnect", label, True, optional=True, found="AnkiConnect")
+    apps, data = _anki_app_and_data(env, platform)
+    app = which("anki") or next((a for a in apps if exists(a)), None)
+    if not app:
+        return _check("ankiconnect", label, False, optional=True,
+                      reason_he="Anki לא מותקן. הוא נחוץ רק לכרטיסיות", fix=SETUP_FIX)
+    if not exists(str(data / "addons21" / ANKI_ADDON)):
+        return _check("ankiconnect", label, False, optional=True, found=app,
+                      reason_he="Anki מותקן בלי התוסף AnkiConnect, ובלעדיו אי אפשר לטעון כרטיסיות", fix=SETUP_FIX)
+    reason = ("Anki סגור, וזה בסדר. פותחים אותו כשטוענים כרטיסיות" if answers is False
+              else "Anki והתוסף AnkiConnect מותקנים. מכאן לא בדקנו אם Anki פתוח")
+    return _check("ankiconnect", label, None, optional=True, found=app, reason_he=reason, fix=SETUP_FIX)
+
+
 def _pageindex(env: Mapping[str, str], which: Callable[[str], Optional[str]]) -> Check:
     label = "PageIndex"
     data = env.get("CLAUDE_PLUGIN_DATA")
@@ -362,7 +417,8 @@ def _nightly(env: Mapping[str, str], platform: str, role: Optional[str]) -> Chec
 
 def run_checks(env: Mapping[str, str], which: Callable[[str], Optional[str]] = shutil.which,
                run: Callable[[List[str]], Tuple[int, str]] = _run, platform: str = sys.platform,
-               cwd: Optional[str] = None, exists: Callable[[str], bool] = os.path.exists) -> List[Check]:
+               cwd: Optional[str] = None, exists: Callable[[str], bool] = os.path.exists,
+               anki: Optional[Callable[[Mapping[str, str]], bool]] = None) -> List[Check]:
     home = _home_path(env)
     hebrew = _is_hebrew(_target_language(env, home, cwd))
     python_check, exe = _python(which, run)
@@ -391,6 +447,7 @@ def run_checks(env: Mapping[str, str], which: Callable[[str], Optional[str]] = s
         _kotar(env, which, platform, exists),
         _manual("moodle", "אתר הקורסים (Moodle) ב-Chrome",
                 "אי אפשר לבדוק מכאן. צריך להיות מחוברים לאתר הקורסים ב-Chrome עם התוסף Claude in Chrome"),
+        _anki(env, which, platform, exists, anki),
         _pageindex(env, which),
         _nightly(env, platform, _role(home)),
         _tool("ffmpeg", "ffmpeg (להפקת פודקאסט)", "ffmpeg", which, True,
@@ -415,7 +472,7 @@ def main(argv: List[str]) -> int:
     # Skills run this through the Bash tool, which gets no CLAUDE_PLUGIN_DATA; they pass --data-dir instead.
     if "--data-dir" in argv and argv.index("--data-dir") + 1 < len(argv):
         env["CLAUDE_PLUGIN_DATA"] = argv[argv.index("--data-dir") + 1]
-    checks = run_checks(env)
+    checks = run_checks(env, anki=anki_answers if "--anki" in argv else None)
     if "--json" in argv:
         print(json.dumps(checks, ensure_ascii=False, indent=2))
         return 0

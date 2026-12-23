@@ -38,6 +38,9 @@ logs/
 # The course dashboard page IS shipped too
 !src/scripts/courses/dashboard/index.html
 !plugins/academic-writer/scripts/courses/dashboard/index.html
+# The Anki card templates ARE shipped too
+!src/scripts/anki/notetype/*.html
+!plugins/academic-writer/scripts/anki/notetype/*.html
 
 # The product site (GitHub Pages) is shipped too
 !site/

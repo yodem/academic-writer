@@ -1,0 +1,16 @@
+{
+  "name": "philosophy",
+  "labels": ["thesis", "definition", "distinction", "premise", "inference", "objection", "reply", "example",
+             "reported_view", "interpretation", "transition", "address", "apparatus"],
+  "types": [
+    {"key": "term", "label": "מושג", "layout": "entry", "use": "The text defines a term or first uses it in a technical sense."},
+    {"key": "claim", "label": "טענה מרכזית", "layout": "statement", "use": "The paragraph asserts and supports one main point."},
+    {"key": "distinction", "label": "הבחנה", "layout": "sides", "use": "Two things are contrasted on one named axis."},
+    {"key": "reason", "label": "נימוק", "layout": "argument", "use": "A reason is given for a claim."},
+    {"key": "argument", "label": "טיעון מרכזי", "layout": "argument", "use": "The main argument: premises and the conclusion they carry."},
+    {"key": "premise", "label": "הנחה", "layout": "argument", "use": "One premise or step that the argument needs."},
+    {"key": "objection", "label": "התנגדות ותשובה", "layout": "argument", "use": "An objection is voiced and answered."},
+    {"key": "overview", "label": "סקירה", "layout": "map", "use": "A comparison that spans two paragraphs or more."}
+  ],
+  "lecture": {"kind": "lecture", "label": "הרצאה", "layout": "spoken"}
+}

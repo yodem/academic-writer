@@ -17,6 +17,7 @@ See it in action on the **[Academic Writer site](https://yodem.github.io/academi
 Also useful:
 
 - **Python 3**, a free program the plugin uses to read PDFs and build Word files. Some Macs and most Linux computers already have it; if yours does not, setup shows you, click by click, how to install it from python.org. Setup also asks before installing the small add-ons it needs.
+- **[Anki](https://apps.ankiweb.net)** with the **AnkiConnect** add-on, only for [Anki cards from a lesson](#anki-cards-from-a-lesson).
 - **5 to 10 of your published articles** (PDF or Word), so the plugin can learn how you write.
 - **Your source texts** as PDFs or Word files. The optional [Trove](https://heytrove.ai) library (an online bookshelf for your sources; [install Trove](https://heytrove.ai/install), [docs](https://docs.heytrove.ai/)) lets the plugin search and quote them page by page.
 
@@ -115,6 +116,22 @@ Before you submit, run `/academic-writer:write proofread` for a typo, language a
 
 ---
 
+## Anki cards from a lesson
+
+For students: `/academic-writer:courses anki <course> [--lesson <n>]` turns a lesson (its lecture and required readings) into Hebrew flashcards in Anki. The course has to be set up first (`/academic-writer:courses`). Without `--lesson` it takes every lesson whose material is there, and it learns from the changes you make to your cards (only the rules you accept are used).
+
+**What it does.** It shows how many cards each paragraph and lecture topic would get, and why a paragraph gets none, and waits for your yes. Each card shows the whole paragraph it asks about, copied from the source, with the printed page when the scan has one. A second reader checks every card, and a card that fails is not loaded. Before loading you see what would change, and nothing changes until you say yes. Later runs add only what is new.
+
+**What you need.** Anki and its AnkiConnect add-on, on the same computer:
+
+1. Install Anki from [apps.ankiweb.net](https://apps.ankiweb.net) (Windows: `winget install --id Anki.Anki -e`; Mac: `brew install --cask anki`) and open it.
+2. In Anki choose **Tools**, **Add-ons**, **Get Add-ons**, type the code `2055492159`, and restart Anki.
+3. Keep Anki open while cards are loaded. `/academic-writer:setup health` says whether it is ready.
+
+**What it never does.** It never deletes or moves a card. It never overwrites a card you edited or adds back one you deleted (unless you ask). It never changes Anki's Default preset or decks outside the course, and it talks only to the Anki on your computer.
+
+---
+
 ## Commands
 
 Type any of these in Claude Code. You can also describe what you want in your own words ("proofread my article"), and Claude picks the right command for most requests. Setup, init and voice run only when you type them, because they change your settings.
@@ -133,6 +150,7 @@ Type any of these in Claude Code. You can also describe what you want in your ow
 | `/academic-writer:write research` | Investigate a topic or check a claim against your sources; only word-for-word verified quotations come back. |
 | `/academic-writer:library ingest` | Upload a single article or chapter to your source library, keeping its printed page numbers and adding a citation guide. |
 | `/academic-writer:library ingest-book` | Upload a whole book (multi-volume, scanned or EPUB) with a clickable table of contents that jumps to the right page. |
+| `/academic-writer:courses anki` | Turn one lesson's lecture and readings into checked Hebrew Anki cards, and update them later. |
 | `/academic-writer:write ideate` | Turn a vague topic into a sharp research question; saves a research brief that write reads. |
 | `/academic-writer:library ocr` | Turn a scanned PDF or photographed page (or a folder of them) into plain text, with Gemini, Claude, Codex or local Tesseract, your choice. |
 | `/academic-writer:library library-eval` | Compare Trove and PageIndex on your own article: you judge anonymous A and B answers, then see which library was which. |
@@ -200,6 +218,7 @@ Either way, the key is picked up only when a **new** Claude Code session starts.
 - **Google (Gemini).** With a Gemini key, the text being drafted, edited, proofread or summarised, the source passages it relies on, and any scanned pages you ask it to read are sent to Google. On Google's free tier, Google may use what you send to improve its products. Check Google's current terms, and consider a paid key for unpublished work you consider sensitive.
 - **Google (Gemini) and PageIndex.** If you prepare books for PageIndex and choose **Gemini summaries**, the text of each section of the book is sent to Google, with your Gemini key, so Gemini can write the short outline. The plugin tells you how much text, and asks first, every time. The free option (`--summaries hints`, offered alongside) sends nothing: it reuses the hints already written for Trove. The same Google terms as above apply. Nothing is ever sent to PageIndex Cloud: the plugin has no code for it and needs no PageIndex account.
 - **Anthropic (or OpenAI) and the blind evaluation.** `/academic-writer:library library-eval` runs a separate Claude Code (or Codex, if you choose it) to find supporting pages. The claims from your draft and the page text it reads go to Anthropic (or OpenAI), on your own plan, after you have seen an estimate and said yes. The quiet background test of a second library uses no AI model at all.
+- **Anki cards.** Claude reads the lesson's lecture and readings to write and check the cards. The cards go only to the Anki on your computer; if you sync Anki, that is between you and Anki.
 - **Trove (optional).** Only the sources you choose to upload are stored there. If you use Trove, your voice profile is also synced there so it follows you between computers.
 - **Your keys.** Saved through the plugin settings, the key is kept in your keychain. The plugin never prints it or writes it into your research folder.
 
@@ -288,4 +307,6 @@ Project conventions for Claude Code sessions are in [CLAUDE.md](CLAUDE.md).
 
 ## License
 
-MIT. Source and issues: [github.com/yodem/academic-writer](https://github.com/yodem/academic-writer).
+MIT. The Anki card design includes two fonts under the SIL Open Font License, Miriam Libre and Source Serif 4 (licence texts in `src/scripts/anki/notetype/`).
+
+Source and issues: [github.com/yodem/academic-writer](https://github.com/yodem/academic-writer).

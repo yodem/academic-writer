@@ -1,9 +1,9 @@
 ---
 name: courses
-description: "One entry point for the student's academic term and courses, run one phase at a time. Use when setting up an academic term from a schedule, validating course resources, syncing the LMS (Moodle) materials, or running the daily course scan (term, the default), when the student wants to see their courses at a glance, what is due this week or which readings are missing (dashboard), or when processing a course recording into a structured Hebrew lesson note or resuming queued NotebookLM lesson transcripts with --pending (lesson-notes)."
+description: "One entry point for the student's academic term and courses, run one phase at a time. Use when setting up an academic term from a schedule, validating course resources, syncing the LMS (Moodle) materials, or running the daily course scan (term, the default), when the student wants to see their courses at a glance, what is due this week or which readings are missing (dashboard), when processing a course recording into a structured Hebrew lesson note or resuming queued NotebookLM lesson transcripts with --pending (lesson-notes), or when turning a course lesson into checked Hebrew Anki cards or flashcards, updating them, or asking which lessons are ready for cards (anki)."
 user-invocable: true
 argument-hint: "<phase> [args]"
-allowed-tools: [Bash, Read, Write, AskUserQuestion]
+allowed-tools: [Bash, Read, Write, Agent, AskUserQuestion]
 metadata: {author: "Yotam Fromm", version: "0.2.0"}
 ---
 
@@ -18,6 +18,7 @@ This skill is a router. Pick one phase, read its file, and follow it. Load one p
 | `term` | Set up a term from a schedule, validate course resources, sync the LMS (Moodle), run the daily scan and its steps such as `extract-handoff`, `trove-notes` and `calendar-sync` (the default) | `phases/term.md` |
 | `dashboard` | Open the local course dashboard: what is due next, whether readings are ready, what is new, a week agenda and a page per course | `phases/dashboard.md` |
 | `lesson-notes` | Turn a course recording's NotebookLM transcript into a structured Hebrew Trove lesson note; `--pending` resumes queued transcripts | `phases/lesson-notes.md` |
+| `anki` | Turn one lesson's lecture and readings into checked Hebrew Anki cards and load or update them; `status` lists lessons ready, missing or changed | `phases/anki.md` |
 
 ## Resolved paths
 
@@ -35,7 +36,7 @@ When a phase shows a shell command, replace those four names with the values abo
 1. If the first word of the arguments is a phase in the table, that is the phase. Everything after it is the phase's arguments. This rule wins over every rule below.
 2. No arguments at all (a bare `/academic-writer:courses`): run `term`, always, without asking or inferring.
 3. The arguments start with a word that is not a phase and name one of the term's own steps (`extract-handoff`, `trove-notes`, `calendar-sync`, `validate`): run `term` with all the arguments.
-4. Anything else is a request in the student's words: infer the phase from the request (seeing courses at a glance is `dashboard`, a recording or transcript is `lesson-notes`, anything else is `term`). If two phases fit, ask the student which one. Do not guess.
+4. Anything else is a request in the student's words: infer the phase from the request (seeing courses at a glance is `dashboard`, a recording or transcript is `lesson-notes`, Anki cards or flashcards are `anki`, anything else is `term`). If two phases fit, ask the student which one. Do not guess.
 5. Read exactly one file, `${CLAUDE_SKILL_DIR}/phases/<phase>.md`, and follow it as if it were this skill's body. The one exception: when that phase names a sibling phase file of this router to continue with, read that file too, only at that point. A phase file is read as plain text, so the `${...}` variables inside it are not filled in for you: use the values under "Resolved paths" below.
 
 ## Shared by the phases

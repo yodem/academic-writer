@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Anki course map",
+  "description": "course.json: what each lesson is made of.",
+  "type": "object",
+  "required": [
+    "version",
+    "course",
+    "title",
+    "domain",
+    "lessons"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "course": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "domain": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "quoteLanguage": {
+      "enum": [
+        "source",
+        "with-translation"
+      ]
+    },
+    "typeOverrides": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "depth": {
+      "enum": [
+        "main",
+        "full"
+      ],
+      "description": "which cards are written, by order of importance: the main points, or every idea the plan lists"
+    },
+    "lessons": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/lesson"
+      },
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "lesson": {
+      "type": "object",
+      "required": [
+        "number",
+        "title",
+        "canonical",
+        "readings"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thinker": {
+          "type": "string",
+          "minLength": 1
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1
+        },
+        "canonical": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "lesson key of the recording to use, null when there is none"
+        },
+        "alternates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "readings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reading"
+          }
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "pages",
+              "reason"
+            ],
+            "properties": {
+              "book": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pages": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "nameCorrections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "wrong",
+              "right"
+            ],
+            "properties": {
+              "wrong": {
+                "type": "string",
+                "minLength": 1
+              },
+              "right": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "domain": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "typeOverrides": {
+          "type": "object",
+          "required": [],
+          "properties": {
+            "exclude": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "quoteLanguage": {
+          "enum": [
+            "source",
+            "with-translation"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "reading": {
+      "type": "object",
+      "required": [
+        "book",
+        "pages",
+        "title",
+        "language",
+        "cite"
+      ],
+      "properties": {
+        "book": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pages": {
+          "type": "string",
+          "pattern": "^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thinker": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language": {
+          "enum": [
+            "he",
+            "en"
+          ]
+        },
+        "pdf": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cite": {
+          "$ref": "#/$defs/cite"
+        },
+        "untrustedMarkers": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "book pages whose page marker is not trusted"
+        }
+      },
+      "additionalProperties": false
+    },
+    "cite": {
+      "type": "object",
+      "required": [
+        "style",
+        "text"
+      ],
+      "properties": {
+        "style": {
+          "enum": [
+            "printed",
+            "stephanus",
+            "section",
+            "none"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

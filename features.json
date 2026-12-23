@@ -1042,6 +1042,67 @@
       "notes": "The audio step needs ffmpeg; the unit tests use a fake voice engine and skip the audio tests when ffmpeg is missing.",
       "name_he": "פודקאסט מצוטט",
       "description_he": "פרק אודיו עם ציטוטים מהמקורות שלך, שכל טענה בו נבדקה מול המקור."
+    },
+    {
+      "id": "anki-cards",
+      "name": "Checked Anki cards from course lessons, updatable later (/academic-writer:courses anki)",
+      "sources": [
+        "src/skills/courses/phases/anki.md",
+        "src/scripts/anki/collect.py",
+        "src/scripts/anki/check.py",
+        "src/scripts/anki/load.py",
+        "src/scripts/anki/scan.py",
+        "src/scripts/anki/plan.py",
+        "src/scripts/anki/learn.py",
+        "src/agents/card-writer.md",
+        "src/agents/card-auditor.md"
+      ],
+      "status": "partial",
+      "tested": "unit",
+      "subfeatures": [
+        {
+          "id": "anki-quotes",
+          "name": "Each card carries its whole source paragraph, copied by code, with the printed page when the scan has one",
+          "status": "ok",
+          "tested": "unit"
+        },
+        {
+          "id": "anki-check-gate",
+          "name": "A card that failed its check, was never checked or changed after it is not loaded",
+          "status": "ok",
+          "tested": "unit"
+        },
+        {
+          "id": "anki-update",
+          "name": "Loading a lesson again adds nothing twice, keeps review history and leaves the student's own changes",
+          "status": "ok",
+          "tested": "unit"
+        },
+        {
+          "id": "anki-source-fixes",
+          "name": "The text is compared with its page images, and the corrections are applied again on every later gather",
+          "status": "partial",
+          "tested": "unit",
+          "notes": "Unit tests with invented text and a generated PDF only; not yet run on a real scan through the plugin."
+        },
+        {
+          "id": "anki-gap-check",
+          "name": "A fresh reader looks for missing points before cards are written; every claim that a point is covered is checked, and no card is saved without it",
+          "status": "partial",
+          "tested": "unit",
+          "notes": "The scripts and the save gate are unit tested; how much the fresh reader finds has not been measured on a real lesson through the plugin."
+        },
+        {
+          "id": "anki-learn",
+          "name": "Proposes rules from what the student did with the cards and why points were missed; only accepted rules are used, and Anki is only read",
+          "status": "partial",
+          "tested": "unit",
+          "notes": "Unit tests with a stand-in for Anki only; not yet run against a real Anki, so no rule has come from real use."
+        }
+      ],
+      "notes": "Proven only by unit tests with a stand-in for Anki and an invented course: no load into a real Anki and no run on a real lesson yet.",
+      "name_he": "כרטיסיות Anki משיעור",
+      "description_he": "כרטיסיות בדוקות מההרצאה ומחומר הקריאה של שיעור אחד, עם הציטוט בהקשרו, שאפשר לעדכן בלי לאבד את החזרות."
     }
   ]
 }

@@ -1,0 +1,404 @@
+{
+  "version": 1,
+  "course": "river-ethics",
+  "cards": [
+    {
+      "id": "river-ethics-000000000001",
+      "lesson": 1,
+      "layer": "terms",
+      "type": "term",
+      "work": "תלמור, מכתבים על הגאות",
+      "question": "מהי חובה אצל תלמור?",
+      "short": "מה שהמקום דורש ממי שנהנה ממנו.",
+      "elaboration": "הדרישה באה מן המקום ולא מן השכנים.",
+      "context": "ההגדרה פותחת את המכתב.",
+      "sources": [
+        {
+          "para": "p14",
+          "sentences": [
+            2
+          ],
+          "text": "תַּלְמוֹר פותח בשאלה: מהי חובתו של שוכן הגדה? חובה, לדבריו, היא מה שהמקום דורש ממי שנהנה ממנו.",
+          "key": [
+            "חובה, לדבריו, היא מה שהמקום דורש ממי שנהנה ממנו."
+          ],
+          "cite": "תלמור, מכתבים על הגאות, עמ' 14 (תקציר)",
+          "lang": "he"
+        }
+      ],
+      "term": "חובה",
+      "idea": "p14.i1",
+      "codeCheck": {
+        "pass": true,
+        "hash": "a73ab2c8d1cddc2c7015ef954f3903ed992fa0b550454d9a8aa2f8aa6fa84ca1",
+        "problems": []
+      },
+      "verdict": {
+        "pass": true,
+        "hash": "a73ab2c8d1cddc2c7015ef954f3903ed992fa0b550454d9a8aa2f8aa6fa84ca1",
+        "problems": []
+      }
+    },
+    {
+      "id": "river-ethics-000000000002",
+      "lesson": 1,
+      "layer": "text",
+      "type": "claim",
+      "work": "תלמור, מכתבים על הגאות",
+      "question": "במה תלויה החובה?",
+      "short": "בהנאה.",
+      "elaboration": "מי שאינו מקבל אינו חייב.",
+      "context": "מסקנת הפסקה.",
+      "sources": [
+        {
+          "para": "p16",
+          "sentences": [
+            3
+          ],
+          "text": "מי שמקבל מן המים חייב להם שמירה. מי שאינו מקבל דבר אינו חייב דבר. ומכאן שהחובה תלויה בהנאה.",
+          "key": [
+            "ומכאן שהחובה תלויה בהנאה."
+          ],
+          "cite": "תלמור, מכתבים על הגאות, עמ' 16",
+          "lang": "he"
+        }
+      ],
+      "codeCheck": {
+        "pass": true,
+        "hash": "e7b6a584345e23d3b2fe174e4413eff2131fc27e51df3161ff7f1872eabd1b23",
+        "problems": []
+      },
+      "verdict": {
+        "pass": true,
+        "hash": "e7b6a584345e23d3b2fe174e4413eff2131fc27e51df3161ff7f1872eabd1b23",
+        "problems": []
+      }
+    },
+    {
+      "id": "river-ethics-000000000003",
+      "lesson": 1,
+      "layer": "text",
+      "type": "distinction",
+      "work": "תלמור, מכתבים על הגאות",
+      "question": "במה נבדלים המקבל ומי שאינו מקבל?",
+      "short": "המקבל חייב שמירה; האחר אינו חייב.",
+      "elaboration": "ההבדל בא כולו מן ההנאה.",
+      "context": "שני המשפטים הראשונים של הפסקה.",
+      "sources": [
+        {
+          "para": "p16",
+          "sentences": [
+            1,
+            2
+          ],
+          "text": "מי שמקבל מן המים חייב להם שמירה. מי שאינו מקבל דבר אינו חייב דבר. ומכאן שהחובה תלויה בהנאה.",
+          "key": [
+            "מי שמקבל מן המים חייב להם שמירה.",
+            "מי שאינו מקבל דבר אינו חייב דבר."
+          ],
+          "cite": "תלמור, מכתבים על הגאות, עמ' 16",
+          "lang": "he"
+        }
+      ],
+      "axis": "מה הוא חייב",
+      "sides": [
+        {
+          "name": "מקבל מן המים",
+          "values": [
+            "שמירה"
+          ]
+        },
+        {
+          "name": "אינו מקבל",
+          "values": [
+            "דבר לא"
+          ]
+        }
+      ],
+      "codeCheck": {
+        "pass": true,
+        "hash": "0d3ed1839d6536edf3bd717b284a5d0447e131a3ef34e0e39184716ae20d7335",
+        "problems": []
+      },
+      "verdict": {
+        "pass": true,
+        "hash": "0d3ed1839d6536edf3bd717b284a5d0447e131a3ef34e0e39184716ae20d7335",
+        "problems": []
+      }
+    },
+    {
+      "id": "river-ethics-000000000004",
+      "lesson": 1,
+      "layer": "text",
+      "type": "reason",
+      "work": "תלמור, מכתבים על הגאות",
+      "question": "מדוע חייב המקבל שמירה?",
+      "short": "החובה תלויה בהנאה.",
+      "elaboration": "ההנאה היא מקור החיוב.",
+      "context": "הנימוק בסוף הפסקה.",
+      "sources": [
+        {
+          "para": "p16",
+          "sentences": [
+            1,
+            3
+          ],
+          "text": "מי שמקבל מן המים חייב להם שמירה. מי שאינו מקבל דבר אינו חייב דבר. ומכאן שהחובה תלויה בהנאה.",
+          "key": [
+            "מי שמקבל מן המים חייב להם שמירה.",
+            "ומכאן שהחובה תלויה בהנאה."
+          ],
+          "cite": "תלמור, מכתבים על הגאות, עמ' 16",
+          "lang": "he"
+        }
+      ],
+      "chain": [
+        "מי שמקבל מן המים חייב להם שמירה.",
+        "GAP"
+      ],
+      "link": "משום ש",
+      "codeCheck": {
+        "pass": true,
+        "hash": "ef8135cb9c944f26dc497903ec8d1269ea8c29487f5aac0c5f84e2975a1f1fa5",
+        "problems": []
+      },
+      "verdict": {
+        "pass": true,
+        "hash": "ef8135cb9c944f26dc497903ec8d1269ea8c29487f5aac0c5f84e2975a1f1fa5",
+        "problems": []
+      }
+    },
+    {
+      "id": "river-ethics-000000000005",
+      "lesson": 1,
+      "layer": "text",
+      "type": "premise",
+      "work": "תלמור, מכתבים על הגאות",
+      "question": "איזו הנחה משלימה את הטיעון?",
+      "short": "מי שאינו מקבל דבר אינו חייב דבר.",
+      "elaboration": "בלעדיה אפשר לחוב בלי הנאה.",
+      "context": "המשפט האמצעי בפסקה.",
+      "sources": [
+        {
+          "para": "p16",
+          "sentences": [
+            2
+          ],
+          "text": "מי שמקבל מן המים חייב להם שמירה. מי שאינו מקבל דבר אינו חייב דבר. ומכאן שהחובה תלויה בהנאה.",
+          "key": [
+            "מי שאינו מקבל דבר אינו חייב דבר."
+          ],
+          "cite": "תלמור, מכתבים על הגאות, עמ' 16",
+          "lang": "he"
+        }
+      ],
+      "chain": [
+        "מי שמקבל חייב.",
+        "GAP",
+        "לכן החובה תלויה בהנאה."
+      ],
+      "idea": "p16.i1",
+      "codeCheck": {
+        "pass": true,
+        "hash": "0d09e69f5edc65649c6ae4fb4d36a33ba2babffd0fb5a909b71077974893cec7",
+        "problems": []
+      },
+      "verdict": {
+        "pass": true,
+        "hash": "0d09e69f5edc65649c6ae4fb4d36a33ba2babffd0fb5a909b71077974893cec7",
+        "problems": []
+      }
+    },
+    {
+      "id": "river-ethics-000000000006",
+      "lesson": 1,
+      "layer": "text",
+      "type": "argument",
+      "work": "תלמור, מכתבים על הגאות",
+      "question": "מה נובע משתי ההנחות?",
+      "short": "החובה תלויה בהנאה.",
+      "elaboration": "אין חובה בלי קבלה.",
+      "context": "זו מסקנת המכתב.",
+      "sources": [
+        {
+          "para": "p16",
+          "sentences": [
+            1,
+            2,
+            3
+          ],
+          "text": "מי שמקבל מן המים חייב להם שמירה. מי שאינו מקבל דבר אינו חייב דבר. ומכאן שהחובה תלויה בהנאה.",
+          "key": [
+            "מי שמקבל מן המים חייב להם שמירה.",
+            "מי שאינו מקבל דבר אינו חייב דבר.",
+            "ומכאן שהחובה תלויה בהנאה."
+          ],
+          "cite": "תלמור, מכתבים על הגאות, עמ' 16",
+          "lang": "he"
+        }
+      ],
+      "chain": [
+        "מי שמקבל חייב.",
+        "מי שאינו מקבל אינו חייב.",
+        "GAP"
+      ],
+      "link": "לכן",
+      "idea": "p16.i2",
+      "codeCheck": {
+        "pass": true,
+        "hash": "7f337f997bb88d1c65145defac66890dd50ae30b046aa2ff611a8f86b3bfd1b0",
+        "problems": []
+      },
+      "verdict": {
+        "pass": true,
+        "hash": "7f337f997bb88d1c65145defac66890dd50ae30b046aa2ff611a8f86b3bfd1b0",
+        "problems": []
+      }
+    },
+    {
+      "id": "river-ethics-000000000007",
+      "lesson": 1,
+      "layer": "text",
+      "type": "objection",
+      "work": "תלמור, מכתבים על הגאות",
+      "question": "מה משיבה אורה בן קשת?",
+      "short": "אי אפשר לחוב דבר למים.",
+      "elaboration": "היא מקבלת את ההנחה ודוחה את הנמען.",
+      "context": "התשובה לטענה שהחוב הוא למים עצמם.",
+      "sources": [
+        {
+          "para": "e1",
+          "sentences": [
+            1,
+            3
+          ],
+          "text": "A duty of the bank is owed to the water itself, not to the neighbour downstream. Ora Ben-Keshet's reply is shorter than one would expect of her. She grants the premise and denies that water can be owed anything.",
+          "key": [
+            "A duty of the bank is owed to the water itself, not to the neighbour downstream.",
+            "She grants the premise and denies that water can be owed anything."
+          ],
+          "cite": "Ben-Keshet, Replies from the Bank",
+          "lang": "en"
+        }
+      ],
+      "chain": [
+        "החובה היא למים עצמם.",
+        "GAP"
+      ],
+      "roles": [
+        "טענה",
+        "תשובה"
+      ],
+      "codeCheck": {
+        "pass": true,
+        "hash": "487b9e2acd3b813a82b4b185169df63108bfc5c85db6a248a838198688ac406e",
+        "problems": []
+      },
+      "verdict": {
+        "pass": true,
+        "hash": "487b9e2acd3b813a82b4b185169df63108bfc5c85db6a248a838198688ac406e",
+        "problems": []
+      }
+    },
+    {
+      "id": "river-ethics-000000000008",
+      "lesson": 1,
+      "layer": "lecture",
+      "type": "claim",
+      "work": "תלמור, מכתבים על הגאות",
+      "question": "בהרצאה על תלמור, מאין נולדת החובה?",
+      "short": "מן ההנאה.",
+      "elaboration": "מי שנהנה מן המקום מתחייב לו.",
+      "context": "בתחילת ההרצאה, אחרי הצגת השאלה.",
+      "sources": [
+        {
+          "para": "l1",
+          "sentences": [
+            3
+          ],
+          "text": "היום אנחנו ממשיכים עם תלמור. תלמור שואל מה חייב מי שגר ליד נהר. הוא אומר שהחובה נולדת מן ההנאה. ואורה בן קשת משיבה שלמים אי אפשר לחוב כלום.",
+          "key": [
+            "הוא אומר שהחובה נולדת מן ההנאה."
+          ],
+          "cite": "הרצאה, שיעור 1, נוקה קלות",
+          "lang": "he"
+        }
+      ],
+      "idea": "l1.i1",
+      "codeCheck": {
+        "pass": true,
+        "hash": "d4f949c89abd62e999566e5602e68718de21033477aca8192172605c407fd304",
+        "problems": []
+      },
+      "verdict": {
+        "pass": true,
+        "hash": "d4f949c89abd62e999566e5602e68718de21033477aca8192172605c407fd304",
+        "problems": []
+      }
+    },
+    {
+      "id": "river-ethics-000000000009",
+      "lesson": 1,
+      "layer": "overview",
+      "type": "overview",
+      "work": "תלמור, מכתבים על הגאות",
+      "question": "במה חלוקים תלמור ובן קשת?",
+      "short": "בשאלה למי חבים.",
+      "elaboration": "שניהם מסכימים שיש חובה למי שנהנה.",
+      "context": "ההשוואה נשענת על שני הטקסטים.",
+      "sources": [
+        {
+          "para": "p16",
+          "sentences": [
+            1
+          ],
+          "text": "מי שמקבל מן המים חייב להם שמירה. מי שאינו מקבל דבר אינו חייב דבר. ומכאן שהחובה תלויה בהנאה.",
+          "key": [
+            "מי שמקבל מן המים חייב להם שמירה."
+          ],
+          "cite": "תלמור, מכתבים על הגאות, עמ' 16",
+          "lang": "he"
+        },
+        {
+          "para": "e1",
+          "sentences": [
+            3
+          ],
+          "text": "A duty of the bank is owed to the water itself, not to the neighbour downstream. Ora Ben-Keshet's reply is shorter than one would expect of her. She grants the premise and denies that water can be owed anything.",
+          "key": [
+            "She grants the premise and denies that water can be owed anything."
+          ],
+          "cite": "Ben-Keshet, Replies from the Bank",
+          "lang": "en"
+        }
+      ],
+      "rows": [
+        "למי חבים"
+      ],
+      "sides": [
+        {
+          "name": "תלמור",
+          "values": [
+            "למים"
+          ]
+        },
+        {
+          "name": "בן קשת",
+          "values": [
+            "לא למים"
+          ]
+        }
+      ],
+      "codeCheck": {
+        "pass": true,
+        "hash": "5135c939c685b4bc881856568f1e37fa7a205ba9b27301b915f224994a04c836",
+        "problems": []
+      },
+      "verdict": {
+        "pass": true,
+        "hash": "5135c939c685b4bc881856568f1e37fa7a205ba9b27301b915f224994a04c836",
+        "problems": []
+      }
+    }
+  ]
+}

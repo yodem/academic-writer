@@ -56,6 +56,7 @@ This table is generated from the plugin itself, so it is always complete.
 | `/academic-writer:setup voice` | Build or update the voice profile: import old voice files, choose exemplar paragraphs, derive writing rules, sync to Trove (by name only) |
 | `/academic-writer:setup health` | Check that Academic Writer is ready: profile, tools, connections, Gemini key and past articles, with a plain fix for anything missing |
 | `/academic-writer:setup help` | Short overview of Academic Writer and its commands, with the three first steps for a new user |
+| `/academic-writer:courses anki` | Turn one lesson's lecture and readings into checked Hebrew Anki cards and load or update them; status lists lessons ready, missing or changed |
 | `/academic-writer:courses dashboard` | Open the local course dashboard: what is due next, whether readings are ready, what is new, a week agenda and a page per course |
 | `/academic-writer:courses lesson-notes` | Turn a course recording's NotebookLM transcript into a structured Hebrew Trove lesson note; --pending resumes queued transcripts |
 | `/academic-writer:courses term` | Set up a term from a schedule, validate course resources, sync the LMS (Moodle), run the daily scan and its steps such as extract-handoff, trove-notes and calendar-sync (the default) |

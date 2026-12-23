@@ -720,7 +720,12 @@ READ_BOOK_MAX_CALLS = 500
 
 
 def read_book_pages(book_id: str, runner: Callable[..., Any] = subprocess.run) -> dict[int, str]:
-    """Return {page number: full page text} for every page of a Trove book.
+    """Return {page number: full page text} for every page of a Trove book."""
+    return read_page_range(book_id, "all", runner=runner)
+
+
+def read_page_range(book_id: str, page_range: str, runner: Callable[..., Any] = subprocess.run) -> dict[int, str]:
+    """Return {page number: full page text} for the pages of a Trove book named by ``page_range`` ("7-9,12").
 
     ``trove items read`` returns at most about 20,000 bytes per call and names the rest in ``next``
     ({"pages": "<range>", "part": <n>} when a page over the limit continues). ``trove items get`` stops
@@ -728,7 +733,7 @@ def read_book_pages(book_id: str, runner: Callable[..., Any] = subprocess.run) -
     it ends, joining the parts of each page. A cursor that repeats or never ends is an error, not a short read.
     """
     pages: dict[int, str] = {}
-    cursor: dict[str, Any] = {"pages": "all"}
+    cursor: dict[str, Any] = {"pages": page_range}
     seen: set[tuple[str, Any]] = set()
     for _ in range(READ_BOOK_MAX_CALLS):
         key = (str(cursor.get("pages")), cursor.get("part"))

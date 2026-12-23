@@ -14,6 +14,15 @@ All notable changes to the academic-writer plugin are documented here.
 - **Voice engines install from fixed, verified lists.** Each downloaded package and file is checked against a recorded fingerprint. The new install is built beside the old one and replaces it only when complete, so a failed or stopped install leaves the old voice working.
 - **A library read from Trove now has a total time limit.** A page read gives up after 3 minutes and a whole-book read after 20 minutes, with a message and no partial result. This applies to every `aw library` read, not only podcasts. Stopping `aw` also stops the Trove program it started.
 ### Added
+- **A new `anki` phase: `/academic-writer:courses anki <course> --lesson <n>`.** It turns one lesson's lecture and required readings into checked Hebrew Anki cards. You see how many cards each paragraph and topic would get, and nothing is written before your yes.
+- **Each card shows the paragraph it asks about.** Code copies it from the source, with the printed page when the scan has one. A card that fails its check is not loaded.
+- **Loading a lesson again keeps your work.** It adds nothing twice, keeps your review history, and leaves cards you edited, moved or deleted as they are. It never deletes or moves a card and never changes Anki's Default preset.
+- **Setup health has an optional Anki row.** It says whether Anki is ready, closed, missing or without the AnkiConnect add-on, with the install steps for Windows and Mac.
+- **One run can take the whole course.** `courses anki <course>` with no lesson takes every lesson whose material is there. One question shows the reading list, the number of cards at the main and full depth, and the exam date; after your answer the cards go into Anki. The daily limit of new cards is never changed.
+- **The source text is corrected first.** Scans are compared with their page images, footnote marks and markup are removed, Stephanus numbers move into the citation, and the corrections are kept for later runs.
+- **A gap check runs before any card is written.** A second reader checks every claim that a point is already covered and every sentence no card uses, then reads the whole text for what is missing.
+- **Review returns the corrected wording.** It runs on Opus, and corrected cards are read once more. Saving a lesson again updates its cards instead of copying them.
+- **It learns from your changes.** Cards you edit, delete, suspend or keep failing, and the reasons points were missed, become proposed rules. Only the rules you accept are used, and reading Anki never changes it.
 - **A long podcast render shows its progress and can be stopped cleanly.** It says which part it is on. A voice, an audio step or a download that hangs is stopped by a time limit, and stopping the render also stops the voice engine.
 - **Render again without speaking again.** `--keep-audio` keeps the spoken parts, and `--from-audio` makes the episode from them, as long as the words, speakers and language are unchanged.
 - **An Edge render that stops partway continues where it left off.** Run the same command again and only the missing lines are sent to Microsoft.

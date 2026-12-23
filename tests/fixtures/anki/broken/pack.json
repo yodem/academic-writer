@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "course": "river-ethics",
+  "lesson": 1,
+  "works": [
+    {
+      "id": "tides",
+      "title": "מכתבים על הגאות",
+      "thinker": "תלמור",
+      "language": "he",
+      "cite": {
+        "style": "printed",
+        "text": "תלמור, מכתבים על הגאות"
+      },
+      "paragraphs": [
+        {
+          "id": "p14",
+          "text": "תַּלְמוֹר פותח בשאלה: מהי חובתו של שוכן הגדה? חובה, לדבריו, היא מה שהמקום דורש ממי שנהנה ממנו.",
+          "sentences": [
+            "תַּלְמוֹר פותח בשאלה: מהי חובתו של שוכן הגדה?",
+            "חובה, לדבריו, היא מה שהמקום דורש ממי שנהנה ממנו."
+          ],
+          "role": "summary"
+        },
+        {
+          "id": "p16",
+          "text": "מי שמקבל מן המים חייב להם שמירה. מי שאינו מקבל דבר אינו חייב דבר. ומכאן שהחובה תלויה בהנאה.",
+          "sentences": [
+            "מי שמקבל מן המים חייב להם שמירה.",
+            "מי שאינו מקבל דבר אינו חייב דבר.",
+            "ומכאן שהחובה תלויה בהנאה."
+          ],
+          "page": "16",
+          "role": "body"
+        }
+      ]
+    },
+    {
+      "id": "replies",
+      "title": "Replies from the Bank",
+      "thinker": "Ora Ben-Keshet",
+      "language": "en",
+      "cite": {
+        "style": "printed",
+        "text": "Ben-Keshet, Replies from the Bank"
+      },
+      "paragraphs": [
+        {
+          "id": "e1",
+          "text": "A duty of the bank is owed to the water itself, not to the neighbour downstream. Ora Ben-Keshet's reply is shorter than one would expect of her. She grants the premise and denies that water can be owed anything.",
+          "sentences": [
+            "A duty of the bank is owed to the water itself, not to the neighbour downstream.",
+            "Ora Ben-Keshet's reply is shorter than one would expect of her.",
+            "She grants the premise and denies that water can be owed anything."
+          ],
+          "page": null,
+          "role": "body"
+        },
+        {
+          "id": "e2",
+          "text": "A second matter: the measure of a duty is not its weight but its season. Talmor calls this the tide of obligation.",
+          "sentences": [
+            "A second matter: the measure of a duty is not its weight but its season.",
+            "Talmor calls this the tide of obligation."
+          ],
+          "page": "16",
+          "role": "body",
+          "repairs": [
+            {
+              "from": "obliga-tion",
+              "to": "obligation",
+              "why": "line-end hyphen, seen in the PDF"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "lecture": {
+    "recording": "2030-01-07-1000",
+    "topics": [
+      {
+        "id": "l1",
+        "title": "מקור החובה",
+        "raw": "אז היום אנחנו אה ממשיכים עם תל מור. תל מור שואל מה מה חייב מי שגר ליד נהר. הוא אומר שהחובה נולדת מן ההנאה. ואורה בן קשת משיבה שלמים אי אפשר לחוב כלום.",
+        "text": "היום אנחנו ממשיכים עם תלמור. תלמור שואל מה חייב מי שגר ליד נהר. הוא אומר שהחובה נולדת מן ההנאה. ואורה בן קשת משיבה שלמים אי אפשר לחוב כלום.",
+        "sentences": [
+          "היום אנחנו ממשיכים עם תלמור.",
+          "תלמור שואל מה חייב מי שגר ליד נהר.",
+          "הוא אומר שהחובה נולדת מן ההנאה.",
+          "ואורה בן קשת משיבה שלמים אי אפשר לחוב כלום."
+        ]
+      }
+    ],
+    "unclear": []
+  },
+  "uncertainBreaks": [
+    {
+      "para": "e2",
+      "why": "run together with the line above"
+    }
+  ]
+}
