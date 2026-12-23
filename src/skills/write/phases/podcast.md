@@ -144,7 +144,7 @@ Exit codes (130 or 143 means it was stopped):
 
 - `0`: done.
 - `2`: the audit gate refused (some turn, of any kind, is not `pass`). Tell the author in plain words that a line is not yet checked against the sources. Go back to Step 5. Never edit an `audit` field by hand to get past it.
-- `3`: nothing was sent to Gemini, because the key's tier is not stated or the price has no yes yet. Follow Engine choice, point 5.
+- `3`: nothing was sent to Gemini, because the key's tier is not stated, the price has no yes yet, or the price in the settings is missing or not valid. Follow Engine choice, point 5. With no valid price only a free-tier key can go on (`--gemini-tier free`); on a billed key, use a free voice.
 - Anything else: report the message in plain words and offer to try another engine. If the message says a part failed and the fallback is off or not installed, offer to install the fallback voice or to run with `--fallback`.
 
 If an Edge render stops partway, run the same command again: it continues, and only the lines not yet spoken are sent to Microsoft.

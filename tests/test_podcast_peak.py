@@ -559,6 +559,53 @@ def test_an_unusable_peak_limit_stops_before_anything_is_spoken(tmp_path, capsys
     assert code == 1 and "podcast settings" in err and not (tmp_path / "a").exists()
 
 
+BUNDLED_PATHS = [(block,) for block in THRESHOLDS] + [
+    (block, field) for block, value in THRESHOLDS.items() if isinstance(value, dict) for field in value]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("path", BUNDLED_PATHS, ids=".".join)
+def test_a_missing_setting_takes_the_bundled_value_or_stops_before_speaking(path, tmp_path, capsys, monkeypatch):
+    from backends import fake
+    real, spoken = fake.Backend.render_chunk, []
+
+    def speak(self, *args):
+        spoken.append(1)
+        return real(self, *args)
+
+    monkeypatch.setattr(fake.Backend, "render_chunk", speak)
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    block = data["podcast"]
+    for key in path[:-1]:
+        block = block[key]
+    del block[path[-1]]
+    settings = tmp_path / "thresholds.json"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "a", "--thresholds", str(settings))
+    if path[0] == "loudness":
+        assert code == 0, err
+        assert render.load_thresholds(str(settings))["loudness"] == LOUD
+    else:
+        assert code == 0 or (code == 1 and not spoken and err.strip()), err
+
+
+@pytest.mark.parametrize("block,value", [
+    ("loudness", {"I": "low"}), ("loudness", "low"), ("pauseMs", {"segment": "long"}), ("sampleRate", "high"),
+    ("mp3Bitrate", None), ("timeouts", {"ffmpegSeconds": "long"}), ("geminiChunkMinutes", "long"),
+])
+def test_an_unusable_setting_stops_before_anything_is_spoken(block, value, tmp_path, capsys, monkeypatch):
+    def no_engine(*args, **kwargs):
+        raise AssertionError("an engine was used")
+    monkeypatch.setattr(backends, "get", no_engine)
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    old = data["podcast"][block]
+    data["podcast"][block] = dict(old, **value) if isinstance(value, dict) else value
+    settings = tmp_path / "thresholds.json"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "a", "--thresholds", str(settings))
+    assert code == 1 and "podcast settings" in err and not (tmp_path / "a").exists()
+
+
 def headroom(command):
     return float(command[command.index("--headroom-db") + 1])
 

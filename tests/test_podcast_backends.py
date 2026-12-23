@@ -507,6 +507,17 @@ def test_a_paid_render_without_a_price_in_the_settings_sends_nothing(tmp_path, m
     assert not (tmp_path / "o").exists()
 
 
+@pytest.mark.parametrize("tier", [None, "paid"])
+def test_without_a_price_an_unstated_tier_is_told_how_a_free_key_goes_on(tier):
+    th = dict(THRESHOLDS, engines={"gemini": {}})
+    episode = json.loads((ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json").read_text(encoding="utf-8"))
+    args = render.argparse.Namespace(gemini_tier=tier, profile=None, paid_yes=False)
+    with pytest.raises(render.PriceError) as stopped:
+        render.check_price(args, episode, th, 160)
+    assert "podcast.engines.gemini.price" in str(stopped.value)
+    assert ("--gemini-tier free" in str(stopped.value)) is (tier is None)
+
+
 @pytest.mark.parametrize("today,usd", [("2026-12-31", "$0.27"), ("2027-01-01", "$0.54")])
 def test_the_price_line_follows_the_date(monkeypatch, today, usd):
     class Day(render.datetime.date):
