@@ -528,3 +528,45 @@ def test_the_price_line_follows_the_date(monkeypatch, today, usd):
     monkeypatch.setattr(render.datetime, "date", Day)
     episode = {"segments": [{"turns": [{"text": "w " * (160 * 20)}]}]}  # 20 minutes at 160 words a minute
     assert usd in render.price_line(episode, THRESHOLDS, 160)
+
+
+NOT_FINITE = [float("nan"), float("inf"), float("-inf"), "NaN", "Infinity", 10 ** 400]
+
+
+def _settings_with(tmp_path, keys, value):
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    node = data["podcast"]
+    for key in keys[:-1]:
+        node = node[key]
+    node[keys[-1]] = value
+    path = tmp_path / "thresholds.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("value", NOT_FINITE)
+@pytest.mark.parametrize("keys", [
+    ("loudness", "I"), ("loudness", "maxEncodes"), ("pauseMs", "segment"), ("sampleRate",), ("geminiChunkMinutes",),
+    ("timeouts", "geminiSeconds"), ("wpm", "gemini", "en"), ("engines", "gemini", "retries"),
+    ("engines", "edge", "retrySeconds"), ("engines", "kokoro", "speed"), ("lengthTolerance",),
+])
+def test_a_setting_that_is_not_finite_is_refused_before_anything_is_read_from_it(tmp_path, keys, value):
+    with pytest.raises(render.RenderError, match="could not read the podcast settings"):
+        render.load_thresholds(str(_settings_with(tmp_path, keys, value)))
+
+
+@pytest.mark.parametrize("value", NOT_FINITE)
+def test_a_price_that_is_not_finite_sends_nothing(tmp_path, monkeypatch, capsys, value):
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    spoken = []
+    monkeypatch.setattr(backends.gemini.Backend, "render_chunk", lambda *a, **k: spoken.append(1))
+    monkeypatch.setattr(render.assemble, "require_ffmpeg", lambda: None)
+    monkeypatch.setattr(render.datetime, "date", type("Day", (render.datetime.date,), {
+        "today": classmethod(lambda cls: cls(2026, 12, 1))}))
+    settings = _settings_with(tmp_path, ("engines", "gemini", "price", "usdPer20Minutes"), value)
+    code = render.main([str(ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json"), "--out",
+                        str(tmp_path / "o"), "--thresholds", str(settings), "--fallback", "none",
+                        "--gemini-tier", "paid", "--paid-yes"])
+    err = capsys.readouterr().err
+    assert code == 3 and not spoken and "podcast.engines.gemini.price.usdPer20Minutes" in err, err
+    assert not (tmp_path / "o").exists()

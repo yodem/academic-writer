@@ -351,6 +351,38 @@ def resolve_fallback(flag: Optional[str], profile: Optional[str], th: Dict[str, 
 TIERS = ("free", "paid")
 
 
+def finite(value: Any) -> float:
+    """``value`` from a settings file as a number. ValueError for NaN, Infinity or a number too large to hold."""
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError("number too large")
+    if not math.isfinite(number):
+        raise ValueError("not a finite number")
+    return number
+
+
+def check_finite(node: Any, path: tuple = ()) -> None:
+    """Every number in the settings, written as a number or as text, is finite. The price is left to
+    ``price_line``: only a billed key needs it, and a bad one there is a PriceError."""
+    if path == ("engines", "gemini", "price"):
+        return
+    if isinstance(node, dict):
+        for key, value in node.items():
+            check_finite(value, path + (key,))
+    elif isinstance(node, list):
+        for value in node:
+            check_finite(value, path)
+    elif isinstance(node, str):
+        try:
+            float(node)
+        except ValueError:
+            return  # a name or a sentence, not a number
+        finite(node)
+    elif isinstance(node, (int, float)):
+        finite(node)
+
+
 def price_line(episode: Dict[str, Any], th: Dict[str, Any], wpm: float) -> str:
     """About what a paid Gemini render of this script costs, from the settings' price and today's date."""
     words = sum(len(t["text"].split()) for s in episode["segments"] for t in s["turns"])
@@ -362,7 +394,7 @@ def price_line(episode: Dict[str, Any], th: Dict[str, Any], wpm: float) -> str:
         later = datetime.date.today() > datetime.date.fromisoformat(price["until"])
         name = "usdPer20MinutesAfter" if later else "usdPer20Minutes"
         key = "price." + name
-        usd = minutes / 20 * float(price[name])
+        usd = minutes / 20 * finite(price[name])
     except (KeyError, TypeError, ValueError):
         raise PriceError("Nothing was sent to Gemini: the setting podcast.engines.gemini.%s is missing or not valid, "
                          "so the price of this render is unknown." % key)
@@ -662,6 +694,7 @@ def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
     try:
         th = json.loads(p.read_text(encoding="utf-8"))["podcast"]
         bundled = json.loads(DEFAULT_THRESHOLDS.read_text(encoding="utf-8"))["podcast"]["loudness"]
+        check_finite(th)
         loud = dict(bundled, **th.get("loudness", {}))
         th["loudness"] = {key: (int if key == "maxEncodes" else float)(loud[key]) for key in bundled}
         for key in ("speakerChange", "sameSpeaker", "segment"):
