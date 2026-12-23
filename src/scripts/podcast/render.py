@@ -653,7 +653,7 @@ def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
     p = Path(path) if path else DEFAULT_THRESHOLDS
     try:
         th = json.loads(p.read_text(encoding="utf-8"))["podcast"]
-        loud = th["loudness"]
+        loud = th.get("loudness", {})  # only the peak limit has a default here
         loud["maxPeakDbtp"] = float(loud.get("maxPeakDbtp", assemble.MAX_PEAK_DBTP))
         return th
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

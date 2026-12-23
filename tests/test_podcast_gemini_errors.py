@@ -236,7 +236,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(assemble, "require_ffmpeg", lambda: None)
     spoken = []
 
-    def fake_assemble(rendered, episode, th, out_mp3):
+    def fake_assemble(rendered, episode, th, out_mp3, headroom_db=None):
         spoken.extend(rendered)
         out_mp3.write_bytes(b"")  # the renderer publishes the file it is given
         return {"chapters": [], "seconds": 1.0, "peakDbtp": None, "lufs": None, "encodes": 1, "warnings": []}
