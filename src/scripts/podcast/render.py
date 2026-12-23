@@ -27,12 +27,11 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 import uuid
 import wave
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
@@ -54,6 +53,7 @@ UNFINISHED = "unfinished-"  # inside --keep-audio: new parts wait there until al
 SAVED_LINES = Path("work") / "edge-lines"
 PARTS = "parts-"  # the folder of spoken parts inside a staging folder
 ROOM_STEP_DB = 3.0  # how much more room under the peak a further try from kept parts starts with
+MAX_HEADROOM_DB = 24.0  # the most --headroom-db takes
 
 
 class RenderError(Exception):
@@ -416,6 +416,9 @@ SETTING_RANGES: Dict[str, Tuple[type, Any, Optional[float]]] = {
     "engines.kokoro.speed": (float, 0.5, 2),  # what Kokoro takes
 }
 PRICE_PREFIX = "engines.gemini.price."
+# The numbers every render reads: a settings file that lacks one is refused. Any other number may be left out (speak
+# says so itself when the speaking speed it needs is missing), but one that is there must be in its range.
+ALWAYS_READ = ("pauseMs.speakerChange", "pauseMs.sameSpeaker", "pauseMs.segment", "sampleRate")
 
 
 def finite(value: Any) -> float:
@@ -721,16 +724,21 @@ def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[
     """After a peak failure: keep the spoken parts and give the command that makes the episode from them, without
     speaking or paying again. Parts spoken in this run stay in ``stage``: once their record is saved there, neither
     this run nor a later one deletes it (publish.remove_ours). ``headroom`` is that of the last try when the peak was too high: the command then
-    starts with more room, so it does not repeat the same encodes. "" when the parts could not be recorded."""
-    if args.from_audio:
-        folder = Path(args.from_audio)
+    starts with more room, so it does not repeat the same encodes. A set already kept (--from-audio, --keep-audio)
+    is named as it is, and the parts in ``stage`` go. When the parts cannot be recorded, says that they are lost."""
+    kept = args.from_audio or record.get("kept")
+    if kept:
+        folder = Path(kept)
     else:
         folder = Path(record["parts"][0]["wav"]).parent
         try:
             save_record(folder, episode, record["backend"], record["label"], record["parts"],
                         [Path(part["wav"]).name for part in record["parts"]], stage)
-        except OSError:
-            return ""
+        except OSError as exc:
+            edge = record["backend"] == "edge" or any(p["fallback"] == "Edge" for p in record["parts"])
+            return ("\nThe spoken parts could not be saved for another try (%s), so they are lost and the next render "
+                    "speaks them again%s." % (exc.strerror or exc,
+                                              ", except the lines Edge spoke, which are still kept" if edge else ""))
         with contextlib.suppress(OSError):
             (stage / publish.MARKER).rmdir()
     command = [sys.executable, str(HERE / "render.py"), os.path.abspath(args.episode),
@@ -742,8 +750,10 @@ def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[
         command.append("--final")
     room = getattr(args, "headroom_db", None) if headroom is None else headroom + ROOM_STEP_DB
     if room is not None:
-        command += ["--headroom-db", "%.2f" % room]
-    line = subprocess.list2cmdline(command) if os.name == "nt" else " ".join(shlex.quote(c) for c in command)
+        command += ["--headroom-db", "%.2f" % min(room, MAX_HEADROOM_DB)]
+    if os.name == "nt":  # the phase file runs it in sh there too, where a backslash is not a path separator
+        command = [PureWindowsPath(c).as_posix() for c in command]
+    line = " ".join(shlex.quote(c) for c in command)
     return ("\n%s; you may delete that folder once the episode is finished. This command finishes the episode from "
             "them, without speaking again:\n%s" % (kept_note(folder), line))
 
@@ -752,9 +762,10 @@ def write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
+def load_thresholds(path: Optional[str], backend: Optional[str] = None) -> Dict[str, Any]:
     """The podcast settings, with every missing part of loudness and timeouts taken from the bundled settings.
-    Everything a render reads after it has spoken is checked here, so a bad file stops before anything is spoken."""
+    Everything a render reads after it has spoken is checked here, so a bad file stops before anything is spoken.
+    ``backend`` is the engine of this render: only Gemini reads geminiChunkMinutes. None asks for it too."""
     p = Path(path) if path else DEFAULT_THRESHOLDS
     unreadable = "could not read the podcast settings from %s" % p.name
 
@@ -770,6 +781,7 @@ def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
             if not isinstance(own, dict):
                 raise bad(block, "a group of settings")
             th[block] = dict(bundled[block], **own)
+        required = ALWAYS_READ + (("geminiChunkMinutes",) if backend in (None, "gemini") else ())
         for name in SETTING_RANGES:
             if name.startswith(PRICE_PREFIX):
                 continue
@@ -779,7 +791,10 @@ def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
                 for block in blocks:
                     node = node[block]
                 node[key] = setting_number(node[key], name)
-            except (KeyError, TypeError, ValueError):
+            except KeyError:
+                if name in required or name.startswith("wpm.%s." % backend):
+                    raise bad(name, allowed_range(name))
+            except (TypeError, ValueError):
                 raise bad(name, allowed_range(name))
         if not re.match(r"[1-9]\d*[kK]?\Z", str(th["mp3Bitrate"])):
             raise bad("mp3Bitrate", "a bit rate such as 64k")
@@ -850,6 +865,8 @@ def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
     record = {"backend": args.backend, "label": getattr(backend, "label", backend.name), "parts": rendered}
     if keeper:
         keeper.commit(episode, record["backend"], record["label"], rendered)
+        if not keeper.failed:
+            record["kept"] = str(keeper.folder)
     return record
 
 
@@ -955,13 +972,24 @@ def run(args: argparse.Namespace) -> int:
     try:
         validate(episode)
         evidence = load_evidence(args.evidence, episode) if args.evidence else None
-        return render_episode(args, episode, load_thresholds(args.thresholds), evidence)
+        return render_episode(args, episode, load_thresholds(args.thresholds, args.backend), evidence)
     except (RenderError, assemble.AssembleError, publish.PublishError) as exc:
         print(str(exc), file=sys.stderr)
         return 3 if isinstance(exc, PriceError) else 1
     except (OSError, ValueError) as exc:
         print("Rendering stopped: %s" % exc, file=sys.stderr)
         return 1
+
+
+def headroom_db(text: str) -> float:
+    """--headroom-db as a number; refused while the arguments are read, so before anything is spoken."""
+    try:
+        number = float(text)
+    except ValueError:
+        number = math.nan
+    if not 0 <= number <= MAX_HEADROOM_DB:  # NaN is in no range
+        raise argparse.ArgumentTypeError("must be a number from 0 to %d" % MAX_HEADROOM_DB)
+    return number
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -979,7 +1007,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="the author saw the price of this render on a billed key and said yes")
     ap.add_argument("--out", required=True, help="output folder")
     ap.add_argument("--final", action="store_true", help="final render (the audit gate still applies)")
-    ap.add_argument("--headroom-db", type=float,
+    ap.add_argument("--headroom-db", type=headroom_db,
                     help="start the peak limiter this far under the target; the command printed after a peak "
                          "failure sets it")
     ap.add_argument("--thresholds", help="thresholds.json to use instead of the bundled one")

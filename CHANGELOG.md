@@ -32,7 +32,7 @@ All notable changes to the academic-writer plugin are documented here.
 - **A long book is read to the end, or the read fails.** The library reader and the voice store now share one page loop that checks the page count, every part of every page and the book's version, so a short or changed read is an error. Evidence texts cached by the older reader are read again, a source over the input limit is sent in pieces, and the previous evidence file is kept as `evidence.previous.json`.
 - **A podcast render that fails or is stopped keeps your last finished episode.** The audio, chapters and show notes are replaced together, only when all three are ready. If one of them is open in another program, the message says so.
 - **Gemini problems are explained in plain words** (key not accepted, usage limit, no audio returned, no connection), and a rejected key is tried only once.
-- **The loudness and peak of the finished MP3 are now measured.** If it peaks too high or its loudness is off, it is encoded again, and the plugin warns you if it still misses the target. If every try still peaks over -1 dBTP, the render fails with the measured peak and your last finished episode stays.
+- **The loudness and peak of the finished MP3 are now measured.** If it peaks too high or its loudness is off, it is encoded again, and the plugin warns you if it still misses the target. If every try still peaks over -1 dBTP, or the peak cannot be measured, the render fails, says why, and your last finished episode stays.
 - **Tested on Linux only.** The automated checks run no podcast tests on Windows and none at all on macOS, so stopping a render, replacing the episode files and installing a voice have not been tried on either.
 
 ### Fixed

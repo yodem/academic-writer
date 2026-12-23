@@ -1,12 +1,16 @@
 """True peak of the finished MP3, the encode budget, and remastering from kept audio."""
 import copy
+import errno
 import json
+import ntpath
+import os
 import random
 import shlex
 import shutil
 import struct
 import subprocess
 import sys
+import types
 import wave
 from pathlib import Path
 
@@ -138,9 +142,9 @@ def test_a_quiet_passing_encode_is_retried_with_gain_and_else_warned(tmp_path, m
 
 @needs_ffmpeg
 @pytest.mark.parametrize("why", ["unreadable", "too_high"])
-def test_an_unreadable_measurement_saves_the_episode_with_a_warning(tmp_path, capsys, monkeypatch, why):
-    """Despite the name: an episode whose peak cannot be read, like one over the limit, replaces nothing. The spoken
-    parts stay, and the command named in the message makes the episode from them."""
+def test_a_peak_that_is_unreadable_or_too_high_replaces_nothing(tmp_path, capsys, monkeypatch, why):
+    """An episode whose peak cannot be read, like one over the limit, replaces nothing. The spoken parts stay, and
+    the command named in the message makes the episode from them."""
     out = tmp_path / "a"
     assert run(capsys, FIX / "episode-en.json", out)[0] == 0
     before = snapshot(out)
@@ -611,11 +615,16 @@ def headroom(command):
 
 
 @needs_ffmpeg
-def test_the_printed_command_gets_below_the_limit_and_keeps_the_parts(tmp_path, capsys):
-    """Real encodes and real measurements, against a limit that the first call cannot meet."""
+def test_the_printed_command_gets_below_the_limit_and_keeps_the_parts(tmp_path, capsys, monkeypatch):
+    """Real encodes, each measured 11 dB over what it holds, so the first call cannot meet the limit."""
     out = tmp_path / "a"
-    limit = settings_file(tmp_path, maxPeakDbtp=-12.0)
-    code, _, err = run(capsys, FIX / "episode-en.json", out, "--thresholds", str(limit))
+    real = assemble.measure
+
+    def overshooting(mp3, seconds=None):
+        lufs, peak = real(mp3, seconds)
+        return lufs, peak + 11.0
+    monkeypatch.setattr(assemble, "measure", overshooting)
+    code, _, err = run(capsys, FIX / "episode-en.json", out)
     asked = []
     while code == 1 and len(asked) < 6:
         staged, = out.glob(".episode-staging-*/parts-*")
@@ -628,7 +637,7 @@ def test_the_printed_command_gets_below_the_limit_and_keeps_the_parts(tmp_path, 
     assert code == 0, err
     assert asked and all(b >= a + 3.0 for a, b in zip(asked, asked[1:])), asked
     assert asked[0] >= LOUD["encoderHeadroomDb"] + 3.0
-    assert measure(out / "episode.mp3")[1] <= -12.0
+    assert measure(out / "episode.mp3")[1] <= LOUD["maxPeakDbtp"] - 11.0
     assert str(staged.resolve()) in err and "delete" in err and (staged / "audio.json").is_file()
 
 
@@ -675,3 +684,89 @@ def test_recorded_parts_survive_when_the_mark_cannot_be_removed(tmp_path, capsys
     command = shlex.split(err.strip().splitlines()[-1])
     assert render.main(command[2:]) == 0, capsys.readouterr().err  # the next run does not clean them away either
     assert list(out.glob(".episode-staging-*/parts-*/chunk-*.wav"))
+
+
+# ---- the message after a peak failure -------------------------------------
+
+def peak_fails(monkeypatch):
+    fake_measure(monkeypatch, [(-16.0, -0.2)] * 3)
+
+
+@needs_ffmpeg
+def test_the_finishing_command_is_written_for_a_posix_shell_on_windows_too(tmp_path, capsys, monkeypatch):
+    peak_fails(monkeypatch)
+    monkeypatch.setattr(render, "os", types.SimpleNamespace(
+        name="nt", path=ntpath, getpid=os.getpid, replace=os.replace, rmdir=os.rmdir, getcwd=os.getcwd,
+        lstat=os.lstat))
+    monkeypatch.setattr(render.os.path, "getsize", os.path.getsize)
+    monkeypatch.setattr(render.os.path, "lexists", os.path.lexists)
+    monkeypatch.setattr(render.os.path, "normcase", os.path.normcase)
+    monkeypatch.setattr(sys, "executable", "C:\\Program Files\\Py's\\python.exe")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "o")
+    assert code == 1, err
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert command[0] == "C:/Program Files/Py's/python.exe"
+    assert not any("\\" in part for part in command), command
+
+
+@needs_ffmpeg
+def test_parts_that_cannot_be_recorded_are_reported_as_lost(tmp_path, capsys, monkeypatch):
+    peak_fails(monkeypatch)
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(render, "save_record", full)
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "o")
+    assert code == 1
+    assert "lost" in err and "No space left on device" in err and "--from-audio" not in err, err
+
+
+@needs_ffmpeg
+def test_with_kept_audio_the_command_names_that_folder_and_no_second_copy_stays(tmp_path, capsys, monkeypatch):
+    peak_fails(monkeypatch)
+    kept, out = tmp_path / "raw", tmp_path / "o"
+    code, _, err = run(capsys, FIX / "episode-en.json", out, "--keep-audio", str(kept))
+    assert code == 1, err
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert command[command.index("--from-audio") + 1] == str(kept)
+    assert not list(out.rglob("*.wav")), "a second copy of the parts stayed"
+    monkeypatch.undo()
+    assert render.main(command[2:]) == 0, capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_the_printed_headroom_never_leaves_the_allowed_range(tmp_path, capsys, monkeypatch):
+    peak_fails(monkeypatch)
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "o", "--headroom-db", "23")
+    assert code == 1
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert float(command[command.index("--headroom-db") + 1]) == 24.0
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-1", "24.5", "much"])
+def test_a_headroom_outside_0_to_24_is_refused_before_speech(tmp_path, capsys, monkeypatch, value):
+    def no_engine(*args, **kwargs):
+        raise AssertionError("an engine was used")
+    monkeypatch.setattr(backends, "get", no_engine)
+    with pytest.raises(SystemExit) as stopped:
+        run(capsys, FIX / "episode-en.json", tmp_path / "o", "--headroom-db=" + value)
+    assert stopped.value.code == 2 and "0 to 24" in capsys.readouterr().err
+
+
+def test_the_encode_aims_at_the_lower_of_the_two_peak_settings(monkeypatch, tmp_path):
+    result, settings, filters = scripted(monkeypatch, tmp_path, [(-16.0, -2.0), (-16.0, -3.2)], maxPeakDbtp=-3.0)
+    assert len(settings) == 2 and result["peakDbtp"] == -3.2 and result["warnings"] == []
+    assert "limit=%.6f" % 10 ** ((-3.0 - LOUD["encoderHeadroomDb"]) / 20) in filters[0]
+
+
+@needs_ffmpeg
+def test_a_settings_file_without_an_unused_block_still_renders(tmp_path, capsys):
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    for block in ("engines", "repairCycles", "lengthTolerance", "defaultMinutes", "maxWordsPerTurn",
+                  "geminiChunkMinutes"):
+        del data["podcast"][block]
+    del data["podcast"]["wpm"]["kokoro"]
+    path = tmp_path / "thresholds.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "o", "--thresholds", str(path))
+    assert code == 0, err

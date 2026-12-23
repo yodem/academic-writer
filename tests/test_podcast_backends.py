@@ -621,7 +621,8 @@ def _changed(tmp_path, name, value):
 def test_a_number_outside_its_range_is_refused_by_its_key(tmp_path, name):
     for value in _wrong_values(name):
         path = _changed(tmp_path, name, value)
-        if value is MISSING and name.split(".")[0] in ("loudness", "timeouts"):  # these have bundled values
+        # loudness and timeouts have bundled values; a number this render may not read can be left out
+        if value is MISSING and name not in render.ALWAYS_READ + ("geminiChunkMinutes",):
             render.load_thresholds(path)
             continue
         with pytest.raises(render.RenderError) as stopped:

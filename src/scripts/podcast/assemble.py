@@ -90,8 +90,13 @@ def _first_pass(joined: Path, loud: Dict[str, Any], seconds: Optional[float] = N
     return _measure(report)
 
 
+def _ceiling(loud: Dict[str, Any]) -> float:
+    """The peak an encode aims under: the lower of the true-peak target and the hard limit."""
+    return min(float(loud["TP"]), float(loud.get("maxPeakDbtp", MAX_PEAK_DBTP)))
+
+
 def _filter(m: Any, loud: Dict[str, Any], sample_rate: int, headroom: float, gain: float = 0.0) -> str:
-    tp = float(loud["TP"])
+    tp = _ceiling(loud)
     base = "loudnorm=I=%s:TP=%s:LRA=%s" % (loud["I"], loud["TP"], loud["LRA"])
     ceiling = 10 ** (max(tp - headroom, -24.0) / 20.0)  # alimiter takes no lower limit
     one = "alimiter=limit=%.6f:attack=5:release=50:level=false" % ceiling
@@ -144,7 +149,7 @@ def encode(joined: Path, meta: Path, thresholds: Dict[str, Any], workdir: Path,
     Returns {"mp3", "lufs", "peakDbtp", "encodes", "warnings"}."""
     loud = thresholds["loudness"]
     sr = int(thresholds["sampleRate"])
-    target, ceiling = float(loud["I"]), float(loud["TP"])
+    target, ceiling = float(loud["I"]), _ceiling(loud)
     first = _first_pass(joined, loud, seconds)
     headroom = float(loud["encoderHeadroomDb"]) if headroom_db is None else headroom_db
     gain, used = float(loud["liftDb"]), headroom
