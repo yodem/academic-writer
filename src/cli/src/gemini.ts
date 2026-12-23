@@ -48,6 +48,12 @@ async function maxInputTokens(req: Request, model: string, key: string): Promise
   const counted = sent.length ? await countInTime({ model, key, texts: sent }) : undefined;
   return requestOverheadTokens + images + (counted && counted > 0 ? Math.min(bytes, Math.ceil(counted * countMargin)) : bytes);
 }
+/** Whether a request's input stays within `limit` tokens. The byte count settles most requests with no call; Google's count is asked only when the bytes are over. */
+export async function fitsInput(req: Pick<Request, 'step' | 'system' | 'parts' | 'responseSchema'>, limit: number): Promise<boolean> {
+  const bytes = [req.system, JSON.stringify(req.responseSchema ?? ''), ...req.parts.filter((part) => typeof part === 'string')].reduce((sum, text) => sum + Buffer.byteLength(text, 'utf8'), 0);
+  if (thresholds.reservation.requestOverheadTokens + bytes <= limit) return true;
+  return await maxInputTokens({ ...req, runId: '' }, routeFor(req.step).model, (process.env.GOOGLE_API_KEY ?? '').trim()) <= limit;
+}
 /** Requests of this process that still hold a reservation, by run and budget. */
 const pending = new Map<string, Set<Promise<void>>>();
 /** Reserve; when the limit is only taken by requests still in flight, wait for one to settle and try again. */

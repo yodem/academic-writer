@@ -33,15 +33,14 @@ if (process.env.FAKE_TROVE_HANG || (process.env.FAKE_TROVE_HANG_SHELF && args[0]
 else {
   const PAGES = 5;
   ${SHARED_TEXT}
-  const page = (n) => '── Page ' + n + ' ──\\n' + text(n) + '\\n';
   if (args[0] === 'shelf') console.log('No active shelf in /tmp/project');
   else if (args[0] === 'items' && args[1] === 'list') console.log(JSON.stringify({ items: [{ id: 'T-A', title: 'Book A', author: 'Au', pageCount: PAGES }] }));
   else if (args[0] === 'items' && args[1] === 'toc' && args.includes('--json')) console.log(JSON.stringify({ items: [{ id: args[2], title: 'Book A', toc: [{ title: 'Intro', page: 1, level: 1 }] }] }));
   else if (args[0] === 'items' && args[1] === 'toc') console.log('Book A\\nID: ' + args[2]);
   else if (args[0] === 'items' && args[1] === 'read') {
-    const spec = args.includes('--pages') ? args[args.indexOf('--pages') + 1] : args[2].split(':')[1];
-    const ids = spec === 'all' ? Array.from({ length: PAGES }, (_, i) => i + 1) : spec.split(',').flatMap((p) => { const [a, b] = p.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); }).filter((n) => n <= PAGES);
-    process.stdout.write('Book A\\n' + args[2].split(':')[0] + ' | ' + PAGES + ' pages\\n' + ids.map(page).join(''));
+    const spec = args[args.indexOf('--pages') + 1];
+    const ids = spec.split(',').flatMap((p) => { const [a, b] = p.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); }).filter((n) => n <= PAGES);
+    console.log(JSON.stringify({ items: [{ id: args[2], title: 'Book A', version: 1, pageCount: PAGES, pages: ids.map((n) => ({ pageNum: n, content: text(n) })), next: null }] }));
   } else { console.error('unexpected: ' + args.join(' ')); process.exit(2); }
 }
 `;

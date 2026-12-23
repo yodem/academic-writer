@@ -27,10 +27,9 @@ if (process.env.FAKE_STUCK) {
 } else if (args[1] === 'toc') console.log('Book A\\nID: T-A');
 else {
   const last = Number(process.env.FAKE_LAST);
-  const from = args.includes('--pages') ? parseInt(args[args.indexOf('--pages') + 1], 10) : 1;
+  const from = parseInt(args[args.indexOf('--pages') + 1], 10);
   setTimeout(() => {
-    process.stdout.write('Book A\\nT-A | ' + last + ' pages\\n── Page ' + from + ' ──\\ntext p' + from + '\\n'
-      + (from < last ? 'Next: trove items read T-A --pages ' + (from + 1) + '-' + last + '\\n' : ''));
+    console.log(JSON.stringify({ items: [{ id: 'T-A', title: 'Book A', version: 1, pageCount: last, pages: [{ pageNum: from, content: 'text p' + from }], next: from < last ? { pages: (from + 1) + '-' + last } : null }] }));
   }, Number(process.env.FAKE_DELAY || 0));
 }
 `;

@@ -555,13 +555,12 @@ const TROVE_FAKE = `
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.LIB_LOG, 'trove ' + args.join(' ') + '\\n');
-const page = (n) => '── Page ' + n + ' ──\\ntrove text p' + n + '\\n';
 if (args[0] === 'items' && args[1] === 'list') console.log(JSON.stringify({ items: [{ id: 'T-A', title: 'Book A', author: 'Au', pageCount: 9 }] }));
 else if (args[0] === 'items' && args[1] === 'toc' && args.includes('--json')) console.log(JSON.stringify({ items: [{ id: args[2], title: 'Book A', toc: [{ title: 'Intro', page: 1, level: 1 }] }] }));
 else if (args[0] === 'items' && args[1] === 'read') {
-  const spec = args.includes('--pages') ? args[args.indexOf('--pages') + 1] : args[2].split(':')[1];
+  const spec = args[args.indexOf('--pages') + 1];
   const ids = spec.split(',').flatMap((p) => { const [a, b] = p.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); });
-  process.stdout.write('Book A\\n' + args[2].split(':')[0] + ' | 9 pages\\n' + ids.map(page).join(''));
+  console.log(JSON.stringify({ items: [{ id: args[2], title: 'Book A', version: 1, pageCount: 9, pages: ids.map((n) => ({ pageNum: n, content: 'trove text p' + n })), next: null }] }));
 } else { console.error('unexpected: ' + args.join(' ')); process.exit(2); }
 `;
 const PILIB_FAKE = `

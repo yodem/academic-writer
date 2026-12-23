@@ -9,7 +9,7 @@ export type CanonicalPage = { page: number; text: string; routePages: number[] }
 export type BookInfo = { id: string; title: string; author: string; pageCount: number | null };
 export type TocEntry = { title: string; page: number; endPage: number | null; level: number };
 export type TocResult = { title: string | undefined; toc: TocEntry[] };
-export type RawRead = { pages: PageText[]; raw?: string; title?: string; pageCount?: number | null };
+export type RawRead = { pages: PageText[]; title?: string; pageCount?: number | null };
 
 /** Backend-level view of one route. `book` is the route's own book id; pages are in the route's own numbering. */
 export interface LibraryBackend {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { callGemini } from './gemini.ts';
+import { callGemini, fitsInput } from './gemini.ts';
 import { appendLedger, AwError } from './ledger.ts';
 import { dataDir, projectDir } from './paths.ts';
 import { routeFor } from './routing.ts';
@@ -20,7 +20,9 @@ type Stubs = { fetchCk: (id: string, route: RouteName) => Promise<string>; fetch
 type BuildOptions = { sources: string[]; sefaria?: string[]; intent?: string; runId: string };
 /** `done` holds one hash per source already paid for, so that a rerun does not send it again. */
 type Incomplete = { note: string; missing: string[]; done: string[] };
-type BuildResult = { sources: Source[]; passages: Passage[]; incomplete?: Incomplete };
+type BuildResult = { readVersion?: number; sources: Source[]; passages: Passage[]; incomplete?: Incomplete };
+/** Raised when the way a source is read changes: texts cached by an older reader may be cut short. */
+const READ_VERSION = 2;
 const sourceCache = new Map<string, string>();
 const prompt = (min: number, max: number, isCore: boolean): string => [
   'Extract evidence passages from the supplied source for the author thesis. Use only the supplied author intent and source text.',
@@ -44,9 +46,8 @@ export function stablePassageId(sourceId: string, quote: string): string {
 
 function normalize(value: string): string { return value.normalize('NFC').replace(/\s+/gu, ' ').trim(); }
 // The source cache is keyed by route: the same Trove id read through PageIndex is different text (other page
-// breaks, other layout), so the two must never share an entry. Trove keeps the plain id, so caches written
-// before routes existed still hit.
-export function cacheKeyFor(route: RouteName, id: string): string { return route === 'trove' ? id : `${route}~${id}`; }
+// breaks, other layout), so the two must never share an entry. The read version keeps out older, possibly cut, texts.
+export function cacheKeyFor(route: RouteName, id: string): string { return `${route === 'trove' ? id : `${route}~${id}`}~r${READ_VERSION}`; }
 function cachePath(id: string, text: string): string {
   const digest = createHash('sha256').update(text).digest('hex');
   const directory = join(dataDir(), 'sources', `${encodeURIComponent(id)}@${digest}`);
@@ -75,11 +76,10 @@ export function ckMetadata(text: string): { title?: string; author?: string } {
 // The title heuristic lives with the Trove backend; re-exported for the callers that import it from here.
 export { titleFromToc } from './library/backends.ts';
 
-// A whole-book read through the library adapter (Trove or PageIndex, whichever answers this project). Trove's
-// own output is returned untouched; a route that has no Trove-format text gets page banners and a title line.
+// A whole-book read through the library adapter (Trove or PageIndex, whichever answers this project), as a
+// title line and one banner per page.
 async function fetchViaLibrary(library: Library, id: string, runId: string): Promise<string> {
   const output = await library.read({ source: id, all: true, op: 'get', run: runId });
-  if (output.raw !== undefined) return output.raw;
   const body = output.pages.map((page) => `── Page ${page.trove_page} ──\n${page.text}`).join('\n\n');
   return output.title ? `**${output.title}**\n\n${body}` : body;
 }
@@ -90,14 +90,31 @@ async function titleViaLibrary(library: Library, id: string): Promise<string | u
     return await library.backend(route).title(book);
   } catch { return undefined; }
 }
+const BANNER_LINE = /^── Page \d+ ──$/u;
+function extractionRequest(sourceId: string, text: string, intent: string, isCore: boolean): { step: 'evidence.extract'; system: string; parts: string[]; responseSchema: object } {
+  const target = (thresholds.evidence.passagesPerSource as Record<'core' | 'other', { min: number; max: number }>)[isCore ? 'core' : 'other'];
+  return { step: 'evidence.extract', system: prompt(target.min, target.max, isCore), parts: [`Author intent (thesis and must-use passages):\n${intent}`, `Source ${sourceId}:\n${text}`], responseSchema: extractionSchema };
+}
+/** The source in pieces that each fit one request: cut between pages, and inside a page only when it alone is too big (each piece keeps the page's banner). */
+async function splitForInput(text: string, fits: (piece: string) => Promise<boolean>): Promise<string[]> {
+  if (await fits(text)) return [text];
+  const halves = async (units: string[], banner: string): Promise<string[]> => {
+    const joined = `${banner}${units.join('')}`;
+    if (await fits(joined)) return [joined];
+    if (units.length > 1) {
+      const middle = Math.ceil(units.length / 2);
+      return [...await halves(units.slice(0, middle), banner), ...await halves(units.slice(middle), banner)];
+    }
+    const lines = (units[0] ?? '').split(/(?<=\n)/u);
+    const head = BANNER_LINE.test((lines[0] ?? '').trimEnd()) ? lines.shift() ?? '' : '';
+    if (lines.length < 2 && !head) throw new AwError('ERROR', 'evidence.extract', 'one line of a source is over the input limit (evidence.maxInputTokens in thresholds.json)');
+    return halves(lines, `${banner}${head}`);
+  };
+  return halves(text.split(/(?=^── Page \d+ ──$)/mu), '');
+}
 async function extract(sourceId: string, text: string, intent: string, runId: string, isCore = false): Promise<ExtractResult> {
   if (stubState.value?.extract) return stubState.value.extract(sourceId, text, intent, runId);
-  const target = (thresholds.evidence.passagesPerSource as Record<'core' | 'other', { min: number; max: number }>)[isCore ? 'core' : 'other'];
-  const result = await callGemini({
-    step: 'evidence.extract', runId, system: prompt(target.min, target.max, isCore),
-    parts: [`Author intent (thesis and must-use passages):\n${intent}`, `Source ${sourceId}:\n${text}`],
-    responseSchema: extractionSchema,
-  });
+  const result = await callGemini({ ...extractionRequest(sourceId, text, intent, isCore), runId });
   if (typeof result.json !== 'object' || result.json === null || !Array.isArray((result.json as { passages?: unknown }).passages)) {
     throw new Error('ERROR evidence.extract: missing passages');
   }
@@ -153,30 +170,37 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
   }
   // Only a build that the limit cut short leaves this list; a complete build extracts every source again.
   const paid = new Set(previous?.incomplete?.done ?? []);
-  const hashOf = (source: (typeof fetched)[number]): string => createHash('sha256').update(JSON.stringify([source.id, source.text, intent, source.isCoreText])).digest('hex');
+  const hashOf = (source: (typeof fetched)[number], text: string): string => createHash('sha256').update(JSON.stringify([source.id, text, intent, source.isCoreText])).digest('hex');
   const done: string[] = [...paid];
-  const missing: string[] = [];
+  const missing = new Set<string>();
   let limit = '';
+  // One job per piece of a source: a source over the input limit is sent in several, and each is paid for and kept on its own.
+  const jobs: Array<{ source: (typeof fetched)[number]; text: string }> = [];
+  for (const source of fetched) {
+    const fits = (piece: string): Promise<boolean> => fitsInput(extractionRequest(source.id, piece, intent, source.isCoreText), thresholds.evidence.maxInputTokens);
+    for (const text of await splitForInput(source.text, fits)) jobs.push({ source, text });
+  }
   const extracted: Array<{ source: (typeof fetched)[number]; result: ExtractResult }> = [];
   let next = 0;
   const concurrency = routeFor('evidence.extract').concurrency;
   if (concurrency < 1) throw new Error('ERROR evidence.extract: configured concurrency must be positive');
-  await Promise.all(Array.from({ length: Math.min(concurrency, fetched.length) }, async () => {
-    while (next < fetched.length) {
+  await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
+    while (next < jobs.length) {
       const index = next;
       next += 1;
-      const source = fetched[index];
-      if (!source) continue;
-      const hash = hashOf(source);
+      const job = jobs[index];
+      if (!job) continue;
+      const { source, text } = job;
+      const hash = hashOf(source, text);
       if (paid.has(hash)) continue; // its passages are merged from the previous file below
       try {
-        extracted[index] = { source, result: await extract(source.id, source.text, intent, options.runId, source.isCoreText) };
+        extracted[index] = { source, result: await extract(source.id, text, intent, options.runId, source.isCoreText) };
         done.push(hash);
       } catch (error) {
-        // the dollar limit: the other sources are paid for, so go on and write them
+        // the dollar limit: the other pieces are paid for, so go on and write them
         if (!(error instanceof AwError && error.code === 'CAP_REACHED')) throw error;
         limit = error.message;
-        missing.push(source.id);
+        missing.add(source.id);
       }
     }
   }));
@@ -206,15 +230,18 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
       for (const src of previous.sources ?? []) if (!sources.some((x) => x.id === src.id)) sources.push(src);
     } catch { /* unreadable previous file: overwrite */ }
   }
-  const output: BuildResult = { sources, passages };
-  if (missing.length) {
-    const note = `The evidence is incomplete: no passages were extracted from ${missing.join(', ')}${limit ? ` (${limit})` : ''}. Run the command again to extract them; the sources already done are not sent again.`;
-    output.incomplete = { note, missing, done };
+  const output: BuildResult = { readVersion: READ_VERSION, sources, passages };
+  if (missing.size) {
+    const note = `The evidence is incomplete: no passages were extracted from ${[...missing].join(', ')}${limit ? ` (${limit})` : ''}. Run the command again to extract them; the sources already done are not sent again.`;
+    output.incomplete = { note, missing: [...missing], done };
     process.stderr.write(`${note}\n`);
   }
   const target = join(projectDir(), '.academic-helper', 'evidence.json');
   mkdirSync(join(projectDir(), '.academic-helper'), { recursive: true });
-  writeFileSync(target, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
+  // The new file takes the old one's place only when it is whole; the old one is kept beside it for a rollback.
+  writeFileSync(`${target}.tmp`, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
+  if (previous) copyFileSync(target, join(projectDir(), '.academic-helper', 'evidence.previous.json'));
+  renameSync(`${target}.tmp`, target);
   appendLedger({ run_id: options.runId, step: 'evidence.build', provider: 'code', model: 'code', input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, exit: output.incomplete ? 'CAP_REACHED' : 'OK', same_family: false });
   return output;
 }

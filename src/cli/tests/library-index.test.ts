@@ -26,15 +26,14 @@ if (process.env.FAKE_TROVE_FAIL || (process.env.FAKE_TROVE_FAIL_ID && args.inclu
 ${SHARED}
 const books = (process.env.FAKE_TROVE_BOOKS || 'T-A').split(',');
 const entries = Number(process.env.FAKE_TOC_N || 3);
-const page = (n) => '── Page ' + n + ' ──\\n' + text(n) + '\\n';
 if (args[0] === 'shelf') console.log('No active shelf in /tmp/project');
 else if (args[0] === 'items' && args[1] === 'list') console.log(JSON.stringify({ items: books.map((id) => ({ id, title: 'Book ' + id, author: 'Au', pageCount: 5 })) }));
 else if (args[0] === 'items' && args[1] === 'toc' && args.includes('--json')) console.log(JSON.stringify({ items: [{ id: args[2], title: 'Book ' + args[2], toc: Array.from({ length: entries }, (_, i) => ({ title: 'Part ' + (i + 1) + (process.env.FAKE_TOC_PLAIN ? '' : ' - what it argues'), page: i + 1, level: 1 })) }] }));
 else if (args[0] === 'items' && args[1] === 'toc') console.log('Book ' + args[2] + '\\nID: ' + args[2]);
 else if (args[0] === 'items' && args[1] === 'read') {
-  const spec = args.includes('--pages') ? args[args.indexOf('--pages') + 1] : args[2].split(':')[1];
-  const ids = spec === 'all' ? [1, 2, 3, 4, 5] : spec.split(',').flatMap((p) => { const [a, b] = p.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); }).filter((n) => n <= 5);
-  process.stdout.write('Book A\\n' + args[2].split(':')[0] + ' | 5 pages\\n' + ids.map(page).join(''));
+  const spec = args[args.indexOf('--pages') + 1];
+  const ids = spec.split(',').flatMap((p) => { const [a, b] = p.split('-').map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); }).filter((n) => n <= 5);
+  console.log(JSON.stringify({ items: [{ id: args[2], title: 'Book A', version: 1, pageCount: 5, pages: ids.map((n) => ({ pageNum: n, content: text(n) })), next: null }] }));
 } else { console.error('unexpected: ' + args.join(' ')); process.exit(2); }
 `;
 const PILIB_FAKE = `
