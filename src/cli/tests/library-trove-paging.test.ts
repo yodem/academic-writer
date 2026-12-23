@@ -9,6 +9,7 @@ import { LibraryError } from '../src/library/types.ts';
 import { readTroveItem } from '../src/voice.ts';
 import { buildEvidence, __stubs } from '../src/evidence.ts';
 import { __setTransport } from '../src/gemini.ts';
+import { AwError } from '../src/ledger.ts';
 import { setPathArguments } from '../src/paths.ts';
 
 // A fake Trove: page 1 on its own, then 2-12 in ranges of 4, page 6 in two parts.
@@ -43,6 +44,8 @@ else {
   if (env.FAKE_LOOP && first > 1 && next) next = { pages: spec };
   if (env.FAKE_NO_FRAGMENT && next && next.part) next = { pages: asked.slice(asked.indexOf(6) + 1).join(',') };
   if (env.FAKE_SHORT && first > 1 && !args.includes('--part')) next = null;
+  if (env.FAKE_PAGE_TWICE && first > 1 && !args.includes('--part')) pages.splice(1, 0, pages[0]);
+  if (env.FAKE_PART_TWICE && args.includes('--part')) pages.splice(1, 0, pages[0]);
   const version = env.FAKE_CHANGED && first > 1 ? 8 : 7;
   console.log(JSON.stringify({ items: [{ id: args[2], title: 'Book A', version, pageCount: TOTAL, pages, next, truncated: !!env.FAKE_PREVIEW }] }));
 }
@@ -77,6 +80,8 @@ for (const [name, env, message] of [
   ['a missing fragment', { FAKE_NO_FRAGMENT: '1' }, /missing 6/u],
   ['a book that changes between calls', { FAKE_CHANGED: '1' }, /changed/u],
   ['fewer pages than the page count', { FAKE_SHORT: '1' }, /of 12 pages/u],
+  ['a page delivered twice in a valid range', { FAKE_PAGE_TWICE: '1' }, /part 1 of page 2 came twice/u],
+  ['a part delivered twice in a valid range', { FAKE_PART_TWICE: '1' }, /part 2 of page 6 came twice/u],
   ['a preview instead of the book', { FAKE_PREVIEW: '1' }, /preview/u],
 ] as const) {
   test(`${name} is an error, never a short book`, async () => {
@@ -140,6 +145,39 @@ test('a source over the input limit is split by pages, each sent once with its p
     for (const page of pages) assert.equal(sent.filter((text) => text.includes(page)).length, 1);
     assert.equal(built.passages.length, sent.length);
   } finally { limits.maxInputTokens = saved; p.restore(); }
+});
+
+test('a page that alone is over the input limit is cut inside, and every piece keeps its banner', async () => {
+  const p = project();
+  const limits = thresholds.evidence as { maxInputTokens: number };
+  const saved = limits.maxInputTokens;
+  __setTransport(async () => { throw new Error('not used'); });
+  const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1} ${'x'.repeat(600)}\n`);
+  const sent: string[] = [];
+  __stubs({ fetchCk: async () => `── Page 1 ──\n${lines.join('')}`, extract: async (_id, text) => { sent.push(text); return { passages: [] }; } });
+  try {
+    limits.maxInputTokens = 4000;
+    await buildEvidence({ sources: ['one-page-book'], runId: 'r' });
+    assert.ok(sent.length > 1, String(sent.length));
+    for (const text of sent) assert.ok(text.startsWith('── Page 1 ──\n'), text.slice(0, 40));
+    assert.equal(sent.map((text) => text.slice('── Page 1 ──\n'.length)).join(''), lines.join(''));
+  } finally { limits.maxInputTokens = saved; p.restore(); }
+});
+
+test('a rerun after the dollar limit keeps the last complete evidence as the previous file', async () => {
+  const p = project();
+  const previous = join(p.fx.root, '.academic-helper', 'evidence.previous.json');
+  __stubs({ extract: async () => ({ passages: [] }) });
+  try {
+    await buildEvidence({ sources: ['book-cap'], runId: 'r' });
+    const original = readFileSync(p.evidence, 'utf8');
+    __stubs({ extract: async () => { throw new AwError('CAP_REACHED', 'evidence.extract', 'limit'); } });
+    const cut = await buildEvidence({ sources: ['book-cap'], runId: 'r2' });
+    assert.ok(cut.incomplete);
+    __stubs({ extract: async () => ({ passages: [] }) });
+    await buildEvidence({ sources: ['book-cap'], runId: 'r3' });
+    assert.equal(readFileSync(previous, 'utf8'), original);
+  } finally { p.restore(); }
 });
 
 test('an interrupted extraction leaves the previous evidence; a finished one keeps a copy of it', async () => {
