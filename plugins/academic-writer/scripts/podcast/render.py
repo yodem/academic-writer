@@ -377,7 +377,13 @@ def check_price(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str,
     if tier == "free":
         print("Gemini key stated as free tier: no charge is expected.", file=sys.stderr, flush=True)
         return
-    print(price_line(episode, th, wpm), file=sys.stderr, flush=True)
+    try:
+        line = price_line(episode, th, wpm)
+    except PriceError as exc:
+        if tier in TIERS:
+            raise
+        raise PriceError("%s If this Google key is on the free tier, run again with --gemini-tier free." % exc)
+    print(line, file=sys.stderr, flush=True)
     if tier not in TIERS:
         raise PriceError("Nothing was sent to Gemini: it is not stated whether this Google key is on the free tier "
                          "or is billed. Run again with --gemini-tier free, or with --gemini-tier paid.")
@@ -650,11 +656,22 @@ def write_text(path: Path, text: str) -> None:
 
 
 def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
+    """The podcast settings, with every missing part of loudness taken from the bundled settings. Everything a
+    render reads after it has spoken is checked here, so a bad file stops before anything is spoken."""
     p = Path(path) if path else DEFAULT_THRESHOLDS
     try:
         th = json.loads(p.read_text(encoding="utf-8"))["podcast"]
-        loud = th.get("loudness", {})  # only the peak limit has a default here
-        loud["maxPeakDbtp"] = float(loud.get("maxPeakDbtp", assemble.MAX_PEAK_DBTP))
+        bundled = json.loads(DEFAULT_THRESHOLDS.read_text(encoding="utf-8"))["podcast"]["loudness"]
+        loud = dict(bundled, **th.get("loudness", {}))
+        th["loudness"] = {key: (int if key == "maxEncodes" else float)(loud[key]) for key in bundled}
+        for key in ("speakerChange", "sameSpeaker", "segment"):
+            int(th["pauseMs"][key])
+        int(th["sampleRate"])
+        float(th["geminiChunkMinutes"])
+        if not re.match(r"\d+[kK]?\Z", str(th["mp3Bitrate"])):
+            raise ValueError("mp3Bitrate")
+        for value in (th.get("timeouts") or {}).values():
+            float(value)
         return th
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise RenderError("could not read the podcast settings from %s" % p.name)
