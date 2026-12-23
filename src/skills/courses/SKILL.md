@@ -39,6 +39,16 @@ When a phase shows a shell command, replace those four names with the values abo
 4. Anything else is a request in the student's words: infer the phase from the request (seeing courses at a glance is `dashboard`, a recording or transcript is `lesson-notes`, Anki cards or flashcards are `anki`, anything else is `term`). If two phases fit, ask the student which one. Do not guess.
 5. Read exactly one file, `${CLAUDE_SKILL_DIR}/phases/<phase>.md`, and follow it as if it were this skill's body. The one exception: when that phase names a sibling phase file of this router to continue with, read that file too, only at that point. A phase file is read as plain text, so the `${...}` variables inside it are not filled in for you: use the values under "Resolved paths" below.
 
+## Before any help with an assignment
+
+This comes before every phase and every request that touches an assignment, quiz, exam or other graded work.
+
+1. Read the course's rule on AI use: `sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/courses/courses.py" ai-rule <slug> [--task <task id>]`.
+2. Say the line it prints to the student, and stay inside it. If the command fails, or the course is not known, treat the rule as unknown: general study help, help finding the rule, and no answer or draft for a graded work.
+3. The student opens quizzes, submits and makes any declaration. Never do these for them.
+
+`phases/term.md` ("Each course's rule on AI use") says how a rule is recorded.
+
 ## Shared by the phases
 
 `references/` holds what several phases read: the course-book layout and ToC rules, the Lemida watcher notes and the library-refs runbook. A phase names the one it needs.

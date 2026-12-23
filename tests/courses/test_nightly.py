@@ -373,3 +373,27 @@ def test_coverage_gaps_counts_every_line_but_the_success_line(tmp_path, report, 
     log = tmp_path / "coverage.log"
     log.write_text(report, encoding="utf-8")
     assert nightly._coverage_gaps(log) == ({**NO_GAPS, **gaps}, readable)
+
+
+def test_retry_on_linux_prints_a_full_cron_line(env, capsys):
+    spaced = env["tmp"] / "a b" / "courses-daily.sh"
+    spaced.parent.mkdir()
+    spaced.write_text("#!/bin/sh\n")
+    assert call(env, "retry", "on", "--script", str(spaced), platform="linux") == 0
+    assert "0 8 * * * bash '%s' --retry" % spaced in capsys.readouterr().out.splitlines()
+    assert not env["agents"].exists() or not list(env["agents"].iterdir())
+
+
+def test_retry_off_on_linux_says_to_remove_the_line(env, capsys):
+    assert call(env, "retry", "off", platform="linux") == 0
+    out = capsys.readouterr().out
+    assert "remove" in out and "--retry" in out and "add" not in out
+
+
+@pytest.mark.parametrize("time", ["08:00", "08:30"])
+def test_retry_on_refuses_when_the_nightly_runs_in_the_retry_hour(env, capsys, time):
+    assert call(env, "set", "--time", time, "--script", str(env["script"])) == 0
+    capsys.readouterr()
+    assert call(env, "retry", "on") == 2
+    assert "08:00" in capsys.readouterr().err
+    assert not (env["agents"] / "com.academic-writer.courses-retry.plist").exists()

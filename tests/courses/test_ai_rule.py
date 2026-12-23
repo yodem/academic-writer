@@ -1,0 +1,72 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+COURSES_DIR = ROOT / "src" / "scripts" / "courses"
+sys.path.insert(0, str(COURSES_DIR))
+import ai_rule
+
+
+def rule(allowed, scope="course", **extra):
+    return {"scope": scope, "source": "syllabus p. 2", "checked": "2026-01-05", "allowed": allowed, **extra}
+
+
+def ask(tmp_path, recorded, *args):
+    """Through the entry point the course skill calls."""
+    (tmp_path / "term.json").write_text(json.dumps({"term": "T"}))
+    course = {"slug": "c"} if recorded is None else {"slug": "c", "ai_rule": recorded}
+    (tmp_path / "c.json").write_text(json.dumps(course))
+    proc = subprocess.run([sys.executable, str(COURSES_DIR / "courses.py"), "ai-rule", "c", "--registry", str(tmp_path), "--json", *args],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+def test_permitted(tmp_path):
+    found = ask(tmp_path, [rule(["explain", "draft"])])
+    assert found["status"] == "verified" and found["allowed"] == ["explain", "draft"]
+
+
+def test_prohibited(tmp_path):
+    found = ask(tmp_path, [rule([])])
+    assert found["status"] == "verified" and found["allowed"] == []
+
+
+@pytest.mark.parametrize("recorded", [None, "not found", [], {"allowed": ["draft"]}, ["draft"],
+                                      [{"scope": "course", "allowed": ["draft"]}], [rule(["anything"])],
+                                      [rule(["draft"], scope="t1")]])
+def test_unknown_gives_general_help_and_no_draft(tmp_path, recorded):
+    found = ask(tmp_path, recorded)
+    assert found["status"] == "unknown" and found["allowed"] == list(ai_rule.FALLBACK)
+    assert "no answer or draft" in ai_rule.one_line(found)
+
+
+def test_conflicting(tmp_path):
+    found = ask(tmp_path, [rule(["draft"]), rule([])])
+    assert found["status"] == "conflict" and "draft" not in found["allowed"]
+
+
+def test_the_assignment_rule_governs(tmp_path):
+    recorded = [rule(["explain", "draft"]), rule(["sources"], scope="t1")]
+    assert ask(tmp_path, recorded, "--task", "t1")["allowed"] == ["sources"]
+    assert ask(tmp_path, recorded, "--task", "t2")["allowed"] == ["explain", "draft"]
+    assert ask(tmp_path, recorded)["allowed"] == []  # assignment not named: only what every rule allows
+
+
+def test_an_unknown_course_fails(tmp_path):
+    (tmp_path / "term.json").write_text("{}")
+    proc = subprocess.run([sys.executable, str(COURSES_DIR / "courses.py"), "ai-rule", "nope", "--registry", str(tmp_path)],
+                          capture_output=True, text=True)
+    assert proc.returncode != 0 and proc.stdout == ""
+
+
+@pytest.mark.parametrize("skill,needs", [("courses", ["courses.py\" ai-rule", "treat the rule as unknown"]),
+                                         ("write", ["Before any help with an assignment"])])
+def test_each_skill_entry_point_reads_the_rule_first(skill, needs):
+    for base in (ROOT / "src" / "skills", ROOT / "plugins" / "academic-writer" / "skills"):
+        text = (base / skill / "SKILL.md").read_text(encoding="utf-8")
+        assert all(n in text for n in needs), base

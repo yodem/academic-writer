@@ -1523,6 +1523,11 @@ def main(argv: list[str] | None = None) -> int:
     lcov.add_argument("--run-id", required=True, help="the run id the nightly job passed to the watch; a report with another run_id is a stale gap")
     lcov.add_argument("--courses", help="space or comma separated slugs to check (default: every active course)")
     lcov.add_argument("--json", action="store_true")
+    rule_p = sub.add_parser("ai-rule", help="say what a course allows before any help with an assignment")
+    rule_p.add_argument("slug")
+    rule_p.add_argument("--task", help="the task id; its own rule governs over the course-wide one")
+    rule_p.add_argument("--json", action="store_true")
+    rule_p.add_argument("--registry", type=Path, help="registry directory (default: the term directory)")
     chores_p = sub.add_parser("chores", help="things Yotam must do by hand (chores.json and its digest)")
     chores_sub = chores_p.add_subparsers(dest="chores_command", required=True)
     reg_parent = argparse.ArgumentParser(add_help=False)
@@ -1580,10 +1585,15 @@ def main(argv: list[str] | None = None) -> int:
                     (args.out / f"course-{i:02d}.json").write_text(json.dumps(stub, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(json.dumps(stubs, ensure_ascii=False, indent=2))
             return 0
-        if args.command == "chores" and args.registry:
+        if args.command in ("chores", "ai-rule") and args.registry:
             registry = Registry(args.registry)
         else:
             registry = registry_from_args(args)
+        if args.command == "ai-rule":
+            import ai_rule
+            found = ai_rule.resolve(registry.courses[args.slug], args.task)
+            print(json.dumps(found, ensure_ascii=False) if args.json else ai_rule.one_line(found))
+            return 0
         if args.command == "watch-diff":
             if args.apply and args.ok is None:
                 print("error: --apply needs --ok <ids> (seen advances only for ids you name)", file=sys.stderr)

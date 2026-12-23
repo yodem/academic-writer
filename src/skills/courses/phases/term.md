@@ -39,6 +39,21 @@ When the researcher asks, create the course folders inside the home folder (one 
 
 Run `courses.py validate` (add `--json` when machine-readable output is useful). It checks each configured Drive folder, NotebookLM notebook, and Trove book by ID and expected name. `tools/book_audit.py` checks that page 1 of each book carries the Drive, NotebookLM and Lemida ids. Report all mismatches. Do not silently repair or delete resources.
 
+## Each course's rule on AI use
+
+Look in the course's own documents (syllabus, forum, guidelines) for a rule on AI use and record it in the course JSON as `ai_rule`. When none is found, record `"ai_rule": "not found"` and say so: a rule may have been said only in class. Otherwise it is a list, one entry per rule:
+
+```json
+"ai_rule": [{"scope": "course", "source": "<document and page>", "checked": "YYYY-MM-DD",
+             "allowed": ["explain", "questions", "sources"], "note": "declaration required"}]
+```
+
+- `scope` is `course`, or a task id for a rule about one assignment; the assignment's rule governs over the course-wide one.
+- `allowed` lists only what the source explicitly supports, from `explain`, `questions`, `sources`, `check`, `wording`, `draft`.
+- An entry with no source or check date counts as unknown, and two entries of one scope that disagree count as a conflict. Both give general study help only, with no text for a graded work.
+
+`courses.py ai-rule <slug> [--task <id>]` prints the governing rule in one line.
+
 ## LMS and readings
 
 Use `courses.py lemida-sync --dry-run` to preview API changes when a Lemida token is available in the OS keychain; otherwise use the user's browser session to inspect their LMS (Moodle). Download PDFs and DOCX files; list Zoom, forum, and videostream entries by name. Never bulk-download LTI/Perusall readings: capture pages on demand about a week before the lesson. Keep copyrighted readings only in the user's own Drive and Trove, in the relevant course's book.

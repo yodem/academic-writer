@@ -46,6 +46,10 @@ When a phase shows a shell command, replace those four names with the values abo
 4. Anything else is a request in the author's words, whose first word is not a phase: infer the phase from the request. If two phases fit, ask the author which one. Do not guess.
 5. Read exactly one file, `${CLAUDE_SKILL_DIR}/phases/<phase>.md`, and follow it as if it were this skill's body. The one exception: when that phase names a sibling phase file of this router to continue with, read that file too, only at that point. A phase file is read as plain text, so the `${...}` variables inside it are not filled in for you: use the values under "Resolved paths" below.
 
+## Course assignments
+
+When the work is for a course (an assignment, a seminar paper, any graded work), do "Before any help with an assignment" in `${CLAUDE_PLUGIN_ROOT}/skills/courses/SKILL.md` before any phase, and pass the line it gives to every subagent. Without `draft` in the allowed actions, write no text for that work.
+
 ## Forked phases
 
 `proofread` and `research` ran in their own context before. Run each as one subagent, not inline: dispatch ONE subagent with the Agent tool, `model: sonnet` and `effort: medium`, whose prompt gives the absolute path `${CLAUDE_SKILL_DIR}/phases/<phase>.md` (tell it to read and follow that file), the four resolved paths and the arguments, then relay its result to the author. Every other phase runs inline.
