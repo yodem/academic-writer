@@ -165,7 +165,10 @@ def correction(text, wrong, short):
     ("כך , ולא כך.", "כך , ולא", "כך, ולא", "the same"),  # only the spacing differs
     ("הגן, גדול.", "הגן, גדול.", "הגן גדול.", None),  # the comma is the mistake
     ("שימו לב ש'בכדי' אינה תקינה.", "על מנת", "כדי", "not in the quoted text"),
-    ("שימו לב ש'בכדי' אינה תקינה.", "?!", "כדי", "not in the quoted text"),
+    ("הגן גדול.", "הגן, גדול.", "הגן גדול.", "not in the quoted text"),  # an invented comma
+    ("ממנוּ ולא ממנוֹ", "ממנוֹ", "ממנוּ", None),  # only the niqqud differs
+    ("ממנוּ", "ממנוֹ", "ממנוּ", "not in the quoted text"),
+    ("כתבו רש\"י", "רש״י", "רשי", None),  # another kind of quote mark
 ])
 def test_a_wrong_form_comes_from_the_quoted_text(text, wrong, short, expected):
     problems = correction(text, wrong, short)

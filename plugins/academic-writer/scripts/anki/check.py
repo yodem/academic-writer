@@ -197,19 +197,20 @@ def check_card(card: Dict[str, Any], course_map: Dict[str, Any], packs: Dict[int
     return problems, warnings
 
 
-def _letters(text: str) -> str:
-    """Letters and digits only: extraction leaves stray spaces inside words, so spacing proves nothing here."""
-    return re.sub(r"[\W_]+", "", plain(text))
+def _unspaced(text: str) -> str:
+    """The text without spaces, one kind of quote mark: extraction leaves stray spaces inside words, nothing else.
+
+    Punctuation and niqqud stay, since either may be the whole mistake."""
+    return "".join(unicodedata.normalize("NFC", text.translate(MARKS)).split())
 
 
 def _wrong_form(card: Dict[str, Any]) -> List[str]:
     """The wrong form is shown to the student, so it must be one the quoted text gives, and never the answer."""
     out: List[str] = []
-    wrong, short = str(card["wrong"]), str(card.get("short") or "")
-    # punctuation may be the whole mistake, so there only the spacing is ignored
-    if "".join(wrong.split()) == "".join(short.split()):
+    wrong = _unspaced(str(card["wrong"]))
+    if wrong == _unspaced(str(card.get("short") or "")):
         out.append("the wrong form and the answer are the same")
-    if not _letters(wrong) or not any(_letters(wrong) in _letters(s.get("text", "")) for s in card.get("sources") or []):
+    if not wrong or not any(wrong in _unspaced(s.get("text", "")) for s in card.get("sources") or []):
         out.append("the wrong form is not in the quoted text: take it from there word for word")
     return out
 
