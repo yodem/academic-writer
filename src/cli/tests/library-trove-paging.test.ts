@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
@@ -194,5 +194,35 @@ test('an interrupted extraction leaves the previous evidence; a finished one kee
     const previous = join(p.fx.root, '.academic-helper', 'evidence.previous.json');
     assert.ok(existsSync(previous));
     assert.equal(readFileSync(previous, 'utf8'), first);
+  } finally { p.restore(); }
+});
+
+test('a source with some passages is reported as unfinished, not as having none', async () => {
+  const p = project();
+  const limits = thresholds.evidence as { maxInputTokens: number };
+  const saved = limits.maxInputTokens;
+  __setTransport(async () => { throw new Error('not used'); });
+  const pages = Array.from({ length: 8 }, (_, i) => `── Page ${i + 1} ──\nquote of page ${i + 1} ${'x'.repeat(600)}`);
+  __stubs({ fetchCk: async () => pages.join('\n\n'), extract: async (id, text) => {
+    if (!text.includes('quote of page 1 ')) throw new AwError('CAP_REACHED', 'evidence.extract', 'limit');
+    return { passages: [{ id: 'p', sourceId: id, locator: '1', quote: 'quote of page 1', gloss: '', relevance: 1 }] };
+  } });
+  try {
+    limits.maxInputTokens = 4000;
+    const built = await buildEvidence({ sources: ['part-book'], runId: 'r' });
+    assert.equal(built.passages.length, 1);
+    assert.match(built.incomplete?.note ?? '', /did not finish for part-book/u);
+    assert.doesNotMatch(built.incomplete?.note ?? '', /no passages/u);
+  } finally { limits.maxInputTokens = saved; p.restore(); }
+});
+
+test('the temporary evidence file has its own name, so another build does not stand in the way', async () => {
+  const p = project();
+  __stubs({ extract: async () => ({ passages: [] }) });
+  try {
+    mkdirSync(`${p.evidence}.tmp`, { recursive: true });
+    await buildEvidence({ sources: ['book-tmp'], runId: 'r' });
+    assert.ok(existsSync(p.evidence));
+    assert.deepEqual(readdirSync(join(p.fx.root, '.academic-helper')).filter((name) => name.endsWith('.tmp')), ['evidence.json.tmp']);
   } finally { p.restore(); }
 });

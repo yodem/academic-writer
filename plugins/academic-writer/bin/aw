@@ -8540,7 +8540,7 @@ var require_gaxios = __commonJS({
     var retry_js_1 = require_retry3();
     var stream_1 = __require("stream");
     var interceptor_js_1 = require_interceptor();
-    var randomUUID2 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
+    var randomUUID3 = async () => globalThis.crypto?.randomUUID() || (await import("crypto")).randomUUID();
     var HTTP_STATUS_NO_CONTENT = 204;
     var Gaxios = class {
       agentCache = /* @__PURE__ */ new Map();
@@ -8813,7 +8813,7 @@ var require_gaxios = __commonJS({
          */
         ["Blob", "File", "FormData"].includes(opts.data?.constructor?.name || "");
         if (opts.multipart?.length) {
-          const boundary = await randomUUID2();
+          const boundary = await randomUUID3();
           preparedHeaders.set("content-type", `multipart/related; boundary=${boundary}`);
           opts.body = stream_1.Readable.from(this.getMultipartRequest(opts.multipart, boundary));
         } else if (shouldDirectlyPassData) {
@@ -42591,7 +42591,7 @@ ${all.length} changes found; ${all.filter((change) => change.status === "refuted
 }
 
 // src/evidence.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
 import { appendFileSync as appendFileSync3, copyFileSync, existsSync as existsSync8, mkdirSync as mkdirSync4, readFileSync as readFileSync8, readdirSync as readdirSync2, renameSync as renameSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join11 } from "node:path";
 
@@ -48709,17 +48709,18 @@ async function buildEvidence(options) {
   }
   const output = { readVersion: READ_VERSION, sources, passages };
   if (missing.size) {
-    const note = `The evidence is incomplete: no passages were extracted from ${[...missing].join(", ")}${limit ? ` (${limit})` : ""}. Run the command again to extract them; the sources already done are not sent again.`;
+    const note = `The evidence is incomplete: extraction did not finish for ${[...missing].join(", ")}${limit ? ` (${limit})` : ""}. Run the command again to extract them; the sources already done are not sent again.`;
     output.incomplete = { note, missing: [...missing], done };
     process.stderr.write(`${note}
 `);
   }
   const target = join11(projectDir(), ".academic-helper", "evidence.json");
   mkdirSync4(join11(projectDir(), ".academic-helper"), { recursive: true });
-  writeFileSync3(`${target}.tmp`, `${JSON.stringify(output, null, 2)}
+  const temporary = `${target}.${randomUUID2()}.tmp`;
+  writeFileSync3(temporary, `${JSON.stringify(output, null, 2)}
 `, "utf8");
   if (previous && !previous.incomplete) copyFileSync(target, join11(projectDir(), ".academic-helper", "evidence.previous.json"));
-  renameSync2(`${target}.tmp`, target);
+  renameSync2(temporary, target);
   appendLedger({ run_id: options.runId, step: "evidence.build", provider: "code", model: "code", input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, exit: output.incomplete ? "CAP_REACHED" : "OK", same_family: false });
   return output;
 }

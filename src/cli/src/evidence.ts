@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callGemini, fitsInput } from './gemini.ts';
@@ -232,7 +232,7 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
   }
   const output: BuildResult = { readVersion: READ_VERSION, sources, passages };
   if (missing.size) {
-    const note = `The evidence is incomplete: no passages were extracted from ${[...missing].join(', ')}${limit ? ` (${limit})` : ''}. Run the command again to extract them; the sources already done are not sent again.`;
+    const note = `The evidence is incomplete: extraction did not finish for ${[...missing].join(', ')}${limit ? ` (${limit})` : ''}. Run the command again to extract them; the sources already done are not sent again.`;
     output.incomplete = { note, missing: [...missing], done };
     process.stderr.write(`${note}\n`);
   }
@@ -240,9 +240,10 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
   mkdirSync(join(projectDir(), '.academic-helper'), { recursive: true });
   // The new file takes the old one's place only when it is whole; the old one is kept beside it for a rollback. A file
   // the limit cut short is not kept there: it would push out the last complete one.
-  writeFileSync(`${target}.tmp`, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
+  const temporary = `${target}.${randomUUID()}.tmp`; // its own name: two builds at once must not take each other's file
+  writeFileSync(temporary, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
   if (previous && !previous.incomplete) copyFileSync(target, join(projectDir(), '.academic-helper', 'evidence.previous.json'));
-  renameSync(`${target}.tmp`, target);
+  renameSync(temporary, target);
   appendLedger({ run_id: options.runId, step: 'evidence.build', provider: 'code', model: 'code', input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, exit: output.incomplete ? 'CAP_REACHED' : 'OK', same_family: false });
   return output;
 }
