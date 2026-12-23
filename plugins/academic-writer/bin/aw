@@ -23066,9 +23066,9 @@ function printedToTrove(printed, map, project) {
   if (map.kind === "identity") return printed;
   if (map.kind === "offset") {
     return printed.map((page) => {
-      const trove = page + map.trove_minus_printed;
-      if (trove < 1) throw new LibraryError("page_map", `ERROR library: printed page ${page} maps below Trove page 1`);
-      return trove;
+      const trove2 = page + map.trove_minus_printed;
+      if (trove2 < 1) throw new LibraryError("page_map", `ERROR library: printed page ${page} maps below Trove page 1`);
+      return trove2;
     });
   }
   const dir = resolve(project, ".academic-helper");
@@ -23087,13 +23087,13 @@ function printedToTrove(printed, map, project) {
   if (!volume?.stored_to_ck) throw new LibraryError("page_map", `ERROR library: crosswalk has no volume ${wanted}`);
   return printed.map((page) => {
     const stored = page + (map.stored_minus_printed ?? 0);
-    const trove = volume.stored_to_ck?.[String(stored)];
-    if (!Number.isInteger(trove)) throw new LibraryError("page_map", `ERROR library: printed page ${page} has no Trove page in the crosswalk; pass --pages`);
-    return trove;
+    const trove2 = volume.stored_to_ck?.[String(stored)];
+    if (!Number.isInteger(trove2)) throw new LibraryError("page_map", `ERROR library: printed page ${page} has no Trove page in the crosswalk; pass --pages`);
+    return trove2;
   });
 }
-function troveToRoutePages(trove, routePages) {
-  if (routePages.kind === "identity") return { route: trove, missing: [] };
+function troveToRoutePages(trove2, routePages) {
+  if (routePages.kind === "identity") return { route: trove2, missing: [] };
   const byTrove = /* @__PURE__ */ new Map();
   routePages.pdfToTrove.forEach((troveNumber, index) => {
     const list = byTrove.get(troveNumber) ?? [];
@@ -23102,7 +23102,7 @@ function troveToRoutePages(trove, routePages) {
   });
   const route = [];
   const missing = [];
-  for (const page of trove) {
+  for (const page of trove2) {
     const found = byTrove.get(page);
     if (found) route.push(...found);
     else missing.push(page);
@@ -23116,7 +23116,7 @@ function routeToTrovePage(page, routePages) {
 function splitComplete(pages, routePages) {
   if (routePages.kind === "identity") return { complete: pages, incomplete: [] };
   const expected = /* @__PURE__ */ new Map();
-  for (const trove of routePages.pdfToTrove) expected.set(trove, (expected.get(trove) ?? 0) + 1);
+  for (const trove2 of routePages.pdfToTrove) expected.set(trove2, (expected.get(trove2) ?? 0) + 1);
   const complete = [];
   const incomplete = [];
   for (const page of pages) {
@@ -23129,14 +23129,14 @@ function relabelPages(pages, routePages) {
   if (routePages.kind === "identity") return pages.map((entry) => ({ page: entry.page, text: entry.text, routePages: [entry.page] })).sort((a, b) => a.page - b.page);
   const grouped = /* @__PURE__ */ new Map();
   for (const entry of pages) {
-    const trove = routeToTrovePage(entry.page, routePages);
-    if (trove === null) continue;
-    const existing = grouped.get(trove);
+    const trove2 = routeToTrovePage(entry.page, routePages);
+    if (trove2 === null) continue;
+    const existing = grouped.get(trove2);
     if (existing) {
       existing.text += `
 ${entry.text}`;
       existing.routePages.push(entry.page);
-    } else grouped.set(trove, { page: trove, text: entry.text, routePages: [entry.page] });
+    } else grouped.set(trove2, { page: trove2, text: entry.text, routePages: [entry.page] });
   }
   return [...grouped.values()].sort((a, b) => a.page - b.page);
 }
@@ -48726,7 +48726,7 @@ async function buildEvidence(options) {
 }
 
 // src/voice.ts
-import { appendFileSync as appendFileSync4, existsSync as existsSync9, mkdirSync as mkdirSync5, readFileSync as readFileSync9, readdirSync as readdirSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { appendFileSync as appendFileSync4, existsSync as existsSync9, mkdirSync as mkdirSync5, readFileSync as readFileSync9, readdirSync as readdirSync3, renameSync as renameSync3, writeFileSync as writeFileSync4 } from "node:fs";
 import { createHash as createHash5 } from "node:crypto";
 import { join as join12, resolve as resolve8, basename as basename7 } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -48827,7 +48827,168 @@ function readTroveItem(id, run) {
   while (!step.done) step = steps.next(run(step.value));
   return step.value.pages.map((page) => page.text).join("");
 }
-function voiceSync(direction) {
+var STORE_FILES = ["profile.json", "exemplars.jsonl", "pairs.jsonl", "style-words.json", "rules.md", "CHANGELOG.jsonl"];
+var CONTENT_FILES = STORE_FILES.filter((name) => name !== "CHANGELOG.jsonl");
+function contentHash(name, text4) {
+  if (name !== "profile.json" || !text4) return sha(text4);
+  try {
+    const { voiceVersion: _derived, ...rest } = JSON.parse(text4);
+    return sha(JSON.stringify(rest));
+  } catch {
+    return sha(text4);
+  }
+}
+function hashStore(files) {
+  return Object.fromEntries(CONTENT_FILES.map((name) => [name, contentHash(name, files[name] ?? "")]));
+}
+function differing(a, b) {
+  return CONTENT_FILES.filter((name) => (a[name] ?? sha("")) !== (b[name] ?? sha("")));
+}
+function hasContent(name, text4) {
+  if (!text4.trim()) return false;
+  if (name !== "style-words.json") return true;
+  try {
+    return Object.values(JSON.parse(text4)).some((value) => Array.isArray(value) ? value.length > 0 : Boolean(value));
+  } catch {
+    return true;
+  }
+}
+function writeAtomic2(path2, text4) {
+  writeFileSync4(`${path2}.tmp`, text4);
+  renameSync3(`${path2}.tmp`, path2);
+}
+function readStore(dir) {
+  return Object.fromEntries(STORE_FILES.map((name) => [name, existsSync9(join12(dir, name)) ? readFileSync9(join12(dir, name), "utf8") : ""]));
+}
+function readState(dir) {
+  const path2 = join12(dir, ".sync.json");
+  return existsSync9(path2) ? JSON.parse(readFileSync9(path2, "utf8")) : {};
+}
+function writeState(dir, state) {
+  writeAtomic2(join12(dir, ".sync.json"), JSON.stringify(state, null, 2));
+}
+function exportStore(target, files) {
+  mkdirSync5(target, { recursive: true });
+  for (const name of STORE_FILES) writeFileSync4(join12(target, name), files[name] ?? "");
+  const written = readStore(target);
+  if (STORE_FILES.some((name) => written[name] !== (files[name] ?? ""))) throw new AwError("ERROR", "voice.sync", `export to ${target} could not be verified; nothing changed`);
+}
+function storeId(files) {
+  return sha(JSON.stringify(STORE_FILES.map((name) => files[name] ?? ""))).slice(0, 10);
+}
+function awVoice(rest) {
+  const quote2 = (path2) => `'${path2.replaceAll("'", `'\\''`)}'`;
+  return `aw voice ${rest} --data-dir ${quote2(dataOverride ?? dataDir())} --project-dir ${quote2(projectDir())}`;
+}
+function trove(args2) {
+  return execFileSync("trove", args2, { encoding: "utf8", env: allowedEnv(process.env, "trove") });
+}
+function readRemote(id, step) {
+  const version = JSON.parse(trove(["items", "history", id, "--json", "--no-session"])).currentVersion;
+  if (typeof version !== "number") throw new AwError("ERROR", step, "Trove gave no version number for the voice store, so a checked write is not possible; nothing changed");
+  const text4 = readTroveItem(id, trove);
+  return { version, files: text4.trim() ? JSON.parse(text4) : {} };
+}
+function replaceStore(dir, files, state, next) {
+  const local = readStore(dir);
+  if (STORE_FILES.some((name) => local[name])) exportStore(join12(dir, "backups", `local-${storeId(local)}`), local);
+  for (const name of STORE_FILES) writeFileSync4(join12(dir, `.${name}.pull`), files[name] ?? "");
+  writeState(dir, { ...state, pending: hashStore(files) });
+  for (const name of STORE_FILES) renameSync3(join12(dir, `.${name}.pull`), join12(dir, name));
+  writeState(dir, next);
+}
+function pullStore(dir, title, id, state, options) {
+  const { version, files: remote } = readRemote(id, "voice.pull");
+  const local = readStore(dir);
+  const localHashes = hashStore(local);
+  const remoteHashes = hashStore(remote);
+  const synced = { itemId: id, version, hashes: remoteHashes };
+  const localEmpty = CONTENT_FILES.every((name) => !local[name]);
+  if (CONTENT_FILES.every((name) => !remote[name])) {
+    if (localEmpty) throw new AwError("ERROR", "voice.pull", "the Trove voice store is empty; nothing to pull");
+    writeState(dir, { ...state, pending: void 0 });
+    throw new AwError("ERROR", "voice.pull", `the Trove voice store is empty; the local store was kept \u2014 to publish it run: ${awVoice(`push --over-version ${version}`)}`);
+  }
+  const same = !differing(localHashes, remoteHashes).length;
+  if (same && !state.pending) {
+    writeState(dir, synced);
+    return `voice pull: ${title} is already up to date (version ${version})`;
+  }
+  const halfPulled = state.pending !== void 0 && CONTENT_FILES.every((name) => [state.hashes?.[name] ?? sha(""), state.pending?.[name]].includes(localHashes[name]));
+  const localUnchanged = state.hashes !== void 0 && !differing(localHashes, state.hashes).length;
+  if (same || localEmpty || halfPulled || localUnchanged || options.takeTrove) {
+    replaceStore(dir, remote, state, synced);
+    return `voice pull: synchronized ${title} (version ${version})`;
+  }
+  if (state.hashes && !differing(remoteHashes, state.hashes).length) {
+    writeState(dir, { itemId: id, version, hashes: state.hashes });
+    return `voice pull: only the local store changed, so it was kept \u2014 publish it with: ${awVoice("push")}`;
+  }
+  const conflict = join12(dir, "conflicts", `v${version}-${storeId(local)}`);
+  exportStore(join12(conflict, "local"), local);
+  exportStore(join12(conflict, "trove"), remote);
+  const report = join12(conflict, "report.md");
+  writeFileSync4(report, [
+    `# Voice store conflict: ${title}`,
+    "",
+    `Trove version ${version}. Nothing was changed. Files that differ:`,
+    "",
+    ...differing(localHashes, remoteHashes).map((name) => `- ${name}`),
+    "",
+    "Choose one complete store. Complete copies of both are in the local/ and trove/ folders beside this file.",
+    `- Keep the Trove copy: ${awVoice("pull --take-trove")}`,
+    `- Keep the local copy: ${awVoice(`push --over-version ${version}`)}`,
+    ""
+  ].join("\n"));
+  writeState(dir, { ...state, pending: void 0 });
+  throw new AwError("ERROR", "voice.pull", `both the local and the Trove store changed; nothing was changed \u2014 see ${report}`);
+}
+function pushStore(dir, title, id, state, options) {
+  let local = readStore(dir);
+  if (!local["profile.json"]) throw new AwError("ERROR", "voice.push", `no local voice store to push \u2014 run: ${awVoice("pull")} (or /academic-writer:setup voice)`);
+  if (state.pending) throw new AwError("ERROR", "voice.push", `the last pull was interrupted \u2014 run: ${awVoice("pull")}`);
+  let version;
+  if (id) {
+    const remote = readRemote(id, "voice.push");
+    version = remote.version;
+    if (!differing(hashStore(local), hashStore(remote.files)).length) {
+      writeState(dir, { itemId: id, version, hashes: hashStore(local) });
+      return `voice push: ${title} is already up to date (version ${version})`;
+    }
+    const expected = options.overVersion ?? (state.itemId === id ? state.version : void 0);
+    if (expected !== version) throw new AwError("ERROR", "voice.push", `Trove is at version ${version}, ${expected === void 0 ? "and this store was never synchronized with it" : `not version ${expected}`}; nothing was pushed \u2014 run: ${awVoice("pull")}`);
+    const emptied = CONTENT_FILES.filter((name) => hasContent(name, remote.files[name] ?? "") && !hasContent(name, local[name] ?? ""));
+    if (emptied.length && !options.allowEmpty) throw new AwError("ERROR", "voice.push", `this push would empty ${emptied.join(", ")} in Trove; nothing was pushed \u2014 add --allow-empty only if that is meant`);
+    exportStore(join12(dir, "backups", `trove-v${version}`), remote.files);
+  } else if (state.itemId && options.overVersion !== 0) {
+    throw new AwError("ERROR", "voice.push", `the voice store that was synchronized before is no longer in Trove; nothing was pushed \u2014 to create it again run: ${awVoice("push --over-version 0")}`);
+  }
+  const profile = JSON.parse(local["profile.json"]);
+  if (refreshVersion(dir) !== profile.voiceVersion) {
+    const voiceVersion = JSON.parse(readFileSync9(join12(dir, "profile.json"), "utf8")).voiceVersion;
+    writeFileSync4(join12(dir, "CHANGELOG.jsonl"), `${local["CHANGELOG.jsonl"] ?? ""}${JSON.stringify({ voiceVersion, at: (/* @__PURE__ */ new Date()).toISOString() })}
+`);
+  }
+  local = readStore(dir);
+  const file = join12(dir, ".trove-voice.md");
+  writeFileSync4(file, JSON.stringify(local, null, 2));
+  let itemId = id;
+  if (itemId) trove(["items", "put", itemId, "-f", file, "--expect-version", String(version)]);
+  else {
+    trove(["items", "import", file, "--title", title]);
+    itemId = findItem(title);
+    if (!itemId) throw new AwError("ERROR", "voice.push", "the new Trove store could not be read back; run the push again");
+  }
+  const written = readRemote(itemId, "voice.push");
+  if (STORE_FILES.some((name) => (written.files[name] ?? "") !== local[name])) throw new AwError("ERROR", "voice.push", "Trove does not hold what was pushed, so the sync was not recorded; run the push again");
+  writeState(dir, { itemId, version: written.version, hashes: hashStore(local) });
+  return `voice push: synchronized ${title} (version ${written.version})`;
+}
+function findItem(title) {
+  const listing = JSON.parse(trove(["items", "list", "--json"]));
+  return listing.items?.find((row) => row.title === title && typeof row.id === "string")?.id;
+}
+function voiceSync(direction, options = {}) {
   const dir = store();
   mkdirSync5(dir, { recursive: true });
   try {
@@ -48835,53 +48996,11 @@ function voiceSync(direction) {
     const authorKey = /^author_key:\s*["']?([^\s"']+)/m.exec(profileText)?.[1];
     if (!authorKey) throw new AwError("ERROR", `voice.${direction}`, "author_key missing from project profile");
     const title = `Voice Store \u2014 ${authorKey}`;
-    const names = ["profile.json", "exemplars.jsonl", "pairs.jsonl", "style-words.json", "rules.md", "CHANGELOG.jsonl"];
-    const readStore = () => Object.fromEntries(names.map((name) => [name, existsSync9(join12(dir, name)) ? readFileSync9(join12(dir, name), "utf8") : ""]));
-    const writeStore = (files) => {
-      for (const name of names) writeFileSync4(join12(dir, name), files[name] ?? "");
-    };
-    const local = readStore();
-    if (local["profile.json"]) {
-      const previousVersion = JSON.parse(local["profile.json"]).voiceVersion;
-      const currentVersion = refreshVersion(dir);
-      if (currentVersion !== previousVersion) writeFileSync4(join12(dir, "CHANGELOG.jsonl"), `${local["CHANGELOG.jsonl"] ?? ""}${JSON.stringify({ voiceVersion: currentVersion, at: (/* @__PURE__ */ new Date()).toISOString() })}
-`);
-      local["profile.json"] = readFileSync9(join12(dir, "profile.json"), "utf8");
-      local["CHANGELOG.jsonl"] = readFileSync9(join12(dir, "CHANGELOG.jsonl"), "utf8");
-    } else if (direction === "push") {
-      throw new AwError("ERROR", "voice.push", "no local voice store to push \u2014 run: aw voice pull (or /academic-writer:setup voice)");
-    }
-    const localProfile = local["profile.json"] ? JSON.parse(local["profile.json"]) : {};
-    const listingText = execFileSync("trove", ["items", "list", "--json"], { encoding: "utf8", env: allowedEnv(process.env, "trove") });
-    const listing = JSON.parse(listingText);
-    const item = listing.items?.find((row) => row.title === title && typeof row.id === "string");
-    if (direction === "pull" && !item?.id) throw new AwError("ERROR", "voice.pull", "no Trove voice store found");
-    let remote;
-    if (item?.id) {
-      const text4 = readTroveItem(item.id, (args2) => execFileSync("trove", args2, { encoding: "utf8", env: allowedEnv(process.env, "trove") }));
-      remote = JSON.parse(text4);
-    }
-    if (direction === "pull") {
-      if (!remote) throw new AwError("ERROR", "voice.pull", "missing remote store");
-      const remoteProfile2 = remote["profile.json"] ? JSON.parse(remote["profile.json"]) : {};
-      const merged = { ...remote };
-      if (localProfile.voiceVersion && remoteProfile2.voiceVersion && localProfile.voiceVersion > remoteProfile2.voiceVersion) Object.assign(merged, local);
-      const changelog = [...new Set([...(remote["CHANGELOG.jsonl"] ?? "").split("\n"), ...(local["CHANGELOG.jsonl"] ?? "").split("\n")].filter(Boolean))].join("\n");
-      merged["CHANGELOG.jsonl"] = changelog ? `${changelog}
-` : "";
-      writeStore(merged);
-      return `voice pull: synchronized ${title}`;
-    }
-    const body = JSON.stringify(local, null, 2);
-    const remoteProfile = remote?.["profile.json"] ? JSON.parse(remote["profile.json"]) : {};
-    if (localProfile.voiceVersion && remoteProfile.voiceVersion && remoteProfile.voiceVersion > localProfile.voiceVersion && remote) {
-      local["CHANGELOG.jsonl"] = [...new Set([...(remote["CHANGELOG.jsonl"] ?? "").split("\n"), ...(local["CHANGELOG.jsonl"] ?? "").split("\n")].filter(Boolean))].join("\n") + "\n";
-    }
-    const file = join12(dir, ".trove-voice.md");
-    writeFileSync4(file, body);
-    if (item?.id) execFileSync("trove", ["items", "put", item.id, "-f", file], { encoding: "utf8", env: allowedEnv(process.env, "trove") });
-    else execFileSync("trove", ["items", "import", file, "--title", title], { encoding: "utf8", env: allowedEnv(process.env, "trove") });
-    return `voice push: synchronized ${title}`;
+    if (direction === "push" && !existsSync9(join12(dir, "profile.json"))) throw new AwError("ERROR", "voice.push", `no local voice store to push \u2014 run: ${awVoice("pull")} (or /academic-writer:setup voice)`);
+    const id = findItem(title);
+    if (direction === "push") return pushStore(dir, title, id, readState(dir), options);
+    if (!id) throw new AwError("ERROR", "voice.pull", "no Trove voice store found");
+    return pullStore(dir, title, id, readState(dir), options);
   } catch (error) {
     if (error instanceof AwError) throw error;
     throw new AwError("ERROR", `voice.${direction}`, error instanceof Error ? error.message : "Trove sync failed");
@@ -51015,8 +51134,8 @@ async function verifyBook(indexer, request, result) {
   let troveCompared = false;
   if (checks.pages && wanted.length > 0) {
     try {
-      const trove = new TroveBackend({ command: indexer.config.troveCommand, env: childEnv(indexer.env, { kind: "trove" }), timeoutMs: limits5.timeoutMs.primary, cwd: indexer.project });
-      const theirs = await trove.read(request.troveId, wanted);
+      const trove2 = new TroveBackend({ command: indexer.config.troveCommand, env: childEnv(indexer.env, { kind: "trove" }), timeoutMs: limits5.timeoutMs.primary, cwd: indexer.project });
+      const theirs = await trove2.read(request.troveId, wanted);
       troveCompared = true;
       const byPage = new Map(theirs.pages.map((entry) => [entry.page, squash(entry.text)]));
       const same = got.every((entry) => byPage.get(Number(entry.page)) === squash(String(entry.content)));
@@ -51070,12 +51189,12 @@ async function candidates(indexer, request) {
   } catch (error) {
     throw new LibraryError(error instanceof LibraryError && error.code !== "exit" ? error.code : "exit", `ERROR library backfill: the list of books could not be read from Trove (${clipError(errorMessage(error).replace(/^ERROR library: /u, ""))}). Nothing was indexed.`);
   }
-  const trove = new TroveBackend({ command: indexer.config.troveCommand, env: childEnv(indexer.env, { kind: "trove" }), timeoutMs: limits6.timeoutMs.primary, cwd: indexer.project });
+  const trove2 = new TroveBackend({ command: indexer.config.troveCommand, env: childEnv(indexer.env, { kind: "trove" }), timeoutMs: limits6.timeoutMs.primary, cwd: indexer.project });
   const list = [];
   const unreadable = [];
   for (const book of base) {
     try {
-      const toc = await trove.toc(book.id);
+      const toc = await trove2.toc(book.id);
       list.push({ id: book.id, title: book.title || toc.title || book.id, pages: book.pages, tocEntries: toc.toc.length, hinted: toc.toc.filter((entry) => entry.title.includes(" - ")).length });
     } catch (error) {
       unreadable.push({ id: book.id, error: clipError(errorMessage(error).replace(/^ERROR library: /u, "")) });
@@ -52718,24 +52837,24 @@ function pagesNamedIn(text4, limit = evalLimits.maxAnswerPages) {
   return pages;
 }
 function fromLocator(locator) {
-  const trove = /^\s*Page\s+(\d{1,6})\b/iu.exec(locator);
+  const trove2 = /^\s*Page\s+(\d{1,6})\b/iu.exec(locator);
   const original = /\borig\.?\s*(\d{1,6})/iu.exec(locator);
-  if (trove) return { trove: [Number(trove[1])], printed: original ? [Number(original[1])] : [] };
+  if (trove2) return { trove: [Number(trove2[1])], printed: original ? [Number(original[1])] : [] };
   return { trove: [], printed: pagesNamedIn(locator) };
 }
 function resolveNoteSource(project, source) {
-  let trove = [];
+  let trove2 = [];
   if (source.printed.length > 0) {
     const map = findSource(project, source.sourceId)?.pageMap;
     if (map) {
       try {
-        trove = printedToTrove(source.printed, map, project);
+        trove2 = printedToTrove(source.printed, map, project);
       } catch {
-        trove = [];
+        trove2 = [];
       }
     }
   }
-  return { sourceId: source.sourceId, title: source.title, printed: source.printed, trove };
+  return { sourceId: source.sourceId, title: source.title, printed: source.printed, trove: trove2 };
 }
 var KeyResolver = class {
   constructor(project, registry, definitions, unit, unmatched) {
@@ -52786,21 +52905,21 @@ function resolveKey(project, registry, key, definitions) {
   const id = known ?? sourceId;
   if (!PLAIN_ID.test(id)) return null;
   const title = registry.sources.get(id) ?? id;
-  let trove = [];
+  let trove2 = [];
   let printed = [];
-  if (passage) ({ trove, printed } = fromLocator(passage.locator));
-  if (trove.length === 0 && printed.length === 0) printed = pagesNamedIn(definitions.get(key) ?? "");
-  if (trove.length === 0 && printed.length > 0) {
+  if (passage) ({ trove: trove2, printed } = fromLocator(passage.locator));
+  if (trove2.length === 0 && printed.length === 0) printed = pagesNamedIn(definitions.get(key) ?? "");
+  if (trove2.length === 0 && printed.length > 0) {
     const map = findSource(project, id)?.pageMap;
     if (map) {
       try {
-        trove = printedToTrove(printed, map, project);
+        trove2 = printedToTrove(printed, map, project);
       } catch {
-        trove = [];
+        trove2 = [];
       }
     }
   }
-  return { sourceId: id, title, printed, trove };
+  return { sourceId: id, title, printed, trove: trove2 };
 }
 function draftFiles(path2) {
   const unitOf = (file) => (file.split("/").pop() ?? file).replace(/\.md$/iu, "");
@@ -52860,9 +52979,9 @@ function candidatesFromDrafts(project, files, skips, unmatched) {
       const marker = `${first.sourceId}\0${sentence.text}`;
       if (seen.has(marker)) continue;
       seen.add(marker);
-      const trove = [...new Set(keys.flatMap((key) => key.trove))].sort((a, b) => a - b);
+      const trove2 = [...new Set(keys.flatMap((key) => key.trove))].sort((a, b) => a - b);
       const printed = keys.flatMap((key) => key.printed)[0] ?? null;
-      out.push({ order, text: sentence.text, source_id: first.sourceId, source_title: first.title, cited_trove_pages: trove, cited_printed_page: printed, paragraph_id: sentence.paragraphId });
+      out.push({ order, text: sentence.text, source_id: first.sourceId, source_title: first.title, cited_trove_pages: trove2, cited_printed_page: printed, paragraph_id: sentence.paragraphId });
     }
   }
   return out;
@@ -52891,14 +53010,14 @@ function candidatesFromFile(project, file, skips) {
       skips.no_source += 1;
       return;
     }
-    const trove = Array.isArray(item.trove_pages) ? item.trove_pages.filter((page) => Number.isInteger(page) && page > 0) : [];
+    const trove2 = Array.isArray(item.trove_pages) ? item.trove_pages.filter((page) => Number.isInteger(page) && page > 0) : [];
     const printed = Number.isInteger(item.printed_page) && item.printed_page > 0 ? item.printed_page : null;
     out.push({
       order: index + 1,
       text: text4,
       source_id: source,
       source_title: registry.sources.get(source) ?? source,
-      cited_trove_pages: trove,
+      cited_trove_pages: trove2,
       cited_printed_page: printed,
       paragraph_id: null
     });
@@ -54362,9 +54481,12 @@ Live model verification requires GOOGLE_API_KEY.
 `);
     } else if (subcommand === "moves") process.stdout.write(`${await voiceMoves(args[args.indexOf("--run-id") + 1] ?? "voice-moves")}
 `);
-    else if (subcommand === "push" || subcommand === "pull") process.stdout.write(`${voiceSync(subcommand)}
+    else if (subcommand === "push" || subcommand === "pull") {
+      const over = args.indexOf("--over-version");
+      if (over >= 0 && !/^\d+$/.test(args[over + 1] ?? "")) throw new Error("ERROR voice: --over-version needs a whole number of 0 or more");
+      process.stdout.write(`${voiceSync(subcommand, { takeTrove: args.includes("--take-trove"), allowEmpty: args.includes("--allow-empty"), overVersion: over >= 0 ? Number(args[over + 1]) : void 0 })}
 `);
-    else throw new Error("ERROR: expected aw voice migrate|exemplars|bundle|moves|push|pull");
+    } else throw new Error("ERROR: expected aw voice migrate|exemplars|bundle|moves|push|pull");
   } catch (error) {
     const message = error instanceof Error ? error.message : "ERROR voice: unknown failure";
     process.stderr.write(`${message}

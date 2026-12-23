@@ -92,7 +92,11 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
       const bundle = await voiceBundle({ n: Number(args[args.indexOf('--n') + 1] ?? thresholds.voice.bundle.exemplars), pairs: Number(args[args.indexOf('--pairs') + 1] ?? thresholds.voice.bundle.pairs), runId: args[args.indexOf('--run-id') + 1] ?? 'default' });
       process.stdout.write(`${bundle.path}\n`);
     } else if (subcommand === 'moves') process.stdout.write(`${await voiceMoves(args[args.indexOf('--run-id') + 1] ?? 'voice-moves')}\n`);
-    else if (subcommand === 'push' || subcommand === 'pull') process.stdout.write(`${voiceSync(subcommand)}\n`);
+    else if (subcommand === 'push' || subcommand === 'pull') {
+      const over = args.indexOf('--over-version');
+      if (over >= 0 && !/^\d+$/.test(args[over + 1] ?? '')) throw new Error('ERROR voice: --over-version needs a whole number of 0 or more');
+      process.stdout.write(`${voiceSync(subcommand, { takeTrove: args.includes('--take-trove'), allowEmpty: args.includes('--allow-empty'), overVersion: over >= 0 ? Number(args[over + 1]) : undefined })}\n`);
+    }
     else throw new Error('ERROR: expected aw voice migrate|exemplars|bundle|moves|push|pull');
   } catch (error) {
     const message = error instanceof Error ? error.message : 'ERROR voice: unknown failure';
