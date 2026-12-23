@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { setPathArguments } from '../src/paths.ts';
 import { voiceSync, __setDataDir } from '../src/voice.ts';
@@ -207,4 +208,59 @@ test('interrupted pull: a half-replaced store is finished by the next pull and i
   voiceSync('pull');
   assert.equal(m.read('rules.md'), 'two\n');
   assert.ok(!existsSync(join(m.dir, 'conflicts')));
+});
+
+/** src/cli/src/main.ts built as an `aw` on PATH, so that a written command runs as a user would run it. */
+function awOnPath(t: { after: (fn: () => void) => void }): (command: string) => { status: number | null; stdout: string; stderr: string } {
+  const bin = mkdtempSync(join(tmpdir(), 'aw-bin-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const built = spawnSync(join(process.cwd(), 'node_modules', '.bin', 'esbuild'), [join(process.cwd(), 'src', 'main.ts'), '--bundle', '--platform=node', '--format=esm', '--target=node20', '--loader:.md=text', `--outfile=${join(bin, 'aw.mjs')}`, "--banner:js=import { createRequire as __r } from 'node:module'; const require = __r(import.meta.url);"], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  writeFileSync(join(bin, 'aw'), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, 'aw.mjs')}" "$@"\n`);
+  chmodSync(join(bin, 'aw'), 0o755);
+  return command => spawnSync('sh', ['-c', command], { cwd: bin, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` } });
+}
+
+test('interrupted pull, then a conflict: both commands in the report run as written', t => {
+  const run = awOnPath(t);
+  for (const keep of ['local', 'Trove']) {
+    const world = setup(t, files('one\n')); const m = world.machine("a b's"); m.use();
+    voiceSync('pull');
+    world.edit(files('theirs\n'));
+    const state = JSON.parse(m.read('.sync.json')) as { hashes: Record<string, string> };
+    m.write({ '.sync.json': JSON.stringify({ ...state, pending: state.hashes }), 'rules.md': 'mine\n' });
+    assert.throws(() => voiceSync('pull'), /nothing was changed/);
+    const [conflict] = readdirSync(join(m.dir, 'conflicts'));
+    const command = new RegExp(`^- Keep the ${keep} copy: (.+)$`, 'm').exec(m.read(`conflicts/${conflict}/report.md`))?.[1] ?? '';
+    const result = run(command);
+    assert.equal(result.status, 0, `${command}\n${result.stderr}`);
+    assert.equal(m.read('rules.md'), keep === 'local' ? 'mine\n' : 'theirs\n');
+    assert.equal(world.rules(), keep === 'local' ? 'mine\n' : 'theirs\n');
+  }
+});
+
+test('interrupted pull, then an empty Trove store: the push command in the message runs as written', t => {
+  const run = awOnPath(t);
+  const world = setup(t, files('one\n')); const m = world.machine('a'); m.use();
+  voiceSync('pull');
+  const state = JSON.parse(m.read('.sync.json')) as { hashes: Record<string, string> };
+  m.write({ '.sync.json': JSON.stringify({ ...state, pending: state.hashes }) });
+  world.set({ version: 2, body: '' });
+  let message = '';
+  assert.throws(() => voiceSync('pull'), (error: Error) => { message = error.message; return true; });
+  const result = run(/to publish it run: (.+)$/.exec(message)?.[1] ?? '');
+  assert.equal(result.status, 0, `${message}\n${result.stderr}`);
+  assert.equal(world.rules(), 'one\n');
+});
+
+test('--over-version without a whole number of 0 or more is a usage error and pushes nothing', t => {
+  const run = awOnPath(t);
+  const world = setup(t, files('one\n')); const m = world.machine('a'); m.use(); m.write(files('mine\n'));
+  const root = join(m.dir, '..', '..');
+  for (const value of ['', " ''", ' abc', ' -1', ' 1.5', ' 1e0', ' --allow-empty']) {
+    const result = run(`aw voice push --data-dir '${join(root, 'a')}' --project-dir '${join(root, 'proj')}' --over-version${value}`);
+    assert.equal(result.status, 2, value);
+    assert.match(result.stderr, /--over-version needs a whole number of 0 or more/, value);
+  }
+  assert.equal(world.read().puts, 0);
 });

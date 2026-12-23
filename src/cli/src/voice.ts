@@ -138,6 +138,11 @@ function exportStore(target: string, files: Store): void {
   if (STORE_FILES.some(name => written[name] !== (files[name] ?? ''))) throw new AwError('ERROR', 'voice.sync', `export to ${target} could not be verified; nothing changed`);
 }
 function storeId(files: Store): string { return sha(JSON.stringify(STORE_FILES.map(name => files[name] ?? ''))).slice(0, 10); }
+/** An `aw voice` command written into a message, complete so that it runs as written: both folders, single-quoted for the shell. */
+function awVoice(rest: string): string {
+  const quote = (path: string): string => `'${path.replaceAll("'", `'\\''`)}'`;
+  return `aw voice ${rest} --data-dir ${quote(dataOverride ?? configuredDataDir())} --project-dir ${quote(projectDir())}`;
+}
 function trove(args: string[]): string { return execFileSync('trove', args, { encoding: 'utf8', env: allowedEnv(process.env, 'trove') }); }
 /** The version is read before the content: a write in between makes the saved number too old, so the next push is refused. */
 function readRemote(id: string, step: string): { version: number; files: Store } {
@@ -163,7 +168,9 @@ function pullStore(dir: string, title: string, id: string, state: SyncState, opt
   const localEmpty = CONTENT_FILES.every(name => !local[name]);
   if (CONTENT_FILES.every(name => !remote[name])) {
     if (localEmpty) throw new AwError('ERROR', 'voice.pull', 'the Trove voice store is empty; nothing to pull');
-    throw new AwError('ERROR', 'voice.pull', `the Trove voice store is empty; the local store was kept — to publish it run: aw voice push --over-version ${version}`);
+    // Nothing is left to finish pulling, so the mark of an interrupted pull must not refuse the command named here.
+    writeState(dir, { ...state, pending: undefined });
+    throw new AwError('ERROR', 'voice.pull', `the Trove voice store is empty; the local store was kept — to publish it run: ${awVoice(`push --over-version ${version}`)}`);
   }
   const same = !differing(localHashes, remoteHashes).length;
   if (same && !state.pending) { writeState(dir, synced); return `voice pull: ${title} is already up to date (version ${version})`; }
@@ -176,7 +183,7 @@ function pullStore(dir: string, title: string, id: string, state: SyncState, opt
   }
   if (state.hashes && !differing(remoteHashes, state.hashes).length) {
     writeState(dir, { itemId: id, version, hashes: state.hashes });
-    return `voice pull: only the local store changed, so it was kept — publish it with: aw voice push`;
+    return `voice pull: only the local store changed, so it was kept — publish it with: ${awVoice('push')}`;
   }
   const conflict = join(dir, 'conflicts', `v${version}-${storeId(local)}`);
   exportStore(join(conflict, 'local'), local);
@@ -186,15 +193,17 @@ function pullStore(dir: string, title: string, id: string, state: SyncState, opt
     `# Voice store conflict: ${title}`, '', `Trove version ${version}. Nothing was changed. Files that differ:`, '',
     ...differing(localHashes, remoteHashes).map(name => `- ${name}`), '',
     'Choose one complete store. Complete copies of both are in the local/ and trove/ folders beside this file.',
-    '- Keep the Trove copy: aw voice pull --take-trove',
-    `- Keep the local copy: aw voice push --over-version ${version}`, '',
+    `- Keep the Trove copy: ${awVoice('pull --take-trove')}`,
+    `- Keep the local copy: ${awVoice(`push --over-version ${version}`)}`, '',
   ].join('\n'));
+  // The choice is now the author's, so the mark of an interrupted pull must not refuse the push.
+  writeState(dir, { ...state, pending: undefined });
   throw new AwError('ERROR', 'voice.pull', `both the local and the Trove store changed; nothing was changed — see ${report}`);
 }
 function pushStore(dir: string, title: string, id: string | undefined, state: SyncState, options: SyncOptions): string {
   let local = readStore(dir);
-  if (!local['profile.json']) throw new AwError('ERROR', 'voice.push', 'no local voice store to push — run: aw voice pull (or /academic-writer:setup voice)');
-  if (state.pending) throw new AwError('ERROR', 'voice.push', 'the last pull was interrupted — run: aw voice pull');
+  if (!local['profile.json']) throw new AwError('ERROR', 'voice.push', `no local voice store to push — run: ${awVoice('pull')} (or /academic-writer:setup voice)`);
+  if (state.pending) throw new AwError('ERROR', 'voice.push', `the last pull was interrupted — run: ${awVoice('pull')}`);
   let version: number | undefined;
   if (id) {
     const remote = readRemote(id, 'voice.push');
@@ -205,12 +214,12 @@ function pushStore(dir: string, title: string, id: string | undefined, state: Sy
       return `voice push: ${title} is already up to date (version ${version})`;
     }
     const expected = options.overVersion ?? (state.itemId === id ? state.version : undefined);
-    if (expected !== version) throw new AwError('ERROR', 'voice.push', `Trove is at version ${version}, ${expected === undefined ? 'and this store was never synchronized with it' : `not version ${expected}`}; nothing was pushed — run: aw voice pull`);
+    if (expected !== version) throw new AwError('ERROR', 'voice.push', `Trove is at version ${version}, ${expected === undefined ? 'and this store was never synchronized with it' : `not version ${expected}`}; nothing was pushed — run: ${awVoice('pull')}`);
     const emptied = CONTENT_FILES.filter(name => hasContent(name, remote.files[name] ?? '') && !hasContent(name, local[name] ?? ''));
     if (emptied.length && !options.allowEmpty) throw new AwError('ERROR', 'voice.push', `this push would empty ${emptied.join(', ')} in Trove; nothing was pushed — add --allow-empty only if that is meant`);
     exportStore(join(dir, 'backups', `trove-v${version}`), remote.files);
   } else if (state.itemId && options.overVersion !== 0) {
-    throw new AwError('ERROR', 'voice.push', 'the voice store that was synchronized before is no longer in Trove; nothing was pushed — to create it again run: aw voice push --over-version 0');
+    throw new AwError('ERROR', 'voice.push', `the voice store that was synchronized before is no longer in Trove; nothing was pushed — to create it again run: ${awVoice('push --over-version 0')}`);
   }
   const profile = JSON.parse(local['profile.json']) as { voiceVersion?: string };
   if (refreshVersion(dir) !== profile.voiceVersion) {
@@ -244,7 +253,7 @@ export function voiceSync(direction: 'push' | 'pull', options: SyncOptions = {})
     const authorKey = /^author_key:\s*["']?([^\s"']+)/m.exec(profileText)?.[1];
     if (!authorKey) throw new AwError('ERROR', `voice.${direction}`, 'author_key missing from project profile');
     const title = `Voice Store — ${authorKey}`;
-    if (direction === 'push' && !existsSync(join(dir, 'profile.json'))) throw new AwError('ERROR', 'voice.push', 'no local voice store to push — run: aw voice pull (or /academic-writer:setup voice)');
+    if (direction === 'push' && !existsSync(join(dir, 'profile.json'))) throw new AwError('ERROR', 'voice.push', `no local voice store to push — run: ${awVoice('pull')} (or /academic-writer:setup voice)`);
     const id = findItem(title);
     if (direction === 'push') return pushStore(dir, title, id, readState(dir), options);
     if (!id) throw new AwError('ERROR', 'voice.pull', 'no Trove voice store found');
