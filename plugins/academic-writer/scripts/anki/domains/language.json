@@ -1,0 +1,15 @@
+{
+  "name": "language",
+  "labels": ["rule", "exception", "correct_form", "wrong_form", "definition", "distinction", "reason", "example",
+             "exercise", "transition", "address", "apparatus"],
+  "types": [
+    {"key": "rule", "label": "כלל", "layout": "statement", "use": "The text states how to write or choose a form, and when: usage, grammar, punctuation, spelling, or the order of a text."},
+    {"key": "correction", "label": "תיקון", "layout": "repair", "use": "The text marks a form as wrong and gives, or a stated rule gives, the right one."},
+    {"key": "term", "label": "מושג", "layout": "entry", "use": "The text defines a term or first uses it in a technical sense."},
+    {"key": "distinction", "label": "הבחנה", "layout": "sides", "use": "Two forms or uses are contrasted on one named axis."},
+    {"key": "claim", "label": "טענה מרכזית", "layout": "statement", "use": "The paragraph states a main point that is not a rule of use."},
+    {"key": "reason", "label": "נימוק", "layout": "argument", "use": "A reason is given for a rule or a claim."},
+    {"key": "overview", "label": "סקירה", "layout": "map", "use": "A comparison that spans two paragraphs or more."}
+  ],
+  "lecture": {"kind": "lecture", "label": "הרצאה", "layout": "spoken"}
+}

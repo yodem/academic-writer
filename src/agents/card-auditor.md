@@ -35,12 +35,13 @@ Fail a card when any of these does not hold:
 - A chain is logically valid as drawn, and a reconstructed step is said to be one in the context.
 - Nothing comes from outside the course material; what the text leaves open stays open.
 - Cards from one paragraph in your batch do not answer each other.
+- A correction card (`wrong`) shows a form the paragraph itself calls wrong, or that a quoted rule plainly forbids, and `short` is the right form by that text; the question does not say what the mistake is.
 - A translation says what the quote says.
 - Every warning is settled: a garbled name or unclear word does not change the meaning, the question is not two in one.
 
 The deck may be shared with a class, so a wrong answer matters more than a clumsy one. Decide from the page: a doubt you cannot settle there is a fail; an imperfect but true and clear card is a pass. A standard foreign term beside the Hebrew one is fine when it is the right term; spellings and printing errors of the book are how the book has them; a garbled transcript word matters only when it changes what the card says.
 
-For each fail give the corrected wording in `fix`, holding every field that must change, whole: `question`, `short`, `elaboration`, `context`, `term`, `original`, `chain`, `link`, `roles`, `sides`, `rows`, `axis` or `sources` (paragraph ids and sentence numbers only, never quote text). Your fix must itself pass these checks. Leave `fix` out when the card should not exist.
+For each fail give the corrected wording in `fix`, holding every field that must change, whole: `question`, `short`, `elaboration`, `context`, `wrong`, `term`, `original`, `chain`, `link`, `roles`, `sides`, `rows`, `axis` or `sources` (paragraph ids and sentence numbers only, never quote text). Your fix must itself pass these checks. Leave `fix` out when the card should not exist.
 
 ## Output
 

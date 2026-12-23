@@ -71,9 +71,13 @@
 .k-term .n.ans p{font-size:clamp(38px,10.5vw,46px);line-height:1.2}
 .k-term .n.open{min-height:0;height:52px;border:0;border-bottom:2.5px dashed var(--wire);width:72%}
 /* statement: one claim in larger type, no diagram */
-.k-claim .n{padding:12px 16px 18px}
-.k-claim .n.ans p{font-size:clamp(29px,8vw,40px);line-height:1.22;text-wrap:balance}
-.k-claim .n.open{min-height:150px}
+.k-claim .n,.k-rule .n{padding:12px 16px 18px}
+.k-claim .n.ans p,.k-rule .n.ans p{font-size:clamp(29px,8vw,40px);line-height:1.22;text-wrap:balance}
+.k-claim .n.open,.k-rule .n.open{min-height:150px}
+/* correction: the wrong form as given, and under it the place of the right one */
+.k-correction .n+.n{margin-top:14px}
+.k-correction .wrong p{font-size:21px;line-height:1.35}
+.back.k-correction .wrong p{font-size:17px}
 /* sides: one axis, two halves */
 .sides{display:grid;grid-template-columns:1fr 1fr;margin-top:4px;border:2px solid var(--wire);border-radius:4px;background:var(--sheet);overflow:hidden}
 .front .sides{margin-top:26px;border-color:transparent;background:none}
@@ -146,6 +150,10 @@ label path{stroke:currentColor;stroke-width:2.5;fill:none}
 .nightMode .k-lecture{--bg:#302824;--sheet:#3d3530;--ink:#ede6e3;--soft:#ccc2bc;--tone:#e5c7b8;--wire:#b2a098;--line:#5c534e;--fill:#6b4f41;--edge:#6b4f41;--onfill:#fbf6f3;--mark:#644d41;--more:#362e29;--place:#231d1a}
 .k-overview{--bg:#dee5ef;--sheet:#f8fafd;--ink:#1f242c;--soft:#464e59;--tone:#374c67;--wire:#3d4b5f;--line:#cbd2db;--fill:#485b74;--edge:#485b74;--onfill:#f8fafe;--mark:#d3e1f4;--more:#ebf0f6;--place:#d3dae5}
 .nightMode .k-overview{--bg:#252b32;--sheet:#32373f;--ink:#e4e8ee;--soft:#bec5ce;--tone:#bcd0ea;--wire:#9aa6b5;--line:#50565e;--fill:#465871;--edge:#465871;--onfill:#f4f7fb;--mark:#455468;--more:#2b3038;--place:#1b1f24}
+.k-rule{--bg:#e9e4da;--sheet:#fbfaf7;--ink:#28241b;--soft:#534c41;--tone:#58482a;--wire:#544934;--line:#d5d0c7;--fill:#66573c;--edge:#66573c;--onfill:#fcfaf6;--mark:#e9deca;--more:#f2efe9;--place:#dfd9cf}
+.nightMode .k-rule{--bg:#2d2922;--sheet:#3b362f;--ink:#ebe7e1;--soft:#c9c4ba;--tone:#dbccb1;--wire:#aca394;--line:#59544c;--fill:#63543a;--edge:#63543a;--onfill:#f9f7f2;--mark:#5d513c;--more:#342f28;--place:#211e19}
+.k-correction{--bg:#eee1e1;--sheet:#fcf9f9;--ink:#2c2121;--soft:#584949;--tone:#633f40;--wire:#5d4343;--line:#dacdcd;--fill:#715050;--edge:#715050;--onfill:#fdf9f9;--mark:#f2d8d8;--more:#f5eded;--place:#e4d6d6}
+.nightMode .k-correction{--bg:#312727;--sheet:#3e3434;--ink:#ede5e5;--soft:#cdc1c1;--tone:#e7c4c4;--wire:#b39f9f;--line:#5d5252;--fill:#6d4c4d;--edge:#6d4c4d;--onfill:#fcf5f5;--mark:#664b4b;--more:#372d2d;--place:#231c1c}
 /* back: the answer in words, then its diagram, then each part on its own shade (--more, --place, --sheet) */
 .back .ours,.board.back .text{padding:0}
 .back .ours{display:flex;flex-direction:column}
@@ -157,7 +165,7 @@ label path{stroke:currentColor;stroke-width:2.5;fill:none}
 .back .s-re{background:var(--fill);color:var(--onfill)}
 .back .s-re .lab{color:inherit;font-weight:400;margin-bottom:2px}
 .back .reply{font-size:22px;line-height:1.32;font-weight:700;text-wrap:pretty}
-.back.k-claim .reply{font-size:clamp(25px,6.8vw,32px);line-height:1.25}
+.back.k-claim .reply,.back.k-rule .reply{font-size:clamp(25px,6.8vw,32px);line-height:1.25}
 .back.k-term .reply{font-size:clamp(26px,7vw,32px);line-height:1.25}
 .back .fig,.back .map,.back .sides{margin-top:0}
 .back .s-fig .n.ans{background:var(--mark);border-color:var(--wire);color:var(--ink)}

@@ -14,7 +14,7 @@ Public functions:
     lesson_types(course_map, number) -> dict                      domain types less the excluded ones
     quote_language(course_map, number, translate=False) -> "source" | "with-translation"
   cards
-    layout_for(card, domain) -> str                               entry, statement, sides, argument, map, spoken
+    layout_for(card, domain) -> str                               entry, statement, repair, sides, argument, map, spoken
     kind_for(card, domain) -> str                                 the colour class: the type, or "lecture"
     card_problems(card, domain) -> list[str]                      unknown type or missing layout data
     content_hash(card) -> str
@@ -208,6 +208,10 @@ def card_problems(card: Dict[str, Any], domain: Dict[str, Any]) -> List[str]:
     out: List[str] = []
     if layout == "entry" and not card.get("term"):
         out.append("a term card needs term")
+    if layout == "repair" and not card.get("wrong"):
+        out.append("a correction card needs wrong, the wrong form as the text gives it")
+    elif layout != "repair" and "wrong" in card:
+        out.append("only a correction card takes wrong")
     if layout == "argument":
         chain = card.get("chain") or []
         if len(chain) < 2 or chain.count(GAP) != 1:

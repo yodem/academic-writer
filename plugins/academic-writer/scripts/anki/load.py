@@ -277,6 +277,8 @@ def _why_not(card: Dict[str, Any]) -> str:
 def _plain_card(card: Dict[str, Any]) -> str:
     """The whole card as the student will read it, for the dry run."""
     steps = [f"  {'?' if step == deck.GAP else step}" for step in card.get("chain", [])]
+    if card.get("wrong"):
+        steps.append(f"  לא תקין: {card['wrong']}")
     quotes = [line for s in card["sources"] for line in ("ציטוט: " + " … ".join(s["key"]), f"  {s['cite']}")]
     return "\n".join([card["question"]] + steps + [f"תשובה: {card['short']}", f"הרחבה: {card['elaboration']}",
                                                    f"הקשר בטקסט: {card['context']}"] + quotes)

@@ -67,7 +67,9 @@ def test_every_command_and_flag_exists():
 
 def test_guide_and_agents_cover_the_formats():
     guide = GUIDE.read_text(encoding="utf-8")
-    for key in [t["key"] for t in deck.load_domain("philosophy")["types"]] + ["lecture"]:
+    domains = [deck.load_domain(path.stem) for path in sorted((SRC / "scripts" / "anki" / "domains").glob("*.json"))]
+    assert {d["name"] for d in domains} == {"language", "philosophy"}
+    for key in {t["key"] for d in domains for t in d["types"]} | {"lecture"}:
         assert f"`{key}`" in guide, key
     writer = (SRC / "agents" / "card-writer.md").read_text(encoding="utf-8")
     phase = PHASE.read_text(encoding="utf-8")

@@ -104,6 +104,21 @@ def test_card_problems_names_missing_layout_data(kind, change):
     assert deck.card_problems(c, deck.load_domain("philosophy"))
 
 
+def test_language_set_adds_rule_and_correction():
+    domain = deck.load_domain("language")
+    assert {"rule", "correction", "term", "claim", "distinction", "reason", "overview"} == set(deck.types(domain))
+    philosophy = deck.types(deck.load_domain("philosophy"))
+    for key in set(deck.types(domain)) & set(philosophy):  # a course may use both, so a shared type looks the same
+        assert {k: deck.types(domain)[key][k] for k in ("label", "layout")} \
+            == {k: philosophy[key][k] for k in ("label", "layout")}
+    c = card("claim")
+    assert deck.card_problems(dict(c, type="rule"), domain) == []
+    assert deck.card_problems(dict(c, type="correction", wrong="בכדי"), domain) == []
+    assert "needs wrong" in deck.card_problems(dict(c, type="correction"), domain)[0]
+    assert "only a correction" in deck.card_problems(dict(c, type="rule", wrong="בכדי"), domain)[0]
+    assert deck.validate(dict(c, type="correction", wrong=""), "cards", "card")
+
+
 def test_domain_set_and_overrides():
     domain = deck.load_domain("philosophy")
     assert {"term", "claim", "distinction", "reason", "argument", "premise", "objection"} <= set(deck.types(domain))
