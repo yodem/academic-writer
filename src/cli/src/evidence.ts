@@ -238,9 +238,10 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
   }
   const target = join(projectDir(), '.academic-helper', 'evidence.json');
   mkdirSync(join(projectDir(), '.academic-helper'), { recursive: true });
-  // The new file takes the old one's place only when it is whole; the old one is kept beside it for a rollback.
+  // The new file takes the old one's place only when it is whole; the old one is kept beside it for a rollback. A file
+  // the limit cut short is not kept there: it would push out the last complete one.
   writeFileSync(`${target}.tmp`, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
-  if (previous) copyFileSync(target, join(projectDir(), '.academic-helper', 'evidence.previous.json'));
+  if (previous && !previous.incomplete) copyFileSync(target, join(projectDir(), '.academic-helper', 'evidence.previous.json'));
   renameSync(`${target}.tmp`, target);
   appendLedger({ run_id: options.runId, step: 'evidence.build', provider: 'code', model: 'code', input_tokens: 0, output_tokens: 0, cost_usd: 0, latency_ms: 0, exit: output.incomplete ? 'CAP_REACHED' : 'OK', same_family: false });
   return output;
