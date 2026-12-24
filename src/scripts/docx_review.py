@@ -354,7 +354,7 @@ class Apply:
             for k, (_, _, start, end) in here:
                 inside = [r for a, b, r in runs if a >= start and b <= end]
                 places[k] = (head.get(inside[0], inside[0]), tail.get(inside[-1], inside[-1]))
-            for e in sorted(edits, key=lambda e: e.first, reverse=True):
+            for e in sorted(edits, key=lambda e: (e.first, e.last), reverse=True):
                 self.want[n] = self.want[n][:e.first] + e.new + self.want[n][e.last:]
                 self.revisions += e.ids
         self.write_threads(places)
