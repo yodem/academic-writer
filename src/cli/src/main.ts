@@ -14,6 +14,7 @@ import { editText } from './edit.ts';
 import { ocrDocument, exitCodeFor } from './ocr.ts';
 import { docxSummary, generateDocx } from './docx.ts';
 import { runLibraryCli } from './library/cli.ts';
+import { runReviewCli } from './review.ts';
 import { activityShow, runActivityCli } from './activity.ts';
 
 const args = setPathArguments(process.argv.slice(2));
@@ -153,6 +154,8 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
   const run = value('--run');
   if (!run && !args.includes('--latest')) { process.stderr.write('ERROR activity: --run <id> or --latest is required\n'); process.exitCode = 2; }
   else { try { process.stdout.write(`${activityShow({ run, latest: !run }, projectDirOr())}\n`); } catch (error) { process.stderr.write(`${error instanceof Error ? error.message : 'ERROR activity: unknown failure'}\n`); process.exitCode = 2; } }
+} else if (command === 'review') {
+  process.exitCode = await runReviewCli(args.slice(1));
 } else if (command === 'library') {
   process.exitCode = await runLibraryCli(args.slice(1));
 } else {
