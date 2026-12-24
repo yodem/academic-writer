@@ -302,6 +302,22 @@ test('a pandoc without a sandbox gets a copy with nothing in it that opens anoth
   } finally { process.env.PATH = path; }
 });
 
+test('a pandoc without a sandbox never gets a picture that the metadata block hides', { skip: skip || (process.platform === 'win32' && 'the stand-in for pandoc is a shell script') }, () => {
+  // \x21 is "!" once YAML has read it, so no search of the text finds a picture here
+  const { root, store } = project('article.md', `---\nabstract: "\\x21[איור](../pic.png)"\n---\n\n${ARTICLE}`);
+  writeFileSync(join(root, 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  const real = spawnSync('which', ['pandoc'], { encoding: 'utf8' }).stdout.trim();
+  const bin = join(root, 'bin'); mkdirSync(bin);
+  writeFileSync(join(bin, 'pandoc'), `#!/bin/sh\ncase "$*" in *--sandbox*) echo "Unknown option --sandbox." >&2; exit 6;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH; process.env.PATH = `${bin}:${path}`;
+  try {
+    const plan = prepare(store, { only: 'logic', geminiOnly: false }) as Plan & { warnings?: string[] };
+    assert.ok(!xml(join(root, plan.word), 'word/document.xml').includes('<w:drawing'));
+    assert.match(plan.warnings![0]!, /pictures of article\.md/u);
+    assert.deepEqual(readdirSync(join(root, 'articles')).sort(), ['article.docx', 'article.md']);
+  } finally { process.env.PATH = path; }
+});
+
 test('the Word file that is really opened must be in the project, whatever the author named', { skip: skip || (process.platform === 'win32' && 'links need rights on Windows') }, () => {
   const { root, store } = project();
   prepare(store, { only: 'logic', geminiOnly: false });

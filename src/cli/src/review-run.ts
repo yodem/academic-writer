@@ -166,28 +166,44 @@ export function withoutFiles(markdown: string): string {
     .replace(/<\/?(?:img|picture|source|object|embed|iframe|audio|video|svg|image|link|script)\b[^>]*>/giu, '').replace(/\\(?:input|include|includegraphics|import|subimport|lstinputlisting|verbatiminput)\b\*?(?:\[[^\]]*\])?(?:\{[^}]*\})*/gu, '')
     .replace(/!+(?=\[)/gu, ''); // last, because taking something out can bring the two together
 }
+/** Pandoc's document tree without any picture. A picture is the only thing in it that makes the Word writer open a file. */
+function withoutImages(node: unknown, dropped: () => void): unknown {
+  if (Array.isArray(node)) return node.flatMap((item) => {
+    if (typeof item === 'object' && item !== null && (item as { t?: unknown }).t === 'Image') { dropped(); return []; }
+    return [withoutImages(item, dropped)];
+  });
+  return typeof node === 'object' && node !== null ? Object.fromEntries(Object.entries(node).map(([key, value]) => [key, withoutImages(value, dropped)])) : node;
+}
 /** A Word file built from Markdown: right to left for Hebrew, footnotes and straight quotation marks kept, never over a file. */
 function fromMarkdown(markdown: string, out: string): { warning?: string } {
   const temp = join(dirname(out), `.aw-${randomBytes(6).toString('hex')}.docx`); const copy = temp.replace(/docx$/u, 'md');
   const rtl = hebrewShare(readText(markdown)) ? ['-M', 'dir=rtl', '-M', 'lang=he'] : [];
   // whole paths, because a name that starts with "-" would be read as an option; the sandbox keeps the Markdown from pulling in other files
-  const convert = (sandbox: string[], from = markdown, format = 'markdown-smart'): ReturnType<typeof spawnSync> => spawnSync('pandoc', [...sandbox, '-f', format, '-t', 'docx', '-o', resolve(temp), ...rtl, resolve(from)], { cwd: dirname(markdown), encoding: 'utf8', windowsHide: true });
-  let result = convert(['--sandbox']);
+  const pandoc = (args: string[]): ReturnType<typeof spawnSync> => spawnSync('pandoc', args, { cwd: dirname(markdown), encoding: 'utf8', windowsHide: true });
+  const toWord = (sandbox: string[], from: string, format: string): ReturnType<typeof spawnSync> => pandoc([...sandbox, '-f', format, '-t', 'docx', '-o', resolve(temp), ...rtl, resolve(from)]);
+  const tree = temp.replace(/docx$/u, 'json');
+  let result = toWord(['--sandbox'], markdown, 'markdown-smart');
   let pictures = /Could not fetch resource/u.test(String(result.stderr));
-  if (result.status !== 0 && /option.*--sandbox/iu.test(String(result.stderr))) {
-    // before pandoc 2.15 there is no sandbox: what could pull in another file is taken out of a copy first
-    const text = readText(markdown); const safe = withoutFiles(text);
-    writeFileSync(copy, safe, { encoding: 'utf8', flag: 'wx' });
-    result = convert([], copy, 'markdown-smart-raw_html-raw_tex-raw_attribute');
-    pictures = safe !== text;
-  }
   try {
+    if (result.status !== 0 && /option.*--sandbox/iu.test(String(result.stderr))) {
+      // before pandoc 2.15 there is no sandbox: what could pull in another file is taken out of a copy, the copy is read into
+      // pandoc's own tree, and every picture that is left there (the metadata block can hide one) is dropped before the Word file is written
+      const text = readText(markdown); const safe = withoutFiles(text);
+      writeFileSync(copy, safe, { encoding: 'utf8', flag: 'wx' });
+      pictures = safe !== text;
+      result = pandoc(['-f', 'markdown-smart-raw_html-raw_tex-raw_attribute', '-t', 'json', '-o', resolve(tree), resolve(copy)]);
+      if (result.status === 0) {
+        const kept = withoutImages(JSON.parse(readText(tree)) as unknown, () => { pictures = true; });
+        writeFileSync(tree, JSON.stringify(kept), 'utf8');
+        result = toWord([], tree, 'json');
+      }
+    }
     if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOENT') throw fail('pandoc is not installed. It is a free converter, needed to make the Word file from Markdown (https://pandoc.org/installing.html). Or give the Word file itself.');
     if (result.error || result.status !== 0) throw fail(`pandoc could not make the Word file: ${(result.error?.message ?? String(result.stderr)).trim()}`);
     if (existsSync(out)) throw fail(`there is already a file named ${basename(out)}`);
     renameSync(temp, out);
     return pictures ? { warning: `The pictures of ${basename(markdown)} are not in the Word file that was made from it. Put them in by hand in Word.` } : {};
-  } finally { rmSync(temp, { force: true }); rmSync(copy, { force: true }); }
+  } finally { for (const file of [temp, copy, tree]) rmSync(file, { force: true }); }
 }
 
 /** The article's current Word file: the one the review recorded, else the Word file itself, else one made from the Markdown. Always one that is really in the project. */
