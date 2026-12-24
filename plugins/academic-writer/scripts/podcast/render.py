@@ -3,9 +3,12 @@
 
 Usage: render.py <episode.json> --out <dir> [--backend gemini] [--fallback bluetts|kokoro|edge|none]
                  [--profile path] [--final] [--thresholds path] [--evidence path]
-                 [--keep-audio DIR | --from-audio DIR]
+                 [--keep-audio DIR | --from-audio DIR] [--gemini-tier free|paid [--paid-yes]] [--headroom-db DB]
 
-Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments).
+Exit codes: 0 done, 1 runtime error, 2 audit gate refused (or bad arguments), 3 nothing was sent to Gemini: its key
+tier is not stated, or it is a paid key and the author has not said yes to the price.
+A key's tier cannot be read from the key, so a Gemini render needs it stated (the flag, or "geminiTier" in the
+profile). A paid render prints the price first and needs --paid-yes every time.
 The gate has no bypass: every turn, claim or not, must have audit.status "pass".
 The episode and the evidence are checked before any audio. The three output files are replaced as one set
 (publish.py). Edge keeps each finished line in <out>/work/edge-lines, so a render that stopped continues; after a
@@ -16,17 +19,20 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import hashlib
 import json
+import math
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
 import uuid
 import wave
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from pathlib import Path, PureWindowsPath
+from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -45,10 +51,17 @@ AUDIO_RECORD = "audio.json"
 KEPT_WAV = re.compile(r"chunk-\d{3,}(-[0-9a-f]{8})?\.wav\Z")  # the part files of a kept set
 UNFINISHED = "unfinished-"  # inside --keep-audio: new parts wait there until all of them are spoken
 SAVED_LINES = Path("work") / "edge-lines"
+PARTS = "parts-"  # the folder of spoken parts inside a staging folder
+ROOM_STEP_DB = 3.0  # how much more room under the peak a further try from kept parts starts with
+MAX_HEADROOM_DB = 24.0  # the most --headroom-db takes
 
 
 class RenderError(Exception):
     pass
+
+
+class PriceError(RenderError):
+    """Gemini may charge for this render and the author has not agreed to that."""
 
 
 def _list(value: Any) -> List[Any]:
@@ -294,9 +307,9 @@ def speak_chunk(backend: Any, turns: List[Dict[str, Any]], voices: Dict[str, str
 FALLBACK_NAMES = ("bluetts", "kokoro", "edge", "none")
 
 
-def profile_fallback(path: Optional[str], language: str) -> Optional[str]:
-    """The author's standing ``fallback`` from the ``## Podcast`` json block of profile.md: a name, or a
-    {language: name} map. None when the file, the block or the key is missing, unreadable or not a known name."""
+def profile_setting(path: Optional[str], key: str) -> Any:
+    """``key`` from the ``## Podcast`` json block of profile.md; None when the file, the block or the key is missing
+    or unreadable."""
     if not path:
         return None
     try:
@@ -310,9 +323,14 @@ def profile_fallback(path: Optional[str], language: str) -> Optional[str]:
     if not block:
         return None
     try:
-        value = json.loads(block.group(1)).get("fallback")
+        return json.loads(block.group(1)).get(key)
     except (ValueError, AttributeError):
         return None
+
+
+def profile_fallback(path: Optional[str], language: str) -> Optional[str]:
+    """The author's standing ``fallback``: a name, or a {language: name} map. None when it is not a known name."""
+    value = profile_setting(path, "fallback")
     if isinstance(value, dict):
         value = value.get(language)
     return value if isinstance(value, str) and value in FALLBACK_NAMES else None
@@ -328,6 +346,150 @@ def resolve_fallback(flag: Optional[str], profile: Optional[str], th: Dict[str, 
         print("Kokoro speaks English only, so BlueTTS is the fallback voice for this episode.", file=sys.stderr)
         name = "bluetts"
     return name
+
+
+TIERS = ("free", "paid")
+
+ABOVE_ZERO = "above 0"
+_SECONDS = (float, ABOVE_ZERO, None)  # a time limit: no time at all would stop every program at once
+_WAIT = (float, 0, None)  # an extra wait or margin, which may be nothing
+# Every number in the podcast settings, by key: (whole number or not, lowest, highest; None for no highest).
+# load_thresholds checks each before anything is spoken. The price rows are checked by price_line instead, since only
+# a billed key needs a price.
+SETTING_RANGES: Dict[str, Tuple[type, Any, Optional[float]]] = {
+    "timeouts.pollSeconds": (float, ABOVE_ZERO, 60),
+    "timeouts.graceSeconds": _WAIT,
+    "timeouts.progressSeconds": _SECONDS,
+    "timeouts.heartbeatSeconds": _SECONDS,
+    "timeouts.startSeconds": _SECONDS,
+    "timeouts.stallSeconds": _SECONDS,
+    "timeouts.voiceBaseSeconds": _WAIT,
+    "timeouts.localSecondsPerWord": _SECONDS,
+    "timeouts.edgeSecondsPerWord": _SECONDS,
+    "timeouts.edgeAttemptSeconds": _WAIT,
+    "timeouts.geminiSeconds": _SECONDS,
+    "timeouts.ffmpegSeconds": _SECONDS,
+    "timeouts.ffmpegSecondsPerAudioSecond": _WAIT,
+    "timeouts.awMarginSeconds": _WAIT,
+    "timeouts.probeSeconds": _SECONDS,
+    "timeouts.venvSeconds": _SECONDS,
+    "timeouts.pipSeconds": _SECONDS,
+    "timeouts.modelSeconds": _SECONDS,
+    "timeouts.downloadSeconds": _SECONDS,
+    "timeouts.socketSeconds": _SECONDS,
+    "wpm.gemini.he": (float, ABOVE_ZERO, None),
+    "wpm.gemini.en": (float, ABOVE_ZERO, None),
+    "wpm.bluetts.he": (float, ABOVE_ZERO, None),
+    "wpm.bluetts.en": (float, ABOVE_ZERO, None),
+    "wpm.edge.he": (float, ABOVE_ZERO, None),
+    "wpm.edge.en": (float, ABOVE_ZERO, None),
+    "wpm.kokoro.en": (float, ABOVE_ZERO, None),
+    "wpm.fake.he": (float, ABOVE_ZERO, None),
+    "wpm.fake.en": (float, ABOVE_ZERO, None),
+    "pauseMs.speakerChange": (int, 0, 60000),
+    "pauseMs.sameSpeaker": (int, 0, 60000),
+    "pauseMs.segment": (int, 0, 60000),
+    "defaultMinutes": (float, ABOVE_ZERO, None),
+    "maxWordsPerTurn": (int, 1, None),
+    "geminiChunkMinutes": (float, ABOVE_ZERO, None),
+    "repairCycles": (int, 0, 10),
+    "lengthTolerance": (float, 0, 1),
+    "loudness.I": (float, -70, -5),  # I, TP and LRA: what ffmpeg's loudnorm takes
+    "loudness.TP": (float, -9, 0),
+    "loudness.maxPeakDbtp": (float, -70, 0),
+    "loudness.LRA": (float, 1, 50),
+    "loudness.encoderHeadroomDb": (float, 0, 24),
+    "loudness.liftDb": (float, 0, 24),
+    "loudness.encoderNudgeDb": (float, 0, 24),
+    "loudness.safeHeadroomDb": (float, 0, 24),
+    "loudness.maxEncodes": (int, 1, 20),
+    "loudness.toleranceLU": (float, 0, None),
+    "sampleRate": (int, 8000, 48000),  # 48000 is the most an MP3 holds
+    "engines.gemini.retries": (int, 0, 10),
+    "engines.gemini.price.usdPer20Minutes": (float, ABOVE_ZERO, None),
+    "engines.gemini.price.usdPer20MinutesAfter": (float, ABOVE_ZERO, None),
+    "engines.bluetts.seed": (int, 0, 2 ** 32 - 1),
+    "engines.edge.attempts": (int, 1, 11),  # the first try and up to 10 retries
+    "engines.edge.retrySeconds": _WAIT,
+    "engines.edge.retryMaxSeconds": _WAIT,
+    "engines.edge.retryJitterShare": (float, 0, 1),
+    "engines.kokoro.speed": (float, 0.5, 2),  # what Kokoro takes
+}
+PRICE_PREFIX = "engines.gemini.price."
+# The numbers every render reads: a settings file that lacks one is refused. Any other number may be left out (speak
+# says so itself when the speaking speed it needs is missing), but one that is there must be in its range.
+ALWAYS_READ = ("pauseMs.speakerChange", "pauseMs.sameSpeaker", "pauseMs.segment", "sampleRate")
+
+
+def finite(value: Any) -> float:
+    """``value`` from a settings file as a number. ValueError for NaN, Infinity or a number too large to hold."""
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError("number too large")
+    if not math.isfinite(number):
+        raise ValueError("not a finite number")
+    return number
+
+
+def setting_number(value: Any, name: str) -> Any:
+    """``value`` as the number SETTING_RANGES allows for ``name``; ValueError or TypeError for anything else."""
+    kind, low, high = SETTING_RANGES[name]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(name)
+    number = finite(value)
+    too_low = number <= 0 if low == ABOVE_ZERO else number < low
+    if too_low or (high is not None and number > high) or (kind is int and number != int(number)):
+        raise ValueError(name)
+    return kind(value)
+
+
+def allowed_range(name: str) -> str:
+    kind, low, high = SETTING_RANGES[name]
+    text = "a whole number" if kind is int else "a number"
+    text += " above 0" if low == ABOVE_ZERO else " of at least %s" % low
+    return text if high is None else "%s and at most %s" % (text, high)
+
+
+def price_line(episode: Dict[str, Any], th: Dict[str, Any], wpm: float) -> str:
+    """About what a paid Gemini render of this script costs, from the settings' price and today's date."""
+    words = sum(len(t["text"].split()) for s in episode["segments"] for t in s["turns"])
+    minutes = words / float(wpm)
+    key = "price"
+    try:
+        price = th["engines"]["gemini"][key]
+        key = "price.until"
+        later = datetime.date.today() > datetime.date.fromisoformat(price["until"])
+        name = "usdPer20MinutesAfter" if later else "usdPer20Minutes"
+        key = "price." + name
+        usd = minutes / 20 * setting_number(price[name], PRICE_PREFIX + name)
+    except (KeyError, TypeError, ValueError):
+        raise PriceError("Nothing was sent to Gemini: the setting podcast.engines.gemini.%s is missing or not valid, "
+                         "so the price of this render is unknown." % key)
+    tries = 1 + int(th["engines"]["gemini"].get("retries", 1))
+    return ("Price: about $%.2f for about %.1f minutes of Gemini audio (an estimate). A part that fails is tried "
+            "up to %d times, and each try may be charged." % (math.ceil(usd * 100) / 100.0, minutes, tries))
+
+
+def check_price(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any], wpm: float) -> None:
+    """Before anything is sent to Gemini: the key is stated to be free, or the author has said yes to the price."""
+    tier = getattr(args, "gemini_tier", None) or profile_setting(getattr(args, "profile", None), "geminiTier")
+    if tier == "free":
+        print("Gemini key stated as free tier: no charge is expected.", file=sys.stderr, flush=True)
+        return
+    try:
+        line = price_line(episode, th, wpm)
+    except PriceError as exc:
+        if tier in TIERS:
+            raise
+        raise PriceError("%s If this Google key is on the free tier, run again with --gemini-tier free." % exc)
+    print(line, file=sys.stderr, flush=True)
+    if tier not in TIERS:
+        raise PriceError("Nothing was sent to Gemini: it is not stated whether this Google key is on the free tier "
+                         "or is billed. Run again with --gemini-tier free, or with --gemini-tier paid.")
+    if not getattr(args, "paid_yes", False):
+        raise PriceError("Nothing was sent to Gemini: this key is billed. If the author says yes to the price "
+                         "above, run again with --paid-yes.")
 
 
 def mmss(ms: int) -> str:
@@ -549,16 +711,96 @@ def load_record(folder: Path, episode: Dict[str, Any]) -> Dict[str, Any]:
         raise incomplete
 
 
+def kept_note(folder: Path) -> str:
+    """Where the kept parts are and how large. This program never deletes that folder."""
+    size = 0
+    with contextlib.suppress(OSError):
+        size = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+    return "The spoken parts are kept in %s (%.1f MB)" % (folder.resolve(), size / 1e6)
+
+
+def finish_hint(args: argparse.Namespace, episode: Dict[str, Any], record: Dict[str, Any], stage: Path,
+                headroom: Optional[float]) -> str:
+    """After a peak failure: keep the spoken parts and give the command that makes the episode from them, without
+    speaking or paying again. Parts spoken in this run stay in ``stage``: once their record is saved there, neither
+    this run nor a later one deletes it (publish.remove_ours). ``headroom`` is that of the last try when the peak was too high: the command then
+    starts with more room, so it does not repeat the same encodes. A set already kept (--from-audio, --keep-audio)
+    is named as it is, and the parts in ``stage`` go. When the parts cannot be recorded, says that they are lost."""
+    kept = args.from_audio or record.get("kept")
+    if kept:
+        folder = Path(kept)
+    else:
+        folder = Path(record["parts"][0]["wav"]).parent
+        try:
+            save_record(folder, episode, record["backend"], record["label"], record["parts"],
+                        [Path(part["wav"]).name for part in record["parts"]], stage)
+        except OSError as exc:
+            edge = record["backend"] == "edge" or any(p["fallback"] == "Edge" for p in record["parts"])
+            return ("\nThe spoken parts could not be saved for another try (%s), so they are lost and the next render "
+                    "speaks them again%s." % (exc.strerror or exc,
+                                              ", except the lines Edge spoke, which are still kept" if edge else ""))
+        with contextlib.suppress(OSError):
+            (stage / publish.MARKER).rmdir()
+    command = [sys.executable, str(HERE / "render.py"), os.path.abspath(args.episode),
+               "--from-audio", os.path.abspath(str(folder)), "--out", os.path.abspath(args.out)]
+    for flag, value in (("--evidence", args.evidence), ("--profile", args.profile), ("--thresholds", args.thresholds)):
+        if value:
+            command += [flag, os.path.abspath(value)]
+    if args.final:
+        command.append("--final")
+    room = getattr(args, "headroom_db", None) if headroom is None else headroom + ROOM_STEP_DB
+    if room is not None:
+        command += ["--headroom-db", "%.2f" % min(room, MAX_HEADROOM_DB)]
+    if os.name == "nt":  # the phase file runs it in sh there too, where a backslash is not a path separator
+        command = [PureWindowsPath(c).as_posix() for c in command]
+    line = " ".join(shlex.quote(c) for c in command)
+    return ("\n%s; you may delete that folder once the episode is finished. This command finishes the episode from "
+            "them, without speaking again:\n%s" % (kept_note(folder), line))
+
+
 def write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def load_thresholds(path: Optional[str]) -> Dict[str, Any]:
+def load_thresholds(path: Optional[str], backend: Optional[str] = None) -> Dict[str, Any]:
+    """The podcast settings, with every missing part of loudness and timeouts taken from the bundled settings.
+    Everything a render reads after it has spoken is checked here, so a bad file stops before anything is spoken.
+    ``backend`` is the engine of this render: only Gemini reads geminiChunkMinutes. None asks for it too."""
     p = Path(path) if path else DEFAULT_THRESHOLDS
+    unreadable = "could not read the podcast settings from %s" % p.name
+
+    def bad(name: str, allowed: str) -> RenderError:
+        return RenderError("%s: the setting podcast.%s is missing or not valid (it must be %s)"
+                           % (unreadable, name, allowed))
+
     try:
-        return json.loads(p.read_text(encoding="utf-8"))["podcast"]
-    except (OSError, ValueError, KeyError):
-        raise RenderError("could not read the podcast settings from %s" % p.name)
+        th = json.loads(p.read_text(encoding="utf-8"))["podcast"]
+        bundled = json.loads(DEFAULT_THRESHOLDS.read_text(encoding="utf-8"))["podcast"]
+        for block in ("loudness", "timeouts"):
+            own = th.get(block, {})
+            if not isinstance(own, dict):
+                raise bad(block, "a group of settings")
+            th[block] = dict(bundled[block], **own)
+        required = ALWAYS_READ + (("geminiChunkMinutes",) if backend in (None, "gemini") else ())
+        for name in SETTING_RANGES:
+            if name.startswith(PRICE_PREFIX):
+                continue
+            *blocks, key = name.split(".")
+            node = th
+            try:
+                for block in blocks:
+                    node = node[block]
+                node[key] = setting_number(node[key], name)
+            except KeyError:
+                if name in required or name.startswith("wpm.%s." % backend):
+                    raise bad(name, allowed_range(name))
+            except (TypeError, ValueError):
+                raise bad(name, allowed_range(name))
+        if not re.match(r"[1-9]\d*[kK]?\Z", str(th["mp3Bitrate"])):
+            raise bad("mp3Bitrate", "a bit rate such as 64k")
+        return th
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise RenderError(unreadable)
 
 
 def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any], keep: Optional[Path],
@@ -581,6 +823,8 @@ def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
         wpm = th["wpm"][args.backend][language]
     except KeyError:
         raise RenderError("backend '%s' has no speaking-speed setting for language '%s'" % (args.backend, language))
+    if args.backend == "gemini":  # never a fallback (FALLBACK_NAMES), so this is the only way to reach it
+        check_price(args, episode, th, wpm)
     max_s = th["geminiChunkMinutes"] * 60 if args.backend == "gemini" else None
     # An engine whose turn timings are only estimates is never sliced, so it gets one segment per chunk and
     # every chapter starts at a chunk boundary.
@@ -621,6 +865,8 @@ def speak(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[str, Any],
     record = {"backend": args.backend, "label": getattr(backend, "label", backend.name), "parts": rendered}
     if keeper:
         keeper.commit(episode, record["backend"], record["label"], rendered)
+        if not keeper.failed:
+            record["kept"] = str(keeper.folder)
     return record
 
 
@@ -666,7 +912,7 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
             return opened[0]
 
         def parts_folder() -> Path:
-            return Path(tempfile.mkdtemp(prefix="parts-", dir=str(staging())))
+            return Path(tempfile.mkdtemp(prefix=PARTS, dir=str(staging())))
 
         if record is None:
             record = speak(args, episode, th, keep, parts_folder)
@@ -674,8 +920,12 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
             assemble.require_ffmpeg()
             staging()
         stage = opened[0]
-        result = assemble.assemble(record["parts"], episode, th, stage / "episode.mp3")
-        for parts in stage.glob("parts-*"):  # joined now; staging must hold only finished files
+        try:
+            result = assemble.assemble(record["parts"], episode, th, stage / "episode.mp3",
+                                       getattr(args, "headroom_db", None))
+        except assemble.PeakError as exc:
+            raise assemble.PeakError(str(exc) + finish_hint(args, episode, record, stage, exc.headroom))
+        for parts in stage.glob(PARTS + "*"):  # joined now; staging must hold only finished files
             shutil.rmtree(str(parts), ignore_errors=True)
         chapters = result["chapters"]
         write_text(stage / "chapters.json", json.dumps(chapters, ensure_ascii=False, indent=2) + "\n")
@@ -693,6 +943,8 @@ def render_episode(args: argparse.Namespace, episode: Dict[str, Any], th: Dict[s
                    % (spoken_by_other[-1]["fallback"], record["label"], ", ".join(fallback_chunks), ", ".join(ids)))
     for line in result["warnings"]:
         procs.tell(line)
+    if from_audio:
+        procs.tell(kept_note(Path(from_audio)) + "; you may delete that folder.")
     print(json.dumps({"mp3": str(out / "episode.mp3"), "seconds": round(result["seconds"], 2),
                       "chunks": len(record["parts"]), "backend": record["backend"],
                       "fallbackChunks": fallback_chunks, "fallbackSegments": ids,
@@ -720,13 +972,24 @@ def run(args: argparse.Namespace) -> int:
     try:
         validate(episode)
         evidence = load_evidence(args.evidence, episode) if args.evidence else None
-        return render_episode(args, episode, load_thresholds(args.thresholds), evidence)
+        return render_episode(args, episode, load_thresholds(args.thresholds, args.backend), evidence)
     except (RenderError, assemble.AssembleError, publish.PublishError) as exc:
         print(str(exc), file=sys.stderr)
-        return 1
+        return 3 if isinstance(exc, PriceError) else 1
     except (OSError, ValueError) as exc:
         print("Rendering stopped: %s" % exc, file=sys.stderr)
         return 1
+
+
+def headroom_db(text: str) -> float:
+    """--headroom-db as a number; refused while the arguments are read, so before anything is spoken."""
+    try:
+        number = float(text)
+    except ValueError:
+        number = math.nan
+    if not 0 <= number <= MAX_HEADROOM_DB:  # NaN is in no range
+        raise argparse.ArgumentTypeError("must be a number from 0 to %d" % MAX_HEADROOM_DB)
+    return number
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -737,9 +1000,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--fallback", choices=FALLBACK_NAMES,
                     help="voice for a part the first engine fails on; none stops instead. Default: the profile, "
                          "then thresholds podcast.fallback for the language")
-    ap.add_argument("--profile", help=".academic-helper/profile.md, read for its ## Podcast fallback setting")
+    ap.add_argument("--profile", help=".academic-helper/profile.md, read for its ## Podcast settings")
+    ap.add_argument("--gemini-tier", choices=TIERS,
+                    help="whether the Google key is on the free tier or billed. Default: the profile's geminiTier")
+    ap.add_argument("--paid-yes", action="store_true",
+                    help="the author saw the price of this render on a billed key and said yes")
     ap.add_argument("--out", required=True, help="output folder")
     ap.add_argument("--final", action="store_true", help="final render (the audit gate still applies)")
+    ap.add_argument("--headroom-db", type=headroom_db,
+                    help="start the peak limiter this far under the target; the command printed after a peak "
+                         "failure sets it")
     ap.add_argument("--thresholds", help="thresholds.json to use instead of the bundled one")
     ap.add_argument("--evidence", help="evidence.json for quotes and locators in the show notes")
     audio = ap.add_mutually_exclusive_group()

@@ -1,6 +1,6 @@
 ---
 name: courses
-description: "One entry point for the student's academic term and courses, run one phase at a time. Use when setting up an academic term from a schedule, validating course resources, syncing the LMS (Moodle) materials, or running the daily course scan (term, the default), when the student wants to see their courses at a glance, what is due this week or which readings are missing (dashboard), when processing a course recording into a structured Hebrew lesson note or resuming queued NotebookLM lesson transcripts with --pending (lesson-notes), or when turning a course lesson into checked Hebrew Anki cards or flashcards, updating them, or asking which lessons are ready for cards (anki)."
+description: "One entry point for the student's academic term and courses, run one phase at a time. Use when setting up an academic term from a schedule, validating course resources, syncing the LMS (Moodle) materials, or running the daily course scan (term, the default), when the student wants to see their courses at a glance, what is due this week or which readings are missing (dashboard), when processing a course recording into a structured Hebrew lesson note or resuming queued NotebookLM lesson transcripts with --pending (lesson-notes), or when turning a course lesson into checked Hebrew Anki cards or flashcards, updating them, or asking which lessons are ready for cards (anki), or when the student asks for help with an assignment, quiz or exam."
 user-invocable: true
 argument-hint: "<phase> [args]"
 allowed-tools: [Bash, Read, Write, Agent, AskUserQuestion]
@@ -38,6 +38,16 @@ When a phase shows a shell command, replace those four names with the values abo
 3. The arguments start with a word that is not a phase and name one of the term's own steps (`extract-handoff`, `trove-notes`, `calendar-sync`, `validate`): run `term` with all the arguments.
 4. Anything else is a request in the student's words: infer the phase from the request (seeing courses at a glance is `dashboard`, a recording or transcript is `lesson-notes`, Anki cards or flashcards are `anki`, anything else is `term`). If two phases fit, ask the student which one. Do not guess.
 5. Read exactly one file, `${CLAUDE_SKILL_DIR}/phases/<phase>.md`, and follow it as if it were this skill's body. The one exception: when that phase names a sibling phase file of this router to continue with, read that file too, only at that point. A phase file is read as plain text, so the `${...}` variables inside it are not filled in for you: use the values under "Resolved paths" below.
+
+## Before any help with an assignment
+
+This comes before every phase and every request that touches an assignment, quiz, exam or other graded work.
+
+1. Read the course's rule on AI use: `sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/courses/courses.py" ai-rule <slug> [--task <task id>]`. The task id is the `id` of that assignment in the course file's `tasks[]`, printed by `courses.py task list --course <slug>`; never make one up. An id with no entry of its own gets the course-wide rule, and the line says so and names the ids that have one: check the id for a typo.
+2. Say the line it prints to the student, and stay inside it. If the command fails, or the course is not known, treat the rule as unknown: general study help, help finding the rule, and no answer or draft for a graded work.
+3. The student opens quizzes, submits and makes any declaration. Never do these for them.
+
+`phases/term.md` ("Each course's rule on AI use") says how a rule is recorded.
 
 ## Shared by the phases
 

@@ -1,11 +1,16 @@
 """True peak of the finished MP3, the encode budget, and remastering from kept audio."""
 import copy
+import errno
 import json
+import ntpath
+import os
 import random
+import shlex
 import shutil
 import struct
 import subprocess
 import sys
+import types
 import wave
 from pathlib import Path
 
@@ -78,8 +83,9 @@ def test_one_encode_overshoots_and_the_published_file_does_not(tmp_path):
         th["mp3Bitrate"] = "48k"
         return th
     (tmp_path / "one").mkdir()
-    result, once = build(tmp_path / "one", at_48k(maxEncodes=1))
-    assert measure(once)[1] > LOUD["TP"] + 0.5, "the signal no longer overshoots, so this test proves nothing"
+    # the hard limit is lifted here, to get the overshooting file and measure it
+    result, once = build(tmp_path / "one", at_48k(maxEncodes=1, maxPeakDbtp=9.0))
+    assert measure(once)[1] > LOUD["maxPeakDbtp"], "the signal no longer overshoots, so this test proves nothing"
     assert result["encodes"] == 1 and any("dBTP" in w for w in result["warnings"])
     (tmp_path / "full").mkdir()
     result, out = build(tmp_path / "full", at_48k())
@@ -135,10 +141,25 @@ def test_a_quiet_passing_encode_is_retried_with_gain_and_else_warned(tmp_path, m
 
 
 @needs_ffmpeg
-def test_an_unreadable_measurement_saves_the_episode_with_a_warning(tmp_path, monkeypatch):
-    fake_measure(monkeypatch, [None])
-    result, out = build(tmp_path, thresholds())
-    assert out.is_file() and result["peakDbtp"] is None and result["lufs"] is None and result["warnings"]
+@pytest.mark.parametrize("why", ["unreadable", "too_high"])
+def test_a_peak_that_is_unreadable_or_too_high_replaces_nothing(tmp_path, capsys, monkeypatch, why):
+    """An episode whose peak cannot be read, like one over the limit, replaces nothing. The spoken parts stay, and
+    the command named in the message makes the episode from them."""
+    out = tmp_path / "a"
+    assert run(capsys, FIX / "episode-en.json", out)[0] == 0
+    before = snapshot(out)
+    fake_measure(monkeypatch, [None] if why == "unreadable" else [(-16.0, -0.2)] * 3)
+    code, stdout, err = run(capsys, FIX / "episode-en.json", out)
+    assert code == 1 and '"mp3"' not in stdout, err
+    assert snapshot(out) == before
+    monkeypatch.undo()
+
+    def no_engine(*args, **kwargs):
+        raise AssertionError("an engine was used")
+    monkeypatch.setattr(backends, "get", no_engine)
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert render.main(command[2:]) == 0, capsys.readouterr().err
+    assert (out / "episode.mp3").is_file()
 
 
 @needs_ffmpeg
@@ -156,14 +177,14 @@ def test_a_failed_retry_keeps_the_attempt_already_made(tmp_path, monkeypatch, br
     def measured(mp3, seconds=None):
         seen.append(Path(mp3).read_bytes())
         if len(seen) == 1:
-            return (-16.0, -0.2)
+            return (-16.0, -1.2)
         if broken == "measurement_fails":
             raise assemble.AssembleError("ffmpeg failed")
         return None
     monkeypatch.setattr(assemble, "_run_capture", run_capture)
     monkeypatch.setattr(assemble, "measure", measured)
     result, out = build(tmp_path, thresholds())
-    assert out.read_bytes() == seen[0] and result["peakDbtp"] == -0.2 and result["warnings"]
+    assert out.read_bytes() == seen[0] and result["peakDbtp"] == -1.2 and result["warnings"]
 
 
 # ---- what each attempt is set to (scripted: no ffmpeg, no audio) ----------
@@ -493,3 +514,259 @@ def test_a_stop_while_switching_sets_keeps_the_new_parts_together(tmp_path, caps
     assert not list((tmp_path / "raw").glob("*.wav")) and len(list((tmp_path / "raw").glob("unfinished-*/*.wav"))) == 2
     monkeypatch.undo()
     assert keep(capsys, tmp_path)[0] == 0
+
+
+# ---- over the hard limit nothing is replaced ----------------------------
+
+@needs_ffmpeg
+def test_when_every_encode_is_over_the_limit_the_render_fails_and_keeps_the_earlier_file(tmp_path, capsys,
+                                                                                        monkeypatch):
+    out = tmp_path / "a"
+    assert run(capsys, FIX / "episode-en.json", out)[0] == 0
+    before = snapshot(out)
+    fake_measure(monkeypatch, [(-16.0, -0.2), (-16.0, -0.7), (-16.0, -0.4)])
+    code, stdout, err = run(capsys, FIX / "episode-en.json", out)
+    assert code == 1, err
+    assert "-0.70 dBTP" in err and "-1.0" in err and '"mp3"' not in stdout
+    assert snapshot(out) == before
+    assert [p.name[:16] for p in out.iterdir() if p.is_dir()] == [".episode-staging"]  # the spoken parts
+
+
+# ---- after a peak failure: old settings files, and finishing from the kept parts --------
+
+def settings_file(tmp_path, **loud):
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    for key, value in loud.items():
+        if value is None:
+            del data["podcast"]["loudness"][key]
+        else:
+            data["podcast"]["loudness"][key] = value
+    path = tmp_path / "thresholds.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+@needs_ffmpeg
+def test_a_settings_file_without_a_peak_limit_takes_the_default(tmp_path, capsys):
+    old = settings_file(tmp_path, maxPeakDbtp=None)
+    assert render.load_thresholds(str(old))["loudness"]["maxPeakDbtp"] == -1.0
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "a", "--thresholds", str(old))
+    assert code == 0, err
+
+
+def test_an_unusable_peak_limit_stops_before_anything_is_spoken(tmp_path, capsys, monkeypatch):
+    def no_engine(*args, **kwargs):
+        raise AssertionError("an engine was used")
+    monkeypatch.setattr(backends, "get", no_engine)
+    bad = settings_file(tmp_path, maxPeakDbtp="low")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "a", "--thresholds", str(bad))
+    assert code == 1 and "podcast settings" in err and not (tmp_path / "a").exists()
+
+
+BUNDLED_PATHS = [(block,) for block in THRESHOLDS] + [
+    (block, field) for block, value in THRESHOLDS.items() if isinstance(value, dict) for field in value]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("path", BUNDLED_PATHS, ids=".".join)
+def test_a_missing_setting_takes_the_bundled_value_or_stops_before_speaking(path, tmp_path, capsys, monkeypatch):
+    from backends import fake
+    real, spoken = fake.Backend.render_chunk, []
+
+    def speak(self, *args):
+        spoken.append(1)
+        return real(self, *args)
+
+    monkeypatch.setattr(fake.Backend, "render_chunk", speak)
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    block = data["podcast"]
+    for key in path[:-1]:
+        block = block[key]
+    del block[path[-1]]
+    settings = tmp_path / "thresholds.json"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "a", "--thresholds", str(settings))
+    if path[0] == "loudness":
+        assert code == 0, err
+        assert render.load_thresholds(str(settings))["loudness"] == LOUD
+    else:
+        assert code == 0 or (code == 1 and not spoken and err.strip()), err
+
+
+@pytest.mark.parametrize("block,value", [
+    ("loudness", {"I": "low"}), ("loudness", "low"), ("pauseMs", {"segment": "long"}), ("sampleRate", "high"),
+    ("mp3Bitrate", None), ("timeouts", {"ffmpegSeconds": "long"}), ("geminiChunkMinutes", "long"),
+])
+def test_an_unusable_setting_stops_before_anything_is_spoken(block, value, tmp_path, capsys, monkeypatch):
+    def no_engine(*args, **kwargs):
+        raise AssertionError("an engine was used")
+    monkeypatch.setattr(backends, "get", no_engine)
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    old = data["podcast"][block]
+    data["podcast"][block] = dict(old, **value) if isinstance(value, dict) else value
+    settings = tmp_path / "thresholds.json"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "a", "--thresholds", str(settings))
+    assert code == 1 and "podcast settings" in err and not (tmp_path / "a").exists()
+
+
+def headroom(command):
+    return float(command[command.index("--headroom-db") + 1])
+
+
+@needs_ffmpeg
+def test_the_printed_command_gets_below_the_limit_and_keeps_the_parts(tmp_path, capsys, monkeypatch):
+    """Real encodes, each measured 11 dB over what it holds, so the first call cannot meet the limit."""
+    out = tmp_path / "a"
+    real = assemble.measure
+
+    def overshooting(mp3, seconds=None):
+        lufs, peak = real(mp3, seconds)
+        return lufs, peak + 11.0
+    monkeypatch.setattr(assemble, "measure", overshooting)
+    code, _, err = run(capsys, FIX / "episode-en.json", out)
+    asked = []
+    while code == 1 and len(asked) < 6:
+        staged, = out.glob(".episode-staging-*/parts-*")
+        size = sum(p.stat().st_size for p in staged.rglob("*") if p.is_file())
+        assert str(staged.resolve()) in err and "%.1f MB" % (size / 1e6) in err, err
+        command = shlex.split(err.strip().splitlines()[-1])
+        asked.append(headroom(command))
+        code = render.main(command[2:])
+        err = capsys.readouterr().err
+    assert code == 0, err
+    assert asked and all(b >= a + 3.0 for a, b in zip(asked, asked[1:])), asked
+    assert asked[0] >= LOUD["encoderHeadroomDb"] + 3.0
+    assert measure(out / "episode.mp3")[1] <= LOUD["maxPeakDbtp"] - 11.0
+    assert str(staged.resolve()) in err and "delete" in err and (staged / "audio.json").is_file()
+
+
+@needs_ffmpeg
+def test_a_folder_that_from_audio_names_is_never_deleted_whatever_its_name(tmp_path, capsys):
+    staged = tmp_path / ".episode-staging-mine"
+    kept = staged / "parts-mine"
+    assert run(capsys, FIX / "episode-en.json", tmp_path / "a", "--keep-audio", str(kept))[0] == 0
+    (kept / "notes.txt").write_text("the author's", encoding="utf-8")
+    (staged / "other.txt").write_text("the author's", encoding="utf-8")
+    before = snapshot(kept), snapshot(staged)
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "b", "--from-audio", str(kept))
+    assert code == 0, err
+    assert (snapshot(kept), snapshot(staged)) == before
+    size = sum(len(b) for b in before[0].values())
+    last = err.strip().splitlines()[-1]
+    assert str(kept.resolve()) in last and "%.1f MB" % (size / 1e6) in last and "delete" in last, err
+
+
+@needs_ffmpeg
+def test_a_caller_without_headroom_db_still_gets_the_command(tmp_path, capsys, monkeypatch):
+    fake_measure(monkeypatch, [None])
+    args = render.argparse.Namespace(
+        episode=str(FIX / "episode-en.json"), backend="fake", out=str(tmp_path / "a"), final=False,
+        thresholds=None, evidence=None, profile=None, from_audio=None, keep_audio=None)
+    assert render.run(args) == 1
+    assert "--from-audio" in capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_recorded_parts_survive_when_the_mark_cannot_be_removed(tmp_path, capsys, monkeypatch):
+    out = tmp_path / "a"
+    real = Path.rmdir
+
+    def stuck(self):
+        if self.name == render.publish.MARKER:
+            raise OSError("stuck")
+        real(self)
+    with monkeypatch.context() as patch:
+        fake_measure(patch, [None])
+        patch.setattr(Path, "rmdir", stuck)
+        code, _, err = run(capsys, FIX / "episode-en.json", out)
+    assert code == 1, err
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert render.main(command[2:]) == 0, capsys.readouterr().err  # the next run does not clean them away either
+    assert list(out.glob(".episode-staging-*/parts-*/chunk-*.wav"))
+
+
+# ---- the message after a peak failure -------------------------------------
+
+def peak_fails(monkeypatch):
+    fake_measure(monkeypatch, [(-16.0, -0.2)] * 3)
+
+
+@needs_ffmpeg
+def test_the_finishing_command_is_written_for_a_posix_shell_on_windows_too(tmp_path, capsys, monkeypatch):
+    peak_fails(monkeypatch)
+    monkeypatch.setattr(render, "os", types.SimpleNamespace(
+        name="nt", path=ntpath, getpid=os.getpid, replace=os.replace, rmdir=os.rmdir, getcwd=os.getcwd,
+        lstat=os.lstat))
+    monkeypatch.setattr(render.os.path, "getsize", os.path.getsize)
+    monkeypatch.setattr(render.os.path, "lexists", os.path.lexists)
+    monkeypatch.setattr(render.os.path, "normcase", os.path.normcase)
+    monkeypatch.setattr(sys, "executable", "C:\\Program Files\\Py's\\python.exe")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "o")
+    assert code == 1, err
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert command[0] == "C:/Program Files/Py's/python.exe"
+    assert not any("\\" in part for part in command), command
+
+
+@needs_ffmpeg
+def test_parts_that_cannot_be_recorded_are_reported_as_lost(tmp_path, capsys, monkeypatch):
+    peak_fails(monkeypatch)
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(render, "save_record", full)
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "o")
+    assert code == 1
+    assert "lost" in err and "No space left on device" in err and "--from-audio" not in err, err
+
+
+@needs_ffmpeg
+def test_with_kept_audio_the_command_names_that_folder_and_no_second_copy_stays(tmp_path, capsys, monkeypatch):
+    peak_fails(monkeypatch)
+    kept, out = tmp_path / "raw", tmp_path / "o"
+    code, _, err = run(capsys, FIX / "episode-en.json", out, "--keep-audio", str(kept))
+    assert code == 1, err
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert command[command.index("--from-audio") + 1] == str(kept)
+    assert not list(out.rglob("*.wav")), "a second copy of the parts stayed"
+    monkeypatch.undo()
+    assert render.main(command[2:]) == 0, capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_the_printed_headroom_never_leaves_the_allowed_range(tmp_path, capsys, monkeypatch):
+    peak_fails(monkeypatch)
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "o", "--headroom-db", "23")
+    assert code == 1
+    command = shlex.split(err.strip().splitlines()[-1])
+    assert float(command[command.index("--headroom-db") + 1]) == 24.0
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-1", "24.5", "much"])
+def test_a_headroom_outside_0_to_24_is_refused_before_speech(tmp_path, capsys, monkeypatch, value):
+    def no_engine(*args, **kwargs):
+        raise AssertionError("an engine was used")
+    monkeypatch.setattr(backends, "get", no_engine)
+    with pytest.raises(SystemExit) as stopped:
+        run(capsys, FIX / "episode-en.json", tmp_path / "o", "--headroom-db=" + value)
+    assert stopped.value.code == 2 and "0 to 24" in capsys.readouterr().err
+
+
+def test_the_encode_aims_at_the_lower_of_the_two_peak_settings(monkeypatch, tmp_path):
+    result, settings, filters = scripted(monkeypatch, tmp_path, [(-16.0, -2.0), (-16.0, -3.2)], maxPeakDbtp=-3.0)
+    assert len(settings) == 2 and result["peakDbtp"] == -3.2 and result["warnings"] == []
+    assert "limit=%.6f" % 10 ** ((-3.0 - LOUD["encoderHeadroomDb"]) / 20) in filters[0]
+
+
+@needs_ffmpeg
+def test_a_settings_file_without_an_unused_block_still_renders(tmp_path, capsys):
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    for block in ("engines", "repairCycles", "lengthTolerance", "defaultMinutes", "maxWordsPerTurn",
+                  "geminiChunkMinutes"):
+        del data["podcast"][block]
+    del data["podcast"]["wpm"]["kokoro"]
+    path = tmp_path / "thresholds.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    code, _, err = run(capsys, FIX / "episode-en.json", tmp_path / "o", "--thresholds", str(path))
+    assert code == 0, err

@@ -13,6 +13,19 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "courses-daily.sh.exa
 SOURCES = SCRIPT.parents[1] / "src" / "scripts" / "courses"
 
 
+# A developer's own settings must never steer a test run into the real course folder.
+PRIVATE_ENV = ("COURSES_ENV_FILE", "COURSES_ONLY", "COURSES_NO_SYNC", "COURSES_NO_CALENDAR", "COURSES_SYNC_DEST")
+
+
+def clean_env():
+    return {k: v for k, v in os.environ.items() if k not in PRIVATE_ENV}
+
+
+def read_logs(term, pattern="daily-*.log"):
+    """Every matching log in name order: a run over midnight writes more than one."""
+    return "".join(p.read_text() for p in sorted((term / "logs").glob(pattern)))
+
+
 def run_dry(tmp_path, chrome_running, extra_env=None, queue=False, handoff=False, extra_courses=()):
     home = tmp_path / "home"
     term = home / ".academic-writer" / "courses" / "term"
@@ -31,7 +44,7 @@ def run_dry(tmp_path, chrome_running, extra_env=None, queue=False, handoff=False
     pgrep = stubs / "pgrep"
     pgrep.write_text(f"#!/bin/sh\nexit {0 if chrome_running else 1}\n")
     pgrep.chmod(0o755)
-    env = {**os.environ, "HOME": str(home), "COURSES_TERM_DIR": str(term), "COURSES_DRY": "1",
+    env = {**clean_env(), "HOME": str(home), "COURSES_TERM_DIR": str(term), "COURSES_DRY": "1",
            "PATH": f"{stubs}:{os.environ['PATH']}", **(extra_env or {})}
     out = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60)
     return out, [line for line in out.stdout.splitlines() if line.startswith("PLAN: ")]
@@ -110,12 +123,11 @@ def run_live_with_failing_bookmarks(tmp_path, refs_exit=0):
     pgrep = stubs / "pgrep"
     pgrep.write_text("#!/bin/sh\nexit 1\n")  # Chrome not running: no claude call, a chore is added instead
     pgrep.chmod(0o755)
-    env = {**os.environ, "HOME": str(home), "COURSES_TERM_DIR": str(term), "ACADEMIC_WRITER_REPO": str(repo),
+    env = {**clean_env(), "HOME": str(home), "COURSES_TERM_DIR": str(term), "ACADEMIC_WRITER_REPO": str(repo),
            "PATH": f"{stubs}:{os.environ['PATH']}"}
     env.pop("COURSES_DRY", None)
     out = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60)
-    log = next((term / "logs").glob("daily-*.log"), None)
-    return out, log.read_text() if log else ""
+    return out, read_logs(term)
 
 
 @pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
@@ -247,7 +259,7 @@ def run_extract_only(tmp_path, *, dry, jobs=0, handoff=False, refs_body="import 
     calls = tmp_path / "claude-calls"
     (stubs / "claude").write_text(f"#!/bin/sh\necho \"ARGS $*\" >> {calls}\ncat >> {calls}\necho >> {calls}\n{claude_body}\nexit 0\n")
     (stubs / "claude").chmod(0o755)
-    env = {**os.environ, "HOME": str(home), "COURSES_TERM_DIR": str(term), "ACADEMIC_WRITER_REPO": str(repo),
+    env = {**clean_env(), "HOME": str(home), "COURSES_TERM_DIR": str(term), "ACADEMIC_WRITER_REPO": str(repo),
            "EXTRACT_PY": "/usr/bin/python3", "EXTRACT_LOCK_WAIT": lock_wait, "PATH": f"{stubs}:{os.environ['PATH']}"}
     env.pop("COURSES_DRY", None)
     if dry:
@@ -258,8 +270,7 @@ def run_extract_only(tmp_path, *, dry, jobs=0, handoff=False, refs_body="import 
         if holder:
             holder.kill()
             holder.wait()
-    log = next((term / "logs").glob("extract-now-*.log"), None) if (term / "logs").is_dir() else None
-    return out, term, (log.read_text() if log else ""), (calls.read_text() if calls.exists() else "")
+    return out, term, read_logs(term, "extract-now-*.log"), (calls.read_text() if calls.exists() else "")
 
 
 def test_extract_only_without_a_job_is_silent(tmp_path):
@@ -432,13 +443,12 @@ def run_job(tmp_path, *args, watch=WATCH_OK, coverage_rc=0, coverage_out="lemida
                        ("osascript", "exit 0")):
         (stubs / name).write_text(f"#!/bin/sh\n{body}\n")
         (stubs / name).chmod(0o755)
-    env = {**os.environ, "HOME": str(home), "COURSES_TERM_DIR": str(term), "ACADEMIC_WRITER_REPO": str(repo),
+    env = {**clean_env(), "HOME": str(home), "COURSES_TERM_DIR": str(term), "ACADEMIC_WRITER_REPO": str(repo),
            "COURSES_SYNC_DEST": "user@host:folder", "JOB_TOKENS_BIN": str(tmp_path / "none"),
            "PATH": f"{stubs}:{os.environ['PATH']}", **(env_extra or {})}
     env.pop("COURSES_DRY", None)
     out = subprocess.run(["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60)
-    log = "".join(p.read_text() for p in (term / "logs").glob("daily-*.log"))
-    return out, log, term
+    return out, read_logs(term), term
 
 
 def last_line(log):

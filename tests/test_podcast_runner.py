@@ -64,7 +64,8 @@ for i in range(n):
 time.sleep(DELAY)
 with wave.open(job["out"], "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
-    w.writeframes(b"\x00\x00" * (2400 * n))
+    # a 1 kHz tone: pure silence has no peak to measure, and a finished episode needs one
+    w.writeframes((b"\x00\x08" * 12 + b"\x00\xf8" * 12) * (100 * n))
 json.dump({"durationsMs": [100] * n}, open(job["result"], "w"))
 '''
 

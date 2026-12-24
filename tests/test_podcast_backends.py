@@ -445,3 +445,213 @@ def test_the_key_goes_only_to_the_gemini_worker_environment(monkeypatch, tmp_pat
     for engine in ("edge", "bluetts"):
         env = _run_with_env(monkeypatch, tmp_path / engine, engine)
         assert "GOOGLE_API_KEY" not in env and "GEMINI_API_KEY" not in env
+
+
+# ---------------------------------------------------------------- a billed key is never used without a yes
+
+@pytest.mark.parametrize("tier,yes,profile,sends", [
+    (None, False, None, False),      # tier not stated: a billed key would be charged silently
+    (None, True, None, False),       # a yes does not replace the tier
+    ("paid", False, None, False),
+    (None, False, "paid", False),    # a standing "paid" in the profile is not a yes
+    ("paid", True, None, True),
+    (None, True, "paid", True),
+    ("free", False, None, True),
+    (None, False, "free", True),
+    ("paid", False, "free", False),  # the flag wins over the profile
+])
+def test_gemini_is_sent_nothing_until_the_key_is_free_or_the_price_has_a_yes(
+        tmp_path, monkeypatch, capsys, tier, yes, profile, sends):
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    spoken = []
+
+    def stop(self, *a, **k):
+        spoken.append(1)
+        raise BackendError("stopped by the test")
+
+    monkeypatch.setattr(backends.gemini.Backend, "render_chunk", stop)
+    monkeypatch.setattr(render.assemble, "require_ffmpeg", lambda: None)
+    path = None
+    if profile:
+        path = tmp_path / "profile.md"
+        path.write_text('## Podcast\n\n```json\n{"geminiTier": "%s"}\n```\n' % profile, encoding="utf-8")
+    args = render.argparse.Namespace(
+        episode=str(ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json"), backend="gemini",
+        out=str(tmp_path / "o"), final=False, thresholds=None, evidence=None, fallback="none",
+        profile=str(path) if path else None, gemini_tier=tier, paid_yes=yes)
+    code = render.run(args)
+    err = capsys.readouterr().err
+    assert bool(spoken) is sends
+    assert code == (1 if sends else 3)
+    if not sends:
+        assert "Nothing was sent to Gemini" in err and "Price: about $" in err
+        assert not (tmp_path / "o").exists()
+    elif "paid" in (tier, profile):
+        assert "Price: about $" in err
+
+
+def test_a_paid_render_without_a_price_in_the_settings_sends_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    spoken = []
+    monkeypatch.setattr(backends.gemini.Backend, "render_chunk", lambda *a, **k: spoken.append(1))
+    monkeypatch.setattr(render.assemble, "require_ffmpeg", lambda: None)
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    del data["podcast"]["engines"]["gemini"]["price"]
+    settings = tmp_path / "thresholds.json"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    code = render.main([str(ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json"), "--out",
+                        str(tmp_path / "o"), "--thresholds", str(settings), "--fallback", "none",
+                        "--gemini-tier", "paid", "--paid-yes"])
+    err = capsys.readouterr().err
+    assert code == 3 and not spoken and "podcast.engines.gemini.price" in err, err
+    assert not (tmp_path / "o").exists()
+
+
+@pytest.mark.parametrize("tier", [None, "paid"])
+def test_without_a_price_an_unstated_tier_is_told_how_a_free_key_goes_on(tier):
+    th = dict(THRESHOLDS, engines={"gemini": {}})
+    episode = json.loads((ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json").read_text(encoding="utf-8"))
+    args = render.argparse.Namespace(gemini_tier=tier, profile=None, paid_yes=False)
+    with pytest.raises(render.PriceError) as stopped:
+        render.check_price(args, episode, th, 160)
+    assert "podcast.engines.gemini.price" in str(stopped.value)
+    assert ("--gemini-tier free" in str(stopped.value)) is (tier is None)
+
+
+@pytest.mark.parametrize("today,usd", [("2026-12-31", "$0.27"), ("2027-01-01", "$0.54")])
+def test_the_price_line_follows_the_date(monkeypatch, today, usd):
+    class Day(render.datetime.date):
+        @classmethod
+        def today(cls):
+            return cls.fromisoformat(today)
+
+    monkeypatch.setattr(render.datetime, "date", Day)
+    episode = {"segments": [{"turns": [{"text": "w " * (160 * 20)}]}]}  # 20 minutes at 160 words a minute
+    assert usd in render.price_line(episode, THRESHOLDS, 160)
+
+
+NOT_FINITE = [float("nan"), float("inf"), float("-inf"), "NaN", "Infinity", 10 ** 400]
+
+
+def _settings_with(tmp_path, keys, value):
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    node = data["podcast"]
+    for key in keys[:-1]:
+        node = node[key]
+    node[keys[-1]] = value
+    path = tmp_path / "thresholds.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("value", NOT_FINITE)
+@pytest.mark.parametrize("keys", [
+    ("loudness", "I"), ("loudness", "maxEncodes"), ("pauseMs", "segment"), ("sampleRate",), ("geminiChunkMinutes",),
+    ("timeouts", "geminiSeconds"), ("wpm", "gemini", "en"), ("engines", "gemini", "retries"),
+    ("engines", "edge", "retrySeconds"), ("engines", "kokoro", "speed"), ("lengthTolerance",),
+])
+def test_a_setting_that_is_not_finite_is_refused_before_anything_is_read_from_it(tmp_path, keys, value):
+    with pytest.raises(render.RenderError, match="could not read the podcast settings"):
+        render.load_thresholds(str(_settings_with(tmp_path, keys, value)))
+
+
+@pytest.mark.parametrize("value", NOT_FINITE)
+def test_a_price_that_is_not_finite_sends_nothing(tmp_path, monkeypatch, capsys, value):
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    spoken = []
+    monkeypatch.setattr(backends.gemini.Backend, "render_chunk", lambda *a, **k: spoken.append(1))
+    monkeypatch.setattr(render.assemble, "require_ffmpeg", lambda: None)
+    monkeypatch.setattr(render.datetime, "date", type("Day", (render.datetime.date,), {
+        "today": classmethod(lambda cls: cls(2026, 12, 1))}))
+    settings = _settings_with(tmp_path, ("engines", "gemini", "price", "usdPer20Minutes"), value)
+    code = render.main([str(ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json"), "--out",
+                        str(tmp_path / "o"), "--thresholds", str(settings), "--fallback", "none",
+                        "--gemini-tier", "paid", "--paid-yes"])
+    err = capsys.readouterr().err
+    assert code == 3 and not spoken and "podcast.engines.gemini.price.usdPer20Minutes" in err, err
+    assert not (tmp_path / "o").exists()
+
+
+# ---------------------------------------------------------------- one allowed range for every number
+
+def _numbers(node, prefix=""):
+    for key, value in node.items():
+        if isinstance(value, dict):
+            yield from _numbers(value, prefix + key + ".")
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            yield prefix + key
+
+
+PRICE_ROWS = ["engines.gemini.price.usdPer20Minutes", "engines.gemini.price.usdPer20MinutesAfter"]
+MISSING = object()
+
+
+def test_every_number_in_the_bundled_settings_has_an_allowed_range():
+    assert sorted(_numbers(THRESHOLDS)) == sorted(render.SETTING_RANGES)
+
+
+def _wrong_values(name):
+    kind, low, high = render.SETTING_RANGES[name]
+    values = ["many", "1", True, None, float("nan"), MISSING, -1000]
+    if low == render.ABOVE_ZERO:
+        values.append(0)
+    if high is not None:
+        values.append(high + 1)
+    if kind is int:
+        values.append(max(low, 1) + 0.5)
+    return values
+
+
+def _changed(tmp_path, name, value):
+    data = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="utf-8"))
+    node = data["podcast"]
+    keys = name.split(".")
+    for key in keys[:-1]:
+        node = node[key]
+    if value is MISSING:
+        del node[keys[-1]]
+    else:
+        node[keys[-1]] = value
+    path = tmp_path / "thresholds.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.parametrize("name", sorted(set(_numbers(THRESHOLDS)) - set(PRICE_ROWS)))
+def test_a_number_outside_its_range_is_refused_by_its_key(tmp_path, name):
+    for value in _wrong_values(name):
+        path = _changed(tmp_path, name, value)
+        # loudness and timeouts have bundled values; a number this render may not read can be left out
+        if value is MISSING and name not in render.ALWAYS_READ + ("geminiChunkMinutes",):
+            render.load_thresholds(path)
+            continue
+        with pytest.raises(render.RenderError) as stopped:
+            render.load_thresholds(path)
+        said = str(stopped.value)
+        assert "could not read the podcast settings" in said and "podcast.%s " % name in said, (value, said)
+
+
+@pytest.mark.parametrize("name", sorted(set(_numbers(THRESHOLDS))))
+def test_the_ends_of_a_range_are_accepted(tmp_path, name):
+    _kind, low, high = render.SETTING_RANGES[name]
+    for value in (0.001 if low == render.ABOVE_ZERO else low, high):
+        if value is not None:
+            render.load_thresholds(_changed(tmp_path, name, value))
+
+
+@pytest.mark.parametrize("name", PRICE_ROWS)
+def test_a_price_outside_its_range_stops_a_paid_render_with_exit_3(tmp_path, monkeypatch, capsys, name):
+    monkeypatch.setenv("GOOGLE_API_KEY", KEY)
+    spoken = []
+    monkeypatch.setattr(backends.gemini.Backend, "render_chunk", lambda *a, **k: spoken.append(1))
+    monkeypatch.setattr(render.assemble, "require_ffmpeg", lambda: None)
+    day = (2027, 1, 1) if name.endswith("After") else (2026, 12, 1)
+    monkeypatch.setattr(render.datetime, "date", type("Day", (render.datetime.date,), {
+        "today": classmethod(lambda cls: cls(*day))}))
+    for value in _wrong_values(name):
+        code = render.main([str(ROOT / "tests" / "fixtures" / "podcast" / "episode-en.json"), "--out",
+                            str(tmp_path / "o"), "--thresholds", _changed(tmp_path, name, value),
+                            "--fallback", "none", "--gemini-tier", "paid", "--paid-yes"])
+        err = capsys.readouterr().err
+        assert code == 3 and not spoken and "podcast." + name in err, (value, err)
+    assert not (tmp_path / "o").exists()

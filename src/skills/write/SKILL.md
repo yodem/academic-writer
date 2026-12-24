@@ -1,6 +1,6 @@
 ---
 name: write
-description: "One entry point for the article workflow, run one phase at a time. Use when the author wants to brainstorm a research question, write a new article from scratch, edit a drafted article or one section of it, fold Word comments and tracked changes back in, proofread a finished article, score it before submission, check a claim against their sources, prepare a talk, abstract or chapter proposal, make a podcast or audio episode from their sources, or see the progress of a running article."
+description: "One entry point for the article workflow, run one phase at a time. Use when the author wants to brainstorm a research question, write a new article from scratch, edit a drafted article or one section of it, fold Word comments and tracked changes back in, proofread a finished article, score it before submission, check a claim against their sources, prepare a talk, abstract or chapter proposal, make a podcast or audio episode from their sources, or see the progress of a running article, or when the author asks for help with an assignment, quiz or exam."
 user-invocable: true
 argument-hint: "<phase> [args]"
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, Agent, Workflow, AskUserQuestion, mcp__notebooklm-mcp__notebook_create, mcp__notebooklm-mcp__source_add, mcp__notebooklm-mcp__studio_create, mcp__notebooklm-mcp__studio_status, mcp__notebooklm-mcp__download_artifact]
@@ -45,6 +45,10 @@ When a phase shows a shell command, replace those four names with the values abo
 3. The arguments are a single bare word that is not in the table: print the table and stop.
 4. Anything else is a request in the author's words, whose first word is not a phase: infer the phase from the request. If two phases fit, ask the author which one. Do not guess.
 5. Read exactly one file, `${CLAUDE_SKILL_DIR}/phases/<phase>.md`, and follow it as if it were this skill's body. The one exception: when that phase names a sibling phase file of this router to continue with, read that file too, only at that point. A phase file is read as plain text, so the `${...}` variables inside it are not filled in for you: use the values under "Resolved paths" below.
+
+## Course assignments
+
+When the work is for a course (an assignment, a seminar paper, any graded work), do "Before any help with an assignment" in `${CLAUDE_PLUGIN_ROOT}/skills/courses/SKILL.md` before any phase, and pass the line it gives to every subagent. Without `draft` in the allowed actions, write no text for that work.
 
 ## Forked phases
 

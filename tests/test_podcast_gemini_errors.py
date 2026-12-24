@@ -236,7 +236,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(assemble, "require_ffmpeg", lambda: None)
     spoken = []
 
-    def fake_assemble(rendered, episode, th, out_mp3):
+    def fake_assemble(rendered, episode, th, out_mp3, headroom_db=None):
         spoken.extend(rendered)
         out_mp3.write_bytes(b"")  # the renderer publishes the file it is given
         return {"chapters": [], "seconds": 1.0, "peakDbtp": None, "lufs": None, "encodes": 1, "warnings": []}
@@ -254,7 +254,7 @@ def world(tmp_path, monkeypatch):
         def run(self, error, fallback="kokoro"):
             monkeypatch.setenv("GEMINI_STUB_ERROR", json.dumps(error))
             return render.main([str(tmp_path / "ep.json"), "--backend", "gemini", "--fallback", fallback,
-                                "--out", str(tmp_path / "o")])
+                                "--out", str(tmp_path / "o"), "--gemini-tier", "free"])
 
         def count(self, name="calls"):
             path = tmp_path / name

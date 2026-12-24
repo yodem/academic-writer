@@ -219,6 +219,10 @@ def _set(args: argparse.Namespace) -> int:
     hour, minute = int(match.group(1)), int(match.group(2))
     darwin = args.platform == "darwin"
     path, data, disabled = find_plist(_agents_dir(args), args.label) if darwin else (None, None, False)
+    if darwin and hour == RETRY_HOUR and (_agents_dir(args) / (RETRY_LABEL + ".plist")).is_file():
+        print("error: the morning retry is on and runs at %02d:00, so it could hold the lock and that night would be lost. "
+              "Pick another hour, or turn it off first (`nightly retry off`)." % RETRY_HOUR, file=sys.stderr)
+        return 2
     script, problem = _resolve_script(args, data)
     if problem:
         print(problem, file=sys.stderr)
@@ -226,6 +230,9 @@ def _set(args: argparse.Namespace) -> int:
     if not darwin:
         print("Not macOS: no schedule was written. Add this line to your crontab (crontab -e):")
         print("%d %d * * * bash %s" % (minute, hour, shlex.quote(str(script))))
+        if hour == RETRY_HOUR:
+            print("Warning: if your crontab has the `%s` line, it runs at %02d:00 too and this night can be lost. "
+                  "Pick another hour or remove that line." % (RETRY_FLAG, RETRY_HOUR))
         return 0
     agents = _agents_dir(args)
     label = args.label or (_label_of(path, data) if path else DEFAULT_LABEL)
@@ -380,7 +387,15 @@ def _retry(args: argparse.Namespace) -> int:
         print("Morning retry: %s" % ("on (%s)" % target if target.is_file() else "off"))
         return 0
     if args.platform != "darwin":
-        print("Not macOS: add `%d * * *` with `bash courses-daily.sh %s` to your crontab yourself." % (RETRY_HOUR, RETRY_FLAG))
+        if args.retry_action == "off":
+            print("Not macOS: remove the `courses-daily.sh %s` line from your crontab (crontab -e)." % RETRY_FLAG)
+            return 0
+        script, problem = _resolve_script(args, None)
+        if problem:
+            print(problem, file=sys.stderr)
+            return 2
+        print("Not macOS: no schedule was written. Add this line to your crontab (crontab -e):")
+        print("0 %d * * * bash %s %s" % (RETRY_HOUR, shlex.quote(str(script)), RETRY_FLAG))
         return 0
     service = "%s/%s" % (_domain(), RETRY_LABEL)
     if args.retry_action == "off":
@@ -391,7 +406,13 @@ def _retry(args: argparse.Namespace) -> int:
             target.unlink()
         print("Morning retry off.")
         return 0
-    _, nightly_data, _ = find_plist(agents, None)
+    _, nightly_data, nightly_off = find_plist(agents, None)
+    nightly_time = None if nightly_off else _time_of(nightly_data or {})
+    if nightly_time and int(nightly_time[:2]) == RETRY_HOUR:
+        print("error: the nightly run is set to %s and the retry runs at %02d:00, so the retry could hold the lock and "
+              "that night would be lost. Move the nightly first (`nightly set --time HH:MM`)." % (nightly_time, RETRY_HOUR),
+              file=sys.stderr)
+        return 2
     script, problem = _resolve_script(args, nightly_data)
     if problem:
         print(problem, file=sys.stderr)
