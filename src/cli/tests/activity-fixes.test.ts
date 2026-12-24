@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -61,6 +61,16 @@ test('flow step lists agree between aw, the pane model and the dashboard reader'
   assert.deepEqual(Object.keys(FLOW_STEPS).sort(), ['book', 'edit', 'edit-section', 'proofread', 'review', 'revise', 'write']);
   assert.deepEqual(MOD_FLOW_STEPS, FLOW_STEPS);
   assert.deepEqual(fromPython, FLOW_STEPS);
+});
+
+test('the dashboard has a Hebrew word for every flow and every step', () => {
+  const page = readFileSync(join(process.cwd(), '..', 'scripts', 'courses', 'dashboard', 'views', 'core.js'), 'utf8');
+  const body = page.slice(page.indexOf('const FLOW = '), page.indexOf('const flowWord'));
+  const { FLOW, STEP } = new Function(`${body} return { FLOW, STEP };`)() as { FLOW: Record<string, string>; STEP: Record<string, Record<string, string>> };
+  for (const [flow, steps] of Object.entries(FLOW_STEPS)) {
+    assert.match(FLOW[flow] ?? '', /[א-ת]/u, flow);
+    for (const step of steps) assert.match(STEP[flow]?.[step] ?? '', /[א-ת]/u, `${flow}.${step}`);
+  }
 });
 
 test('aw draft --flow edit emits only steps its flow lists', async () => {
