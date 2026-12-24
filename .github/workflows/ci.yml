@@ -39,6 +39,7 @@ permissions:
 jobs:
   # One entry point: lint, types, tests and build all live in scripts/verify.sh (phase 1 of the repo factory).
   gates:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
 
     steps:
@@ -59,6 +60,7 @@ jobs:
 
   # A new push or edit voids the maintainer's exemption label; it must be re-applied after the latest push.
   test-integrity-label:
+    timeout-minutes: 15
     name: test-integrity-label
     if: github.event_name == 'pull_request' && contains(fromJSON('["synchronize","reopened","edited"]'), github.event.action)
     runs-on: ubuntu-latest
@@ -86,6 +88,7 @@ jobs:
 
   # Listing runs the PR's own test code, so it gets a read-only token, no PR text and no secrets.
   test-integrity-list:
+    timeout-minutes: 15
     name: test-integrity-list
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -140,6 +143,7 @@ jobs:
   # The judge never executes head-tree code, except in the BOOTSTRAP case (base has no gate yet; the PR's core
   # and config run, a documented trust exception reviewed by hand).
   test-integrity:
+    timeout-minutes: 15
     name: test-integrity
     needs: [test-integrity-label, test-integrity-list]
     if: always() && github.event_name == 'pull_request'
@@ -217,6 +221,7 @@ jobs:
   # The scripts run on Python 3.9 for researchers on older Macs: the courses scripts, the home folder
   # and migration, the activity reader and the setup checks must not use newer syntax or stdlib.
   py39:
+    timeout-minutes: 15
     # ubuntu-latest became 26.04 (2026-10-19), which no longer offers Python 3.9 in setup-python
     runs-on: ubuntu-24.04
 
@@ -238,6 +243,7 @@ jobs:
 
   # Dashboard end to end, Chromium and Firefox, against the fixture servers in tests/e2e/dashboard.
   e2e:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
 
     steps:
@@ -273,6 +279,7 @@ jobs:
   # on Windows when Git for Windows is installed; https://code.claude.com/docs/en/hooks). Checks the Python
   # resolver, the setup checks, and the hook guard on a machine where Node.js is not on PATH.
   windows:
+    timeout-minutes: 15
     runs-on: windows-latest
 
     defaults:
