@@ -63,6 +63,10 @@ FIX_LINES = {
                       "Run /academic-writer:setup, or in Terminal: python3 " + PIP_ADDONS),
     "hspell": ("hspell has no Windows installer; work without it, or use WSL (wsl --install, then sudo apt install hspell).",
                "In Terminal run: brew install hspell."),
+    "pandoc": ("Only needed to make a Word file from Markdown. Open PowerShell and run: winget install --id JohnMacFarlane.Pandoc -e. "
+               "Then restart Claude Code.",
+               "Only needed to make a Word file from Markdown. In Terminal run: brew install pandoc "
+               "(or download it from https://pandoc.org/installing.html). Then restart Claude Code."),
     "gemini-key": ("Run /academic-writer:setup: it shows where to get a free key (aistudio.google.com/apikey) and "
                    "where to paste it (/plugin, Configure, google_api_key), never in the chat.",
                    "Run /academic-writer:setup: it shows where to get a free key (aistudio.google.com/apikey) and "
@@ -434,6 +438,8 @@ def run_checks(env: Mapping[str, str], which: Callable[[str], Optional[str]] = s
         _tool("hspell", "בדיקת איות בעברית", "hspell", which, not hebrew,
               "בודק האיות העברי לא מותקן, והוא נדרש לכתיבה בעברית" if hebrew
               else "בודק האיות העברי לא מותקן (נחוץ רק לכתיבה בעברית)", SETUP_FIX),
+        _tool("pandoc", "pandoc (ממיר ל-Word)", "pandoc", which, True,
+              "pandoc לא מותקן. הוא נחוץ רק כדי להכין קובץ Word מקובץ Markdown, לביקורת ולהגהה", SETUP_FIX),
         _check("gemini-key", "מפתח Gemini", key_present, optional=True,
                found="קיים" if key_present else None,
                reason_he=None if key_present else "לא הוגדר מפתח",
