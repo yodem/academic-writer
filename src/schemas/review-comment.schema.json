@@ -184,8 +184,27 @@
           "type": "integer",
           "minimum": 1,
           "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only when the place is in another Word file (another chapter of a book): its path relative to the project folder, with forward slashes. `add` then needs --paragraphs-for <file>=<dump>."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Filled in by the store."
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Filled in by the store."
+        },
+        "textHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Filled in by the store: textHash of the paragraph of this place."
         }
-      }
+      },
+      "description": "A second passage. A reviewer gives part, p, quote and, when needed, occurrence and file."
     },
     "edit": {
       "type": "object",
@@ -649,6 +668,10 @@
           "type": "string",
           "pattern": "^([0-9a-f]{64})?$",
           "description": "sha256 of the paragraph text (UTF-8, NFC) the comment was made on; empty when p is null."
+        },
+        "secondQuote": {
+          "$ref": "#/$defs/place",
+          "description": "Where the second passage sits now."
         }
       }
     },
@@ -925,7 +948,7 @@
               ]
             }
           },
-          "description": "Where the comment sits in changed text; null means it was not found and is orphaned."
+          "description": "Where the comment sits in changed text; null means that it, or its second passage, was not found, so it is orphaned."
         },
         {
           "type": "object",
@@ -968,9 +991,14 @@
             "reason": {
               "type": "string",
               "description": "One plain line, never article text."
+            },
+            "chapter": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Chapter id, when one Word file holds a whole book."
             }
           },
-          "description": "One reviewer's run. A reviewer whose last state is not finished is unfinished."
+          "description": "One reviewer's run, per chapter when there is one. A reviewer whose last state is not finished is unfinished."
         }
       ]
     },
