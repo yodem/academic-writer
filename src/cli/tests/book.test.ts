@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { bookAt, chaptersIn, look, onlyOurs, type BookAt } from '../src/book-chapters.ts';
@@ -580,4 +580,306 @@ test('a chapter whose latest copy is gone stops the book, and nothing is read fr
   assert.throws(() => list(b), /1-פרק\.review-1\.docx, and it is not there\. Put it back/u);
   assert.throws(() => start(b, 'language'), /it is not there/u);
   assert.deepEqual(readFileSync(events), before);
+});
+
+// ---------------------------------------------------------------- what the author does to the files in the middle of a round
+
+let marks = 0;
+/** The author, at work in Word: comments on words of the file, or answers the threads whose text holds `under`. Gives back what was written. */
+function writes(path: string, what: { on?: string; under?: string }): string {
+  const mine = `דבר המחברת ${marks += 1}.`; const list = `${path}.list`; const out = `${path}.out.docx`;
+  const base = { author: 'Dana', id: `c-${String(marks).padStart(12, '0')}` };
+  const read = JSON.parse(spawnSync('python3', [join(repo, 'src', 'scripts', 'docx_review.py'), 'read', path], { encoding: 'utf8' }).stdout) as { threads: { wordId: string; body: string }[] };
+  const thread = what.under === undefined ? undefined : read.threads.find((one) => one.body.includes(what.under!))!;
+  const row = what.on === undefined ? undefined : dumpArticle(path).find((one) => one.part === 'body' && one.text.includes(what.on!))!;
+  writeFileSync(list, JSON.stringify({ v: 1, suggestions: [], resolved: [], comments: row ? [{ ...base, part: 'body', p: row.p, quote: what.on, occurrence: 1, body: mine }] : [], replies: thread ? [{ ...base, wordId: thread.wordId, body: mine }] : [] }));
+  const done = spawnSync('python3', [join(repo, 'src', 'scripts', 'docx_review.py'), 'apply', path, list, out], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  rmSync(path); renameSync(out, path); rmSync(list);
+  return mine;
+}
+/** Every sentence the author wrote that a store of these chapters knows. */
+const saidIn = (b: Book): string[] => [...new Set(prepareBookFiles(b).flatMap((word) => commentsOf(b, word)).flatMap((c) => [c.body, ...c.replies.map((reply) => reply.body)]))];
+const prepareBookFiles = (b: Book): string[] => list(b).chapters.map((chapter) => chapter.word);
+function renameChapter(b: Book, from: string, to: string): void {
+  const folder = join(b.root, 'book');
+  for (const name of readdirSync(folder).filter((one) => one.startsWith(`${from}.`))) renameSync(join(folder, name), join(folder, `${to}${name.slice(from.length)}`));
+}
+const onGate = (agent: Agent, rows: Paragraph[]): unknown => agent.reviewer === 'hebrew' && rows.some((row) => row.text.includes('סמל של גבול')) ? [{ reviewer: 'hebrew', kind: 'problem', category: 'wording', severity: 'medium', ...place(rows, 'סמל של גבול'), body: 'הערה על השער', replacement: 'סמלו של גבול' }] : undefined;
+const ACCEPT = `x = re.sub(r'<w:del [^>]*>.*?</w:del>', '', x, flags=re.S)
+x = re.sub(r'</?w:ins\\b[^>]*>', '', x)`;
+
+for (const how of ['moved to the end', 'swapped with another chapter', 'only the review copy', 'without the round in its name', 'renamed in its place', 'renamed and rewritten'] as const) test(`a review copy the author worked in and then renamed (${how}): every comment, answer and decision in it is read`, { skip }, () => {
+  const b = book('folder'); list(b); start(b, 'language');
+  finish(b, { reviewer: onGate });
+  const folder = join(b.root, 'book'); const copy = join(folder, '1-פרק.review-1.docx');
+  const said = [writes(copy, { under: 'הערה על השער' }), writes(copy, { on: 'מי נעל' })];
+  inWord(copy, ACCEPT);
+  if (how === 'renamed and rewritten') inWord(copy, `x = x.replace('השער הנעול', 'כותרת אחרת').replace('בני העיר', 'בני הכפר')`);
+  let now = '20-פרק';
+  if (how === 'swapped with another chapter') { now = '2-פרק'; renameChapter(b, '1-פרק', 'x'); renameChapter(b, '2-פרק', '1-פרק'); renameChapter(b, 'x', now); }
+  else if (how === 'only the review copy') renameSync(copy, join(folder, `${now}.review-1.docx`));
+  else if (how === 'without the round in its name') { rmSync(join(folder, '1-פרק.md')); rmSync(join(folder, '1-פרק.docx')); renameSync(copy, join(folder, `${now}.docx`)); }
+  else { if (how === 'renamed in its place') now = '1-שער'; renameChapter(b, '1-פרק', now); }
+  start(b, 'substance');
+  const comments = commentsOf(b, `book/${now}.docx`);
+  const ours = comments.find((c) => c.body.startsWith('הערה על השער'))!;
+  assert.equal(ours.reviewer, 'hebrew', 'the history came along');
+  assert.deepEqual(ours.replies.map((reply) => reply.body), [said[0]]);
+  assert.equal(ours.revisionIds!.length > 0 && loadState(openStore(b.root, join(folder, `${now}.docx`))).decided.has(ours.id), true, 'the suggestion was accepted');
+  assert.ok(comments.some((c) => c.reviewer === 'author' && c.body === said[1]));
+});
+
+test('chapters renamed while agents are out: their answers are collected into the stores that moved along', { skip }, () => {
+  const b = book('folder'); list(b); start(b, 'language');
+  finish(b, { reviewer: onGate });
+  const said = writes(join(b.root, 'book', '1-פרק.review-1.docx'), { on: 'מי נעל' });
+  start(b, 'substance');
+  answerReviewers(next(b));
+  renameChapter(b, '1-פרק', 'x'); renameChapter(b, '2-פרק', '1-פרק'); renameChapter(b, 'x', '2-פרק');
+  collectStep(b.at, {});
+  assert.throws(() => next(b), /added, removed or moved/u);
+  start(b);
+  finish(b);
+  const comments = commentsOf(b, 'book/2-פרק.docx');
+  assert.ok(comments.some((c) => c.reviewer === 'hebrew'));
+  assert.ok(comments.some((c) => c.body === said));
+  assert.deepEqual(commentsOf(b, 'book/1-פרק.docx').filter((c) => c.reviewer === 'author'), []);
+});
+
+test('a renamed folder is a new book, and what the author wrote in the files is read into it', { skip }, () => {
+  const b = book('folder'); list(b); start(b, 'language');
+  finish(b, { reviewer: onGate });
+  const copy = join(b.root, 'book', '1-פרק.review-1.docx');
+  const said = [writes(copy, { under: 'הערה על השער' }), writes(copy, { on: 'מי נעל' })];
+  renameSync(join(b.root, 'book'), join(b.root, 'ספר'));
+  const moved: Book = { at: bookAt(b.root, 'ספר'), root: b.root, given: 'ספר' };
+  list(moved); start(moved); finish(moved);
+  assert.deepEqual(said.filter((one) => !saidIn(moved).includes(one)), []);
+});
+
+/** A copy of a book as it stands, to go on from in another way: preparing one costs most of the time. */
+function copyOf(b: Book): Book {
+  const base = mkdtempSync(join(tmpdir(), 'aw-book-')); const root = join(base, 'proj');
+  cpSync(dirname(b.root), base, { recursive: true });
+  setPathArguments(['--data-dir', join(base, 'data'), '--project-dir', root]);
+  return { at: bookAt(root, b.given), root, given: b.given };
+}
+const made = new Map<string, Book>();
+/** A copy of the book that `make` prepares, which is done once for each name. */
+function prepared(name: string, make: () => Book): Book { const b = made.get(name) ?? make(); made.set(name, b); return copyOf(b); }
+const HOLD = 'של מי הסמל?';
+/** Goes on until the agents of this kind of step are out, or until their answers are collected and a comment of theirs waits for the second reader. */
+function until(b: Book, kind: string, collected: boolean): Step {
+  for (let i = 0; i < 20; i += 1) {
+    const step = next(b);
+    const here = step.step === kind;
+    if (here && !collected) return step;
+    if (step.step === 'chapter') answerReviewers(step, (agent, rows) => here && ['logic', 'hebrew'].includes(agent.reviewer!) ? [{ reviewer: agent.reviewer, kind: 'problem', category: agent.reviewer === 'logic' ? 'undefined-term' : 'wording', severity: 'medium', ...place(rows, 'סמל של'), body: HOLD }] : undefined);
+    else if (step.step === 'notes') answerNotes(step);
+    else save(step.agents![0]!.answer, { summary, comments: [yearRemark(step)] });
+    collectStep(b.at, {});
+    if (here) return step;
+    judge(b);
+  }
+  throw new Error(`no ${kind} step`);
+}
+/** Takes a chapter away as the author can: out of the list, or its file (or its part of the one file) deleted. */
+function takeAway(b: Book, how: string, id: string, title: string): void {
+  const { chapters } = list(b);
+  if (how === 'left out') { confirmBook(b.at, { geminiOnly: false, round: roundOf(b), ids: chapters.filter((one) => one.id !== id).map((one) => one.id) }); return; }
+  if (b.at.kind === 'folder') { const { word } = chapters.find((one) => one.id === id)!; const stem = basename(word).split('.')[0]!; for (const name of readdirSync(dirname(join(b.root, word))).filter((one) => one.startsWith(`${stem}.`))) rmSync(join(dirname(join(b.root, word)), name)); return; }
+  inWord(join(b.root, 'book.docx'), `heads = [m.start() for m in re.finditer(r'<w:p>(?:(?!</w:p>).)*?w:val="Heading1"', x, re.S)] + [x.index('<w:sectPr') if '<w:sectPr' in x else x.index('</w:body>')]
+at = [i for i, start in enumerate(heads[:-1]) if sys.argv[2] in x[start:heads[i + 1]].split('</w:p>')[0]][0]
+x = x[:heads[at]] + x[heads[at + 1]:]`, title);
+}
+const roundOf = (b: Book): 'substance' | 'language' => (JSON.parse(readFileSync(join(b.at.dir, 'book.json'), 'utf8')) as { run: { round: 'substance' | 'language' } }).run.round;
+
+const STEPS = [['chapter', 'substance', false], ['chapter', 'substance', true], ['chapter', 'language', true], ['notes', 'substance', false], ['compare', 'substance', false], ['compare', 'substance', true]] as const;
+for (const kind of ['file', 'folder'] as const) for (const how of ['left out', 'deleted'] as const) for (const [step, round, collected] of STEPS) {
+  if (kind === 'file' && (step === 'notes' || round === 'language')) continue; // the same code as for a folder
+  test(`${kind}: a chapter ${how} while the ${step} step of the ${round} round is ${collected ? 'waiting for the second reader' : 'out'}: the run goes on`, { skip }, () => {
+    const b = prepared(`${kind} ${step} ${round} ${collected}`, () => { const one = prepared(kind, () => { const fresh = book(kind); list(fresh); return fresh; }); start(one, round); until(one, step, collected); return one; });
+    const file = join(b.at.dir, 'book.json'); const at = readFileSync(file, 'utf8');
+    const [id] = (JSON.parse(at) as { run: { current: { ids: string[] } } }).run.current.ids;
+    const title = list(b).chapters.find((one) => one.id === id)!.title;
+    // a book that got stuck in an earlier version has the step on record although the chapter is out
+    takeAway(b, how, id!, title);
+    if (how === 'left out') { const raw = JSON.parse(readFileSync(file, 'utf8')) as { run: object }; writeFileSync(file, JSON.stringify({ ...raw, run: (JSON.parse(at) as { run: object }).run })); }
+    const saved = readFileSync(file, 'utf8');
+    const single = step === 'chapter';
+    for (const command of [() => checkerStep(b.at, {}), () => collectStep(b.at, {}), () => confirmBook(b.at, { geminiOnly: false, round }), ...(how === 'left out' ? [() => next(b)] : [])]) {
+      writeFileSync(file, saved);
+      const said = command() as { dropped?: string };
+      if (single) { assert.match(said.dropped!, /is no longer in the review[\s\S]*finished stays/u); assert.ok(said.dropped!.includes(title)); }
+      else if (step === 'compare' && !collected) assert.match(said.dropped!, /comparison[\s\S]*starts again/u);
+      const { current } = (JSON.parse(readFileSync(file, 'utf8')) as { run: { current?: { ids: string[] } } }).run;
+      // the second reader has no part in the notes, so its command leaves that step alone
+      if (step !== 'notes' || !command.toString().includes('checkerStep')) assert.ok(!current?.ids.includes(id!), 'nothing waits for the chapter any more');
+    }
+    if (how === 'deleted') { writeFileSync(file, saved); assert.throws(() => next(b), /not the ones the author confirmed/u); start(b, round); }
+    const { steps } = finish(b);
+    assert.ok(!steps.includes(`chapter ${title}`));
+    if (kind === 'folder' && how === 'left out' && single && collected) {
+      // what was found is not lost: when the chapter comes back it is read again, judged, and its comments go to Word
+      confirmBook(b.at, { geminiOnly: false, round, ids: list(b).chapters.map((one) => one.id) });
+      assert.ok(finish(b).steps.includes(`chapter ${title}`));
+      const back = commentsOf(b, list(b).chapters.find((one) => one.id === id)!.word).filter((c) => c.body === HOLD);
+      assert.equal(back.length, 1);
+      assert.ok(back[0]!.wordId);
+    }
+  });
+}
+
+test('Gemini: a chapter left out or deleted while it waits is dropped, and the others are read', { skip }, async () => {
+  __setTransport(async () => ({ text: JSON.stringify({ comments: [] }), finishReason: 'STOP', usage: { in: 100, out: 10 } }));
+  for (const how of ['left out', 'deleted'] as const) {
+    const b = book('folder'); const { chapters } = list(b); start(b, 'language', true);
+    assert.equal(next(b).chapter!.title, TITLES[0]);
+    const file = join(b.at.dir, 'book.json'); const at = readFileSync(file, 'utf8');
+    if (how === 'left out') {
+      const raw = JSON.parse(at) as { chapters: { id: string; out?: true }[] };
+      raw.chapters.find((one) => one.id === chapters[0]!.id)!.out = true; writeFileSync(file, JSON.stringify(raw));
+    } else takeAway(b, how, chapters[0]!.id, TITLES[0]!);
+    const { result, stopped } = await geminiChapter(b.at);
+    assert.equal(stopped, false);
+    assert.match((result as { dropped: string }).dropped, /is no longer in the review/u);
+    start(b, 'language', true);
+    const read: string[] = [];
+    for (let step = next(b); step.step !== 'done'; step = next(b)) { read.push(step.chapter!.title); await geminiChapter(b.at); }
+    assert.deepEqual(read, [TITLES[1], TITLES[2]]);
+  }
+});
+
+test('a chapter that was finished and then left out still gets its comments into Word', { skip }, () => {
+  const b = book('folder'); const ids = list(b).chapters.map((one) => one.id); start(b);
+  until(b, 'chapter', true); judge(b);
+  confirmBook(b.at, { geminiOnly: false, ids: ids.slice(1) });
+  const { message } = finish(b);
+  assert.match(xml(join(b.root, 'book', '1-פרק.review-1.docx')), /של מי הסמל/u);
+  assert.match(message, /1-פרק\.review-1\.docx/u);
+});
+
+test('files that appear or change places while agents are out are still for the author to confirm after their answers are collected', { skip }, () => {
+  const b = book('folder'); list(b); start(b);
+  const step = next(b);
+  writeFileSync(join(b.root, 'book', '3-פרק.md'), '# פרק חדש\n\nטקסט חדש.\n', 'utf8');
+  answerReviewers(step); collectStep(b.at, {});
+  assert.equal(list(b).chapters.find((chapter) => chapter.isNew)?.title, 'פרק חדש');
+  assert.throws(() => next(b), /not the ones the author confirmed/u);
+});
+
+test('a command that was stopped while chapters changed places loses no store', { skip }, () => {
+  const b = book('folder'); list(b); start(b, 'language');
+  finish(b, { reviewer: onGate });
+  const said = writes(join(b.root, 'book', '1-פרק.review-1.docx'), { under: 'הערה על השער' });
+  renameChapter(b, '1-פרק', 'x'); renameChapter(b, '2-פרק', '1-פרק'); renameChapter(b, 'x', '2-פרק');
+  // as it is right after the first store was put aside
+  const { id } = (JSON.parse(readFileSync(join(b.at.dir, 'book.json'), 'utf8')) as { chapters: { id: string }[] }).chapters[0]!;
+  mkdirSync(join(b.at.dir, 'moving'));
+  renameSync(openStore(b.root, join(b.root, 'book', '1-פרק.docx')).folder, join(b.at.dir, 'moving', id));
+  list(b);
+  assert.deepEqual(commentsOf(b, 'book/2-פרק.docx').map((c) => [c.reviewer, c.replies.map((reply) => reply.body)]), [['hebrew', [said]]]);
+  assert.deepEqual(commentsOf(b, 'book/1-פרק.docx'), []);
+  assert.deepEqual(readdirSync(join(b.at.dir, 'moving')), []);
+});
+
+// ---------------------------------------------------------------- a random walk
+
+/** Numbers that are the same in every run with this seed. */
+function dice(seed: number): (sides: number) => number {
+  let state = seed;
+  return (sides) => { state = (state + 0x6d2b79f5) | 0; let t = Math.imul(state ^ (state >>> 15), 1 | state); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) % sides; };
+}
+/** An author who does things to the book in any order, at any moment of the run. `log` says what was done, for a failure to be read. */
+function walk(kind: 'file' | 'folder', seed: number, moves: number): void {
+  const b = prepared(kind, () => { const fresh = book(kind); list(fresh); return fresh; });
+  const roll = dice(seed); const pick = <T>(all: T[]): T => all[roll(all.length)]!;
+  const folder = kind === 'file' ? b.root : join(b.root, 'book'); const drawer = join(b.root, '..', 'drawer'); mkdirSync(drawer);
+  const log: string[] = []; const round = pick(['substance', 'language'] as const);
+  /** What the author wrote, and the words of the chapter it was written in. */
+  const said: { text: string; where: string }[] = [];
+  let out: Step | undefined; let names = 20;
+  const stems = (from = folder): string[] => [...new Set(readdirSync(from).filter((name) => /\.(docx|md)$/u.test(name)).map((name) => name.split('.')[0]!))];
+  const latest = (stem: string): string => join(folder, readdirSync(folder).filter((name) => name.startsWith(`${stem}.`) && name.endsWith('.docx')).sort().reverse().sort((x, y) => Number(/review-(\d+)/u.exec(y)?.[1] ?? 0) - Number(/review-(\d+)/u.exec(x)?.[1] ?? 0))[0]!);
+  const PLACES = ['סמל של גבול', 'סמל של כוח', 'מקום מפגש'];
+  const holding = (path: string): string[] => { const rows = dumpArticle(path); return PLACES.filter((words) => rows.some((row) => row.text.includes(words))); };
+  const rename = (stem: string, to: string, from = folder, into = folder): void => { for (const name of readdirSync(from).filter((one) => one.startsWith(`${stem}.`))) renameSync(join(from, name), join(into, `${to}${name.slice(stem.length)}`)); };
+  /** The author sees the list and says yes, to all of it or to a part, and for a folder in any order. */
+  const confirm = (all = false): void => {
+    const { chapters } = list(b);
+    let ids = chapters.filter((one) => all || !one.leftOut).map((one) => one.id);
+    if (!all && roll(3) === 0) ids = chapters.filter(() => roll(3) > 0).map((one) => one.id);
+    if (!all && kind === 'folder' && roll(3) === 0) ids.sort(() => roll(3) - 1);
+    if (!ids.length) ids = chapters.map((one) => one.id);
+    log.push(`confirm ${ids.length} of ${chapters.length}`);
+    confirmBook(b.at, { geminiOnly: false, round, ids });
+    check();
+  };
+  /** Everything the author wrote in the chapters that are there is known, and still waits for an answer. In the middle of a run a file that no command recorded yet is still to be read. */
+  const check = (end = false): void => {
+    const read = (stem: string): boolean => loadState(openStore(b.root, latest(stem))).file !== null;
+    const here = new Set(stems().filter((stem) => end || read(stem)).flatMap((stem) => holding(latest(stem))));
+    const known = stems().flatMap((stem) => commentsOf(b, kind === 'file' ? 'book.docx' : `book/${stem}.docx`));
+    for (const { text, where } of said) if (here.has(where)) assert.ok(known.some((c) => c.status === 'open' && (c.body === text || c.replies.some((reply) => reply.body === text))), `lost: ${text}`);
+  };
+  /** What a command may refuse, always with what to do next. */
+  const may = (work: () => void): void => { try { work(); } catch (error) { if (!/not the ones the author confirmed|no agents are out/u.test(String(error))) throw error; log.push(`refused: ${String(error).slice(12, 60)}`); } };
+  const answer = (step: Step): void => {
+    // a file that changed its name took the texts of its agents along: they find nothing to read, and do not answer
+    if (step.agents!.some((agent) => [...agent.prompt.matchAll(/: (\/.+)$/gmu)].some((path) => !existsSync(path[1]!)))) { log.push('no answer'); return; }
+    if (step.step === 'chapter') answerReviewers(step, (agent, rows) => { const row = rows.find((one) => one.part === 'body' && PLACES.some((words) => one.text.includes(words))); return row && ['logic', 'hebrew'].includes(agent.reviewer!) ? [{ reviewer: agent.reviewer, kind: 'problem', category: agent.reviewer === 'logic' ? 'undefined-term' : 'wording', severity: 'medium', ...place(rows, PLACES.find((words) => row.text.includes(words))!), body: HOLD }] : undefined; });
+    else if (step.step === 'notes') answerNotes(step);
+    else if (step.step === 'compare') { const titles = told(step).chapters.map((one) => one.title); save(step.agents![0]!.answer, { summary, comments: titles.indexOf(TITLES[0]!) >= 0 && titles.indexOf(TITLES[2]!) > titles.indexOf(TITLES[0]!) ? [yearRemark(step)] : [] }); }
+  };
+  /** A name nobody has now: a new one, or one that a chapter had before. */
+  const free = (): string => { const before = ['1-פרק', '2-פרק', '10-פרק'].filter((name) => !stems().includes(name)); return before.length && roll(2) ? pick(before) : `${names += 1}-פרק`; };
+  const actions: Record<string, () => void> = {
+    next: () => may(() => { out = next(b); if (out.step === 'done') { out = undefined; start(b, round); } }),
+    answer: () => { if (out?.agents) may(() => { answer(out!); collectStep(b.at, {}); out = undefined; }); },
+    judge: () => may(() => judge(b)),
+    confirm: () => confirm(),
+    comment: () => { const path = latest(pick(stems())); const words = holding(path); if (words.length) { const where = pick(words); said.push({ text: writes(path, { on: where }), where }); } },
+    reply: () => { const path = latest(pick(stems())); const words = holding(path); if (words.length && xml(path).includes(HOLD)) said.push({ text: writes(path, { under: HOLD }), where: kind === 'file' ? pick(words) : words[0]! }); },
+    edit: () => inWord(latest(pick(stems())), `x = re.sub(r'(נבנה|נמצא|בנוי)', lambda m: {'נבנה': 'בנוי', 'בנוי': 'נבנה', 'נמצא': 'מצוי'}[m.group(1)], x, count=1)`),
+    ...(kind === 'file' ? {} : {
+      rename: () => rename(pick(stems()), free()),
+      swap: () => { const [x, y] = [pick(stems()), pick(stems())]; if (x !== y) { rename(x!, 'x'); rename(y!, x!); rename('x', y!); } },
+      delete: () => { if (stems().length > 1) { const stem = pick(stems()); rename(stem, `${names += 1}-פרק`, folder, drawer); } },
+      'bring back': () => { const stem = stems(drawer)[0]; if (stem) rename(stem, roll(4) ? free() : stem, drawer, folder); },
+    }),
+  };
+  try {
+    confirm(true);
+    for (let i = 0; i < moves; i += 1) { const name = pick([...Object.keys(actions), 'next', 'answer', 'judge']); log.push(name); actions[name]!(); }
+    for (const stem of stems(drawer)) rename(stem, free(), drawer, folder);
+    log.push('to the end');
+    confirm(true);
+    assert.equal(finish(b).steps.at(-1), 'done');
+    check(true);
+  } catch (error) { throw new Error(`${kind}, seed ${seed}: ${log.join(', ')}\n${error instanceof Error ? error.stack : String(error)}`); }
+  rmSync(dirname(b.root), { recursive: true, force: true });
+}
+// more of them, from another place: AW_BOOK_WALKS=50 AW_BOOK_SEED=1000
+const walks = Number(process.env.AW_BOOK_WALKS ?? 2); const seed = Number(process.env.AW_BOOK_SEED ?? 1);
+for (const kind of ['folder', 'file'] as const) test(`${kind}: whatever the author does, and whenever, the run ends and no comment of theirs is lost`, { skip }, () => {
+  for (let i = 0; i < walks; i += 1) walk(kind, seed + i, 14);
+});
+
+test('a chapter that was taken away, with another one given its name, comes back with its own comments', { skip }, () => {
+  const b = book('folder'); list(b); start(b, 'language');
+  finish(b, { reviewer: onGate });
+  const folder = join(b.root, 'book'); const away = join(b.root, 'away'); mkdirSync(away);
+  const said = writes(join(folder, '1-פרק.review-1.docx'), { under: 'הערה על השער' });
+  const mine = readdirSync(folder).filter((name) => name.startsWith('1-'));
+  for (const name of mine) renameSync(join(folder, name), join(away, name));
+  start(b, 'language');
+  writeFileSync(join(folder, '1-פרק.md'), '# פרק חדש\n\nטקסט חדש.\n', 'utf8');
+  assert.equal(list(b).chapters.find((one) => one.title === 'פרק חדש')!.isNew, true, 'a new text under an old name is a new chapter');
+  start(b, 'language'); finish(b);
+  for (const name of mine) renameSync(join(away, name), join(folder, name.replace('1-', '30-')));
+  assert.equal(list(b).chapters.find((one) => one.title === TITLES[0])!.isNew, true, 'it is confirmed again');
+  start(b, 'language');
+  assert.deepEqual(finish(b).steps, ['done'], 'what was read stays read');
+  assert.deepEqual(commentsOf(b, 'book/30-פרק.docx').map((c) => [c.reviewer, c.replies.map((reply) => reply.body)]), [['hebrew', [said]]]);
 });

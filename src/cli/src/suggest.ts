@@ -8,7 +8,7 @@
 // Article and comment text is the author's data: it goes to files and the result, never to activity events.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { addComments, importRead, knownForRead, loadState, markApplied, markFile, openStore, reviewFolder, shapeProblems, splitName, textsOf, writable, type NewComment, type Paragraph, type ReadResult, type Store, type StoredComment } from './comments.ts';
+import { addComments, importRead, knownForRead, loadState, markApplied, openStore, reviewFolder, shapeProblems, splitName, textsOf, writable, type NewComment, type Paragraph, type ReadResult, type Store, type StoredComment } from './comments.ts';
 import { inProject, projectDir } from './paths.ts';
 import { runScript } from './python.ts';
 import { dumpArticle, parseAnswer, settleWord, wordOwnerFile, type Take, type WordChoice } from './review-run.ts';
@@ -156,6 +156,14 @@ export function wordFileOf(store: Store): string | null {
   return existsSync(own) ? own : null;
 }
 
+/** Takes over what the author did in the Word file, which is the current one from here on. */
+function readBack(store: Store, word: string, paragraphs: Paragraph[]): void {
+  const known = join(store.folder, 'known.json');
+  writeJson(known, knownForRead(loadState(store)));
+  const read = python('docx_review.py', ['read', word, '--known', known]);
+  if (read.status !== 0) throw fail(read.stderr.trim() || `${basename(word)} could not be read`);
+  importRead(store, JSON.parse(read.stdout) as ReadResult, textsOf(paragraphs), word);
+}
 type Open = { word: string; paragraphs: Paragraph[]; marks: Map<number, number[]>; notes: Map<number, (string | null)[]> };
 /** The Word file as it is now; what the author did in it goes into the store first. */
 function openWord(store: Store): Open {
@@ -165,13 +173,7 @@ function openWord(store: Store): Open {
   if (wordOwnerFile(word)) throw fail(`the file "${basename(word)}" is open in Word. Save it, close it and run this again.`);
   const paragraphs = dumpArticle(word);
   const state = loadState(store);
-  if (state.file || state.comments.size) {
-    const known = join(store.folder, 'known.json');
-    writeJson(known, knownForRead(state));
-    const read = python('docx_review.py', ['read', word, '--known', known]);
-    if (read.status !== 0) throw fail(read.stderr.trim() || `${basename(word)} could not be read`);
-    importRead(store, JSON.parse(read.stdout) as ReadResult, textsOf(paragraphs), word);
-  }
+  if (state.file || state.comments.size) readBack(store, word, paragraphs);
   const marks = python('docx_marks.py', [word]);
   if (marks.status !== 0) throw fail(marks.stderr.trim() || `${basename(word)} could not be read`);
   const rows = jsonLines<{ p: number; marks: number[]; notes: (string | null)[] }>(marks.stdout);
@@ -230,8 +232,8 @@ function write(store: Store, open: Open, batch: Batch, asked = false): Written {
   if (problems.length) throw fail(`the list of changes is not in the expected form: ${problems.slice(0, 3).join('; ')}`);
   const file = join(store.folder, 'apply.json');
   writeJson(file, input);
-  // the review knows the file it started from, so the author can go back to it
-  if (!state.file) markFile(store, open.word);
+  // the review knows the file it started from, so the author can go back to it, and the comments that are in it already
+  if (!state.file) readBack(store, open.word, open.paragraphs);
   const { result, out, record } = applyNext(store, open.word, file, 'suggest');
   for (const item of result.skipped) { const c = state.comments.get(item.id); missed.push({ what: c?.quote ?? item.id, why: `${item.what} not written: ${item.reason}`, ...(c?.replacement === undefined ? {} : { wanted: c.replacement }) }); }
   if (!result.wrote) return { word: shown(open.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed, ...(warnings.length ? { warnings } : {}) };

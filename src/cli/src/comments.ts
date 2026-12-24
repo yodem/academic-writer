@@ -850,6 +850,14 @@ export function recordRevision(store: Store, outcomes: Outcome[], before: Texts 
     return { events, result: { file, orphaned: orphanedBy(events) } };
   });
 }
+/** The current Word file has another name now. The content on record stays the one that was read, so whoever compares it with the file sees what the author did there since. */
+export function renamedFile(store: Store, path: string): void {
+  update(store, ({ state }) => {
+    if (!state.file) return { events: [], result: undefined };
+    const file: FileRef = { ...state.file, path: relativeTo(store.project, path), round: splitName(path).round };
+    return { events: sameFile(state.file, file) ? [] : [{ type: 'file', file }], result: undefined };
+  });
+}
 /** The article goes on from an earlier Word file: every comment is again as it was while that file was the current one. False when the review never recorded that file. */
 export function returnTo(store: Store, path: string): boolean {
   const file = fileRef(store, path);
@@ -857,11 +865,13 @@ export function returnTo(store: Store, path: string): boolean {
     const opens = events.map((event) => event.type === 'file' || event.type === 'marked' || event.type === 'returned' ? event.file.path : undefined);
     const last = opens.lastIndexOf(file.path);
     if (last < 0) return { events: [], result: false };
+    // the content on record is what was read of that file then: what the author did in it since is still to be read
+    const { sha256: read } = (events[last] as { file: FileRef }).file;
     let until = opens.findIndex((other, i) => i > last && other !== undefined);
     until = (until < 0 ? events.length : until) - 1;
     // the outcomes that were recorded together with the next file belong to that file
     if (until > last && until < events.length - 1 && events[until].type === 'responded') until -= 1;
-    return { events: [{ type: 'returned', to: events[until].id, file }], result: true };
+    return { events: [{ type: 'returned', to: events[until].id, file: { ...file, sha256: read } }], result: true };
   });
 }
 
@@ -877,6 +887,7 @@ export function markApplied(store: Store, applied: ApplyResult, texts?: Texts, f
     return { events, result: { file, written: applied.written.length, skipped: applied.skipped.length, orphaned: orphanedBy(events) } };
   });
 }
+/** Makes a Word file the current one without reading what the author did in it: only for a file somebody just read. A file with a content the store never saw is read with `importRead`. */
 export function markFile(store: Store, path: string, texts?: Texts): { file: FileRef; orphaned: string[] } {
   const file = fileRef(store, path);
   return update(store, ({ state }) => {
@@ -1116,7 +1127,6 @@ const USAGE = `expected aw comments <command> --article <file.docx or file.md>, 
   list     [--open] [--known] [--status a,b] [--reviewer <name>]
   respond  --plan <json> --paragraphs <dump>
   mark     --result <json> [--paragraphs <dump>]
-  mark     --file <docx> [--paragraphs <dump>]
   mark     --verdicts <json>
   mark     --reviewer <name> --state started|finished|failed [--chapter <id>] [--reason <text>]
   import   --read <json> --paragraphs <dump> [--file <docx>]
@@ -1171,7 +1181,6 @@ export function runCommentsCli(args: string[], project: string = projectDirOr())
     }
     if (command === 'mark') {
       if (value('--result')) print(markApplied(store, parseShape('applyResult', readJson(need('--result')), 'the result'), maybeTexts()));
-      else if (value('--file')) print(markFile(store, need('--file'), maybeTexts()));
       else if (value('--verdicts')) print(markVerdicts(store, parseShape<{ verdicts: Verdict[] }>('checkerVerdicts', readJson(need('--verdicts')), 'the verdicts').verdicts));
       else {
         const state = need('--state'); const chapter = value('--chapter'); const reason = value('--reason');

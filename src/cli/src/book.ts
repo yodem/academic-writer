@@ -46,10 +46,9 @@ class Work {
     this.changes.set(chapter.store.folder, changes);
     return sameText(this.at.dir, hash, chapter, changes);
   }
-  /** Reads back what the author did in Word since the last command, as every review does first. Not while files wait to change names: their comments are still under the old ones. */
+  /** Reads back what the author did in Word since the last command, as every review does first. A left-out chapter without its latest copy holds nothing up. */
   sync(): void {
-    if (this.seen.chapters.some((chapter) => { const was = this.book.chapters.find((one) => one.id === chapter.id); return was !== undefined && was.stem !== chapter.stem; })) return;
-    const files = new Map(this.seen.chapters.map((chapter) => [chapter.store.folder, chapter]));
+    const files = new Map(this.seen.chapters.filter((chapter) => !(chapter.out && chapter.lost)).map((chapter) => [chapter.store.folder, chapter]));
     for (const chapter of files.values()) {
       currentWord(chapter.store); // refuses when the latest copy is gone: nothing is read from another file in its place
       const { file } = loadState(chapter.store);
@@ -57,17 +56,41 @@ class Work {
     }
     this.states.clear();
   }
-  get stale(): boolean { return !this.known || this.seen.moved || this.seen.added.length > 0 || this.seen.gone.some((chapter) => !chapter.out); }
+  get stale(): boolean { return !this.known || this.seen.moved || this.seen.added.length > 0 || this.seen.gone.some((chapter) => !chapter.out && !chapter.gone); }
   /** Saves the chapters as they are now. A text that only our own suggestions changed counts as read from here on. */
   save(): void {
     for (const chapter of this.seen.chapters) {
       chapter.read = Object.fromEntries(Object.entries(chapter.read).map(([member, hash]) => [member, hash !== chapter.hash && this.same(chapter, hash) ? keepText(this.at.dir, chapter.rows) : hash]));
       if (chapter.notes && this.same(chapter, chapter.notes.seen)) chapter.notes.seen = keepText(this.at.dir, chapter.rows);
     }
-    this.book.chapters = this.seen.chapters.map((chapter) => toSaved(chapter, this.at.dir));
+    this.keepChapters();
     saveBook(this.at, this.book);
   }
+  /** The list as it is now, and after it the chapters the author took away. */
+  keepChapters(): void { this.book.chapters = [...this.seen.chapters.map((chapter) => toSaved(chapter, this.at.dir)), ...this.seen.gone.map((chapter) => ({ ...chapter, gone: true as const }))]; }
   need(): Run { if (!this.book.run) throw fail('nothing was started for this book: run "aw book prepare", show the author the list, and then "aw book confirm"'); return this.book.run; }
+}
+
+/** The book as every command finds it. When the author gave files other names, the comments go to the new names first, whatever the command is. */
+function openBook(at: BookAt, level?: number): Work {
+  const work = new Work(at, level);
+  return at.kind === 'folder' && work.known && moveStores(at, work.book, work.seen.chapters) ? new Work(at, level) : work;
+}
+const AGAIN = 'Run "aw book next".';
+/** The step under way speaks of chapters that the author took out since: it is dropped, and this is the sentence for the author. What the step can still do without them stays. */
+function dropStep(work: Work, run: Run): string | undefined {
+  const { current } = run;
+  if (!current) return undefined;
+  const left = current.ids.filter((id) => work.chapters.some((chapter) => chapter.id === id));
+  if (left.length === current.ids.length) return undefined;
+  if (left.length && (current.step === 'notes' || current.collected)) { current.ids = left; return undefined; }
+  delete run.current;
+  if (current.step === 'compare') { run.compareTried = false; return 'The comparison of the chapters was stopped, because a chapter it was made for is no longer in the review. It starts again with the chapters that are left. Everything that was finished stays.'; }
+  const [id] = current.ids; const chapter = work.seen.chapters.find((one) => one.id === id);
+  // what nobody judged would never be looked at again: when the chapter comes back, it is read again
+  if (chapter && current.step === 'chapter' && unjudged(work.storeOf(chapter))) for (const member of setOf(run.round)) delete chapter.read[member];
+  const title = chapter?.title ?? work.book.chapters.find((one) => one.id === id)?.title;
+  return `${title === undefined ? 'The chapter that was being read' : `The chapter "${title}"`} is no longer in the review, so ${current.step === 'chapter' ? 'the reading of it' : 'the notes on it'} was stopped. Everything that was finished stays.`;
 }
 
 // ---------------------------------------------------------------- what is left
@@ -141,18 +164,18 @@ function estimate(work: Work, round: RoundName, geminiOnly: boolean): object {
 
 type Asked = { round?: RoundName; geminiOnly: boolean; level?: number };
 export function prepareBook(at: BookAt, asked: Asked): object {
-  const work = new Work(at, asked.level);
+  const work = openBook(at, asked.level);
   work.sync();
   const { round, why } = choose(work, asked);
   const notRun = round ? setOf(round).flatMap((member) => { const reason = unavailable(member, at.project, asked.geminiOnly); return reason ? [{ reviewer: member, why: reason }] : []; }) : [];
-  const { seen } = work;
+  const { seen } = work; const goneNow = seen.gone.filter((chapter) => !chapter.gone);
   return {
     kind: at.kind, confirmed: !work.stale, started: Boolean(work.book.run && !work.book.run.ended),
     chapters: work.seen.chapters.map((chapter) => ({
       id: chapter.id, n: chapter.n, title: chapter.title, words: chapter.words, word: shown(at.project, chapter.word), ...(chapter.created ? { created: true } : {}), ...(chapter.warning ? { warning: chapter.warning } : {}), ...(chapter.out ? { leftOut: true } : {}),
       ...(work.known && seen.added.includes(chapter) ? { isNew: true } : {}), ...(sectionsOf(chapter.rows).length ? {} : { nothingToRead: true }),
     })),
-    ...(seen.gone.length ? { gone: seen.gone.map((chapter) => chapter.title) } : {}), ...(seen.moved ? { moved: true } : {}),
+    ...(goneNow.length ? { gone: goneNow.map((chapter) => chapter.title) } : {}), ...(seen.moved ? { moved: true } : {}),
     ...(seen.opening ? { opening: `The ${seen.opening} words before the first chapter are not read.` } : {}),
     round, why, notRun, ...(round ? { estimate: estimate(work, round, asked.geminiOnly) } : {}),
   };
@@ -160,7 +183,7 @@ export function prepareBook(at: BookAt, asked: Asked): object {
 
 /** The author said yes: the list is saved, and the round starts or goes on. `ids` are the chapters to review, in the order of the book. */
 export function confirmBook(at: BookAt, asked: Asked & { ids?: string[] }): object {
-  const work = new Work(at, asked.level);
+  const work = openBook(at, asked.level);
   const { book, seen } = work;
   if (asked.ids) {
     const unknown = asked.ids.filter((id) => !seen.chapters.some((chapter) => chapter.id === id));
@@ -172,16 +195,12 @@ export function confirmBook(at: BookAt, asked: Asked & { ids?: string[] }): obje
     for (const chapter of seen.chapters) if (asked.ids.includes(chapter.id)) delete chapter.out; else chapter.out = true;
   }
   if (!work.chapters.length) throw fail('no chapter is left to review');
-  if (at.kind === 'folder' && work.known && moveStores(at, book, seen.chapters)) {
-    // each chapter has its own store again, which knows its latest Word file: read everything once more
-    work.save();
-    return confirmBook(at, asked);
-  }
+  const dropped = book.run && !book.run.ended ? dropStep(work, book.run) : undefined; const say = dropped ? { dropped } : {};
   if (seen.level !== undefined) book.level = seen.level;
   work.save();
   work.sync();
   const { round, why } = choose(work, asked);
-  if (!round) return { started: false, why, chapters: work.chapters.length };
+  if (!round) return { started: false, why, ...say, chapters: work.chapters.length };
   const going = book.run && !book.run.ended ? book.run : undefined;
   // a chapter whose agents were out goes on only in the same way it was started
   const current = going && going.round === round && going.geminiOnly === asked.geminiOnly ? going.current : undefined;
@@ -191,7 +210,7 @@ export function confirmBook(at: BookAt, asked: Asked & { ids?: string[] }): obje
   };
   startRunOnce(book.run.id, 'book', at.project);
   saveBook(at, book);
-  return { started: true, run: book.run.id, round, why, chapters: work.chapters.length, more: 'Run "aw book next" and do what it says, until its step is "done" or "stopped".' };
+  return { started: true, run: book.run.id, round, why, ...say, chapters: work.chapters.length, more: 'Run "aw book next" and do what it says, until its step is "done" or "stopped".' };
 }
 
 // ---------------------------------------------------------------- next
@@ -203,18 +222,19 @@ const onlyHere = (chapter: Chapter) => (all: Paragraph[]): Paragraph[] => {
 const COMPARISON = 'comparison';
 const waitingForAnswer = (agents: Agent[]): Agent[] => agents.filter((agent) => !existsSync(agent.answer));
 /** Comments of a round that no second reader judged yet. */
-const unjudged = (work: Work, store: Store): boolean => (loadRound(store)?.unchecked ?? []).some((id) => loadState(store).comments.get(id)?.status === 'open');
+const unjudged = (store: Store): boolean => (loadRound(store)?.unchecked ?? []).some((id) => loadState(store).comments.get(id)?.status === 'open');
 const stepFile = (at: BookAt, name: string): string => join(at.dir, name);
 
 export function nextStep(at: BookAt, given: string): object {
-  const work = new Work(at);
+  const work = openBook(at);
   const { book } = work; const run = work.need();
   if (run.ended) throw fail('this round is finished. To start the next one run "aw book prepare" and "aw book confirm".');
   if (work.stale) throw fail('the chapters are not the ones the author confirmed: some were added, removed or moved. Run "aw book prepare", show the list, and then "aw book confirm".');
+  const dropped = dropStep(work, run); const say = dropped ? { dropped } : {};
   work.save();
   const left = (): object => {
     const reading = run.stopped ? [] : dueChapters(work, setOf(run.round), run.geminiOnly).filter(({ chapter }) => !run.tried.includes(chapter.id));
-    return { chaptersLeft: reading.length, ifYouStop: `Everything finished so far is saved. To go on later, run /academic-writer:write review --book "${given}" again: it does only what is left.` };
+    return { ...say, chaptersLeft: reading.length, ifYouStop: `Everything finished so far is saved. To go on later, run /academic-writer:write review --book "${given}" again: it does only what is left.` };
   };
   const { current } = run;
   if (current && !current.collected) {
@@ -228,14 +248,14 @@ export function nextStep(at: BookAt, given: string): object {
     delete run.current;
   } else if (current) {
     // a second reader who failed twice does not hold the book up; what nobody judged stays in the report
-    if (current.checks < 2 && (current.step === 'compare' ? toJudge(work).length > 0 : current.step === 'chapter' && unjudged(work, work.storeOf(work.chapter(current.ids[0]!))))) return { step: 'check', say: 'Run "aw book checker".', ...left() };
+    if (current.checks < 2 && (current.step === 'compare' ? toJudge(work).length > 0 : current.step === 'chapter' && unjudged(work.storeOf(work.chapter(current.ids[0]!))))) return { step: 'check', say: 'Run "aw book checker".', ...left() };
     delete run.current;
   }
   saveBook(at, book);
   if (at.kind === 'folder' && run.toBuild.length) {
     // the chapters have a newer Word file now, so everything is read again
     buildNow(work, run);
-    return nextStep(at, given);
+    return { ...nextStep(at, given), ...say };
   }
   if (!run.stopped) {
     const step = nextChapter(work, run) ?? (run.round === 'language' ? undefined : nextNotes(work, run) ?? nextComparison(work, run));
@@ -243,11 +263,11 @@ export function nextStep(at: BookAt, given: string): object {
   }
   if (at.kind === 'file') buildNow(work, run);
   const message = finalMessage(work, run, given);
-  if (run.stopped) return { step: 'stopped', message };
+  if (run.stopped) return { step: 'stopped', ...say, message };
   run.ended = true;
   saveBook(at, book);
   emit(run.id, 'book', 'run_end', { exit: 'OK' }, at.project);
-  return { step: 'done', message };
+  return { step: 'done', ...say, message };
 }
 
 /** The step whose agents were out when the run stopped, with the agents that have not answered; undefined when it has to start again. */
@@ -287,12 +307,14 @@ function nextChapter(work: Work, run: Run): object | undefined {
   for (const member of members) chapter.read[member] = keepText(at.dir, chapter.rows);
   run.current = { step: 'chapter', ids: [chapter.id], collected: false, checks: 0 };
   run.tried.push(chapter.id);
-  work.book.chapters = work.seen.chapters.map((one) => toSaved(one, at.dir));
+  work.keepChapters();
   return chapterStep(chapter, run, plan.agents, plan.gemini, plan.checks);
 }
 
 export async function geminiChapter(at: BookAt): Promise<{ result: object; stopped: boolean }> {
-  const work = new Work(at); const run = work.need(); const { current } = run;
+  const work = openBook(at); const run = work.need(); const dropped = dropStep(work, run);
+  if (dropped) { saveBook(at, work.book); return { result: { dropped, say: AGAIN }, stopped: false }; }
+  const { current } = run;
   if (!run.geminiOnly || current?.step !== 'chapter' || current.collected) throw fail('no chapter waits for Gemini: run "aw book next"');
   const result = await gemini(work.storeOf(work.chapter(current.ids[0]!)));
   current.collected = true;
@@ -306,7 +328,9 @@ const addToBuild = (run: Run, id: string): void => { if (!run.toBuild.includes(i
 // ---------------------------------------------------------------- collect and the second reader
 
 export function collectStep(at: BookAt, options: { retry?: boolean }): object {
-  const work = new Work(at); const run = work.need(); const { current } = run;
+  const work = openBook(at); const run = work.need(); const dropped = dropStep(work, run);
+  if (dropped) { saveBook(at, work.book); return { dropped, say: AGAIN, retry: [] }; }
+  const { current } = run;
   if (!current || (options.retry && !current.collected)) throw fail('no agents are out: run "aw book next"');
   if (current.step === 'chapter' && run.geminiOnly) throw fail('this chapter is read by Gemini: run "aw book gemini"');
   let result: object;
@@ -318,13 +342,16 @@ export function collectStep(at: BookAt, options: { retry?: boolean }): object {
     result = got;
   } else result = current.step === 'notes' ? collectNotes(work, run, options.retry ?? false) : collectComparison(work, run, options.retry ?? false);
   current.collected = true;
-  work.book.chapters = work.seen.chapters.map((one) => toSaved(one, at.dir));
+  // only the notes are new: which chapters there are, and in what order, is saved when the author confirms it
+  for (const saved of work.book.chapters) { const notes = work.seen.chapters.find((one) => one.id === saved.id)?.notes; if (notes) saved.notes = notes; }
   saveBook(at, work.book);
   return result;
 }
 
 export function checkerStep(at: BookAt, options: { apply?: boolean }): object {
-  const work = new Work(at); const run = work.need(); const { current } = run;
+  const work = openBook(at); const run = work.need(); const dropped = dropStep(work, run);
+  if (dropped) { saveBook(at, work.book); return { needed: false, dropped, say: AGAIN }; }
+  const { current } = run;
   if (!current?.collected || current.step === 'notes') return { needed: false };
   const store = current.step === 'chapter' ? work.storeOf(work.chapter(current.ids[0]!)) : undefined;
   if (options.apply) return store ? checkerApply(store) : judgeComparison(work);
@@ -503,7 +530,8 @@ function collectComparison(work: Work, run: Run, retrying: boolean): object {
     addToBuild(run, at.kind === 'file' ? COMPARISON : chapter.id);
     (book.comparison ??= { key: '', ids: [] }).ids = [...new Set([...book.comparison.ids, ...result.added])];
   }
-  book.comparison = { key: comparisonKey(withText(work)), ids: book.comparison?.ids ?? [] };
+  // the chapters that were compared, in the order they had: another order is another comparison
+  book.comparison = { key: comparisonKey(run.current!.ids.flatMap((id) => withText(work).find((chapter) => chapter.id === id) ?? [])), ids: book.comparison?.ids ?? [] };
   const again = refused.length > 0 && !retrying;
   const file = agent.answer.replace(/\.txt$/u, '.refused.json');
   if (again) writeJson(file, refused);
@@ -515,6 +543,13 @@ function collectComparison(work: Work, run: Run, retrying: boolean): object {
 }
 
 const comparisonStores = (work: Work): Store[] => [...new Map(work.chapters.map((chapter) => [chapter.store.folder, { ...chapter.store, scope: COMPARISON }])).values()];
+/** The other chapter a remark speaks of: the file it names, unless the words are in another one since files changed names. Undefined when the author took it away. */
+function otherOf(work: Work, chapter: Chapter, comment: StoredComment): Chapter | undefined {
+  const { secondQuote } = comment;
+  if (secondQuote?.file === undefined) return chapter;
+  const { stem } = splitName(secondQuote.file); const holds = work.seen.chapters.filter((one) => one !== chapter && one.rows.some((row) => row.text.includes(secondQuote.quote)));
+  return holds.find((one) => one.stem === stem) ?? holds[0] ?? work.seen.chapters.find((one) => one !== chapter && one.stem === stem);
+}
 /** The remarks on two chapters that no second reader judged yet. */
 function toJudge(work: Work): { chapter: Chapter; comment: StoredComment }[] {
   return comparisonStores(work).flatMap((one) => {
@@ -522,7 +557,7 @@ function toJudge(work: Work): { chapter: Chapter; comment: StoredComment }[] {
     return (loadRound(one)?.unchecked ?? []).flatMap((id) => {
       const comment = all.get(id);
       const chapter = comment && work.chapters.find((row) => row.store.folder === one.folder && row.rows.some((item) => item.part === comment.part && item.p === comment.p));
-      return comment?.status === 'open' && chapter ? [{ chapter, comment }] : [];
+      return comment?.status === 'open' && chapter && otherOf(work, chapter, comment) ? [{ chapter, comment }] : [];
     });
   });
 }
@@ -531,14 +566,14 @@ function comparisonChecker(work: Work, run: Run): object {
   const { at } = work;
   const open = toJudge(work);
   if (!open.length) return { needed: false };
-  const files = at.kind === 'file' ? [work.chapters[0]!] : work.chapters;
+  const files = at.kind === 'file' ? [work.chapters[0]!] : work.seen.chapters;
   const step = at.kind === 'file' ? 0 : 100_000;
   const moved = <T extends { part: string; p: number | null }>(index: number, row: T): T => {
     const [kind, number] = row.part.split(':');
     return { ...row, part: number === undefined ? row.part : `${kind}:${Number(number) + index * step}`, p: row.part === 'body' && row.p !== null ? row.p + index * step : row.p };
   };
   const indexOf = (chapter: Chapter): number => at.kind === 'file' ? 0 : files.indexOf(chapter);
-  const second = (comment: StoredComment, from: Chapter): number => comment.secondQuote?.file === undefined ? indexOf(from) : files.findIndex((one) => one.stem === splitName(comment.secondQuote!.file!).stem);
+  const second = (comment: StoredComment, from: Chapter): number => indexOf(otherOf(work, from, comment)!);
   const rows = files.flatMap((chapter, index) => around(chapter.all, open.flatMap(({ chapter: from, comment }) => [
     ...(indexOf(from) === index ? [{ part: comment.part, p: comment.p }] : []), ...(comment.secondQuote && second(comment, from) === index ? [comment.secondQuote] : []),
   ])).map((row) => ({ ...moved(index, row), ...(row.notes ? { notes: row.notes.map((part) => moved(index, { part, p: 0 }).part) } : {}) })));
@@ -594,11 +629,12 @@ function buildNow(work: Work, run: Run): void {
   const done = [...run.toBuild];
   if (at.kind === 'file' && done.length) {
     const base = work.chapters[0]!.store;
-    write('', base, [...work.chapters.map((chapter) => work.storeOf(chapter)), { ...base, scope: COMPARISON }]);
+    write('', base, [...work.seen.chapters.map((chapter) => work.storeOf(chapter)), { ...base, scope: COMPARISON }]);
     run.toBuild = [];
   }
   if (at.kind === 'folder') for (const id of done) {
-    const chapter = work.chapters.find((one) => one.id === id);
+    // a chapter that was read and then left out still gets its comments
+    const chapter = work.seen.chapters.find((one) => one.id === id && !(one.out && one.lost));
     if (chapter) write(id, chapter.store, [chapter.store, { ...chapter.store, scope: COMPARISON }]);
     // after each file, so a file that is open in Word holds up only itself
     run.toBuild = run.toBuild.filter((one) => one !== id);
@@ -610,9 +646,9 @@ function buildNow(work: Work, run: Run): void {
 function finalMessage(work: Work, run: Run, given: string): string {
   const { at } = work; const lines: string[] = [];
   if (run.stopped) lines.push(`The run stopped: ${run.stopped}. Everything finished so far is saved and is in Word.`);
-  for (const [id, item] of Object.entries(run.built)) lines.push(`${id ? `${work.chapters.find((chapter) => chapter.id === id)?.title ?? id}: ` : ''}${item.inWord} comment(s) in ${item.word}. Report: ${shown(at.project, item.report)}`);
+  for (const [id, item] of Object.entries(run.built)) lines.push(`${id ? `${work.seen.chapters.find((chapter) => chapter.id === id)?.title ?? id}: ` : ''}${item.inWord} comment(s) in ${item.word}. Report: ${shown(at.project, item.report)}`);
   lines.push(Object.keys(run.built).length ? REPORT_ONLY : 'Nothing new to add to Word.');
-  const scores = Object.entries(run.scores).flatMap(([id, score]) => { const chapter = work.chapters.find((one) => one.id === id); return chapter ? [`- ${chapter.title}: ${score}`] : []; });
+  const scores = Object.entries(run.scores).flatMap(([id, score]) => { const chapter = work.seen.chapters.find((one) => one.id === id); return chapter ? [`- ${chapter.title}: ${score}`] : []; });
   if (scores.length) lines.push('Scorecard of each chapter:', ...scores);
   const missing = [...new Set(Object.values(run.built).flatMap((item) => item.notRun.map(({ reviewer, why }) => `- ${DISPLAY[reviewer] ?? reviewer}: ${why}`)))];
   if (missing.length) lines.push('Did not run:', ...missing);

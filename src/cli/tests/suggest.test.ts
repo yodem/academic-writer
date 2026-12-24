@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadState, markFile, openStore } from '../src/comments.ts';
+import { loadState, markFile, openStore, returnTo, statusOf } from '../src/comments.ts';
 import { generateDocx } from '../src/docx.ts';
 import { setPathArguments } from '../src/paths.ts';
 import { dumpArticle } from '../src/review-run.ts';
@@ -259,4 +259,32 @@ test('no name and no link leads a write of suggest out of its folder', { skip: p
   const before = readFileSync(mine);
   assert.throws(() => separateDraftTags(at.root, 'w2', ['u1']), /a link there leads somewhere else/u);
   assert.deepEqual(readFileSync(mine), before);
+});
+
+/** The author adds a comment in Word. */
+function authorWrites(at: { root: string; word: string }, quote: string, body: string): void {
+  const list = join(at.root, 'list.json'); const out = join(at.root, 'out.docx');
+  const p = dumpArticle(at.word).find((row) => row.part === 'body' && row.text.includes(quote))!.p;
+  writeFileSync(list, JSON.stringify({ v: 1, suggestions: [], replies: [], resolved: [], comments: [{ id: 'c-000000000001', author: 'Dana', part: 'body', p, quote, occurrence: 1, body }] }));
+  const run = spawnSync('python3', [join(repo, 'src', 'scripts', 'docx_review.py'), 'apply', at.word, list, out], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  rmSync(at.word); copyFileSync(out, at.word); rmSync(out);
+}
+test('the comments that are in the Word file before its first suggestion are read before the file counts as known', () => {
+  const at = project(); docx(at);
+  authorWrites(at, 'עוד נשוב', 'למה כאן?');
+  const store = openStore(at.root, at.word);
+  assert.equal(finish(store, 'w1', [{ quote: 'ואיש לא', replacement: 'ואף אחד לא', reason: 'לשון' }]).wrote, true);
+  assert.ok([...loadState(store).comments.values()].some((c) => c.reviewer === 'author' && c.body === 'למה כאן?'));
+});
+test('a file the article goes back to is not taken for read when the author worked in it since', () => {
+  const at = project(); docx(at);
+  const store = openStore(at.root, at.word);
+  finish(store, 'w1', [{ quote: 'ואיש לא', replacement: 'ואף אחד לא', reason: 'לשון' }]);
+  authorWrites(at, 'עוד נשוב', 'למה כאן?');
+  assert.equal(returnTo(store, at.word), true);
+  assert.deepEqual([statusOf(store).file!.path, statusOf(store).file!.matches], ['articles/shir.docx', false]);
+  extractText(store, join(at.root, 'old.md'));
+  assert.equal(statusOf(store).file!.matches, true);
+  assert.ok([...loadState(store).comments.values()].some((c) => c.body === 'למה כאן?'));
 });
