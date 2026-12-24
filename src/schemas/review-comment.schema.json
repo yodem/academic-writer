@@ -999,6 +999,86 @@
             }
           },
           "description": "One reviewer's run, per chapter when there is one. A reviewer whose last state is not finished is unfinished."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment",
+            "edits"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "rejected"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            },
+            "edits": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/edit"
+              },
+              "minItems": 1
+            }
+          },
+          "description": "Edits of this comment's suggestion that the author rejected in Word. Kept for good, so revise never suggests them again."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "to",
+            "file"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "returned"
+            },
+            "to": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Id of the last event of the time to go back to."
+            },
+            "file": {
+              "$ref": "#/$defs/file"
+            }
+          },
+          "description": "The author chose to go on from an earlier Word file: the state is again what it was after event `to`. Rejected edits stay remembered."
         }
       ]
     },
@@ -1718,6 +1798,13 @@
             "$ref": "#/$defs/commentId"
           },
           "description": "Known comments with a wordId whose thread is no longer in the file."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Plain messages for the author about what could not be read for certain."
         }
       },
       "description": "(e) Output of docx_review.py read."

@@ -39,6 +39,7 @@ Run `review prepare`, with the author's `--round`, `--only` and `--gemini-only` 
 - It says the file is open in Word: ask the author to save and close it, and stop.
 - It says pandoc is not installed: explain that pandoc is a free converter that makes the Word file, and ask with AskUserQuestion ("Install pandoc now?" — "Yes, install it" / "Skip — I'll give you the Word file instead"). Only on yes, install it as `phases/proofread.md` says, then prepare again.
 - `round` is `null`: tell the author what `why` says, and stop.
+- `warnings`, when there, are for the author: say each of them.
 - Otherwise tell the author in one or two sentences which round runs and why, which Word file it reads (and that it was just made, when `created` is true), and every reviewer in `notRun` with its reason.
 
 ### 2. The reviewers

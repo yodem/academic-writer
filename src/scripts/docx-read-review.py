@@ -24,9 +24,11 @@ import json
 import os
 import sys
 import zipfile
+import zlib
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib'))
+import docx_comments as dc  # noqa: E402
 import docx_revisions as dr  # noqa: E402
 
 W = dr.W
@@ -227,9 +229,26 @@ class Reader:
         return {'items': self.items, 'summary': summary}
 
 
+class Parts:
+    """The parts of a file that the bounded reader opened: a file that unpacks to too much, or holds a DTD, is refused."""
+
+    def __init__(self, path):
+        try:
+            with zipfile.ZipFile(path) as doc:
+                self.data = dc.unpack(doc)
+        except (OSError, zipfile.BadZipFile, zlib.error, RuntimeError, EOFError):
+            raise dc.Refused('This is not a Word file that can be read (.docx, without a password): {}'.format(path))
+
+    def namelist(self):
+        return list(self.data)
+
+    def read(self, name):
+        dc.refuse_doctype(self.data[name], name)
+        return self.data[name]
+
+
 def read(path):
-    with zipfile.ZipFile(path) as doc:
-        return Reader(doc).run()
+    return Reader(Parts(path)).run()
 
 
 if __name__ == '__main__':
@@ -237,5 +256,9 @@ if __name__ == '__main__':
     parser.add_argument('file')
     parser.add_argument('--json', action='store_true', help='compact one-line JSON')
     args = parser.parse_args()
-    result = read(args.file)
+    try:
+        result = read(args.file)
+    except dc.Refused as problem:
+        print(problem, file=sys.stderr)
+        sys.exit(problem.code)
     print(json.dumps(result, ensure_ascii=False) if args.json else json.dumps(result, ensure_ascii=False, indent=2))

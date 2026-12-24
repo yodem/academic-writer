@@ -21,7 +21,7 @@ const LANGUAGE = ['hebrew', 'grammar', 'proofread'] as const;
 export type Member = typeof SUBSTANCE[number] | typeof LANGUAGE[number];
 const ALL: readonly Member[] = [...SUBSTANCE, ...LANGUAGE];
 type RoundName = 'substance' | 'language' | 'all';
-const DISPLAY: Record<string, string> = { logic: 'Logic', flow: 'Flow', citations: 'Citations', scorecard: 'Scorecard', hebrew: 'Hebrew', grammar: 'Grammar', proofread: 'Proofreader', editor: 'Editor' };
+export const DISPLAY: Record<string, string> = { logic: 'Logic', flow: 'Flow', citations: 'Citations', scorecard: 'Scorecard', hebrew: 'Hebrew', grammar: 'Grammar', proofread: 'Proofreader', editor: 'Editor' };
 /** The store has no `scorecard` reviewer: its run is recorded as the editor's. Its comments go to the reviewer each dimension belongs to. */
 const stateName = (member: Member): Reviewer => member === 'scorecard' ? 'editor' : member;
 const SCORE_COMMENT: Record<string, { reviewer: Reviewer; category: string }> = {
@@ -45,9 +45,9 @@ type Round = {
 };
 
 const fail = (reason: string): Error => new Error(`ERROR review: ${reason}`);
-const readText = (path: string): string => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
-const writeJson = (path: string, value: unknown): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8'); };
-const writeText = (path: string, text: string): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text, 'utf8'); };
+export const readText = (path: string): string => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
+export const writeJson = (path: string, value: unknown): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8'); };
+export const writeText = (path: string, text: string): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text, 'utf8'); };
 const roundFolder = (store: Store): string => join(store.folder, 'round');
 const roundFile = (store: Store): string => join(roundFolder(store), 'round.json');
 function loadRound(store: Store): Round | undefined {
@@ -69,11 +69,11 @@ export function wordOwnerFile(path: string): string | undefined {
   const short = Array.from(name).slice(Math.max(0, Math.min(2, stem - 6))).join('');
   return [name, short].map((tail) => join(dirname(path), `~$${tail}`)).find((owner) => existsSync(owner));
 }
-function refuseOpen(path: string): void {
-  if (wordOwnerFile(path)) throw new Error(`ERROR review: the file "${basename(path)}" is open in Word. Save it, close it and run this again.`);
+export function refuseOpen(path: string, command = 'review'): void {
+  if (wordOwnerFile(path)) throw new Error(`ERROR ${command}: the file "${basename(path)}" is open in Word. Save it, close it and run this again.`);
 }
 
-function python(script: string, args: string[]): { status: number; stdout: string; stderr: string } {
+export function python(script: string, args: string[]): { status: number; stdout: string; stderr: string } {
   const env = allowedEnv(process.env, 'script');
   const run = pythonInvocation(join(pluginRoot(), 'scripts', script), args, env);
   const result = spawnSync(run.command, run.args, { env: pythonEnv(env), encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -88,9 +88,9 @@ export function dumpArticle(file: string): Paragraph[] {
   return run.stdout.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as Paragraph)
     .map((item) => item.style === 'BlockText' ? { ...item, style: 'Quote' } : item);
 }
-const dumpLines = (paragraphs: object[]): string => paragraphs.map((item) => `${JSON.stringify(item)}\n`).join('');
+export const dumpLines = (paragraphs: object[]): string => paragraphs.map((item) => `${JSON.stringify(item)}\n`).join('');
 
-const hebrewShare = (text: string): boolean => (text.match(/[א-ת]/gu)?.length ?? 0) >= (text.match(/[A-Za-z]/gu)?.length ?? 0);
+export const hebrewShare = (text: string): boolean => (text.match(/[א-ת]/gu)?.length ?? 0) >= (text.match(/[A-Za-z]/gu)?.length ?? 0);
 
 /** A Word file built from Markdown: right to left for Hebrew, footnotes and straight quotation marks kept, never over a file. */
 function fromMarkdown(markdown: string, out: string): void {
@@ -128,20 +128,21 @@ function currentWord(store: Store): { path: string; created: boolean } {
 }
 
 /** Brings the store up to date with the Word file: what the author did there, and where every comment sits now. */
-function sync(store: Store, word: string): Paragraph[] {
-  refuseOpen(word);
+export function sync(store: Store, word: string, folder = roundFolder(store), command = 'review'): { paragraphs: Paragraph[]; read: ReadResult } {
+  refuseOpen(word, command);
   const paragraphs = dumpArticle(word);
-  const known = join(roundFolder(store), 'known.json');
+  const known = join(folder, 'known.json');
   writeJson(known, knownForRead(loadState(store)));
   const run = python('docx_review.py', ['read', word, '--known', known]);
   if (run.status !== 0) throw fail(run.stderr.trim() || `${basename(word)} could not be read`);
-  importRead(store, JSON.parse(run.stdout) as ReadResult, textsOf(paragraphs), word);
-  return paragraphs;
+  const read = JSON.parse(run.stdout) as ReadResult;
+  importRead(store, read, textsOf(paragraphs), word);
+  return { paragraphs, read };
 }
 
 // ---------------------------------------------------------------- which reviewers
 
-const sourcesFile = (project: string): string | undefined => ['sources.json', 'evidence.json'].map((name) => join(project, '.academic-helper', name)).find((path) => existsSync(path));
+export const sourcesFile = (project: string): string | undefined => ['sources.json', 'evidence.json'].map((name) => join(project, '.academic-helper', name)).find((path) => existsSync(path));
 function unavailable(member: Member, project: string, geminiOnly: boolean): string | undefined {
   if (geminiOnly && member === 'citations') return 'the citation check has no Gemini version';
   if (geminiOnly && member === 'scorecard') return 'the scorecard has no Gemini version';
@@ -190,10 +191,15 @@ const newRun = (): string => `review-${new Date().toISOString().replace(/[-:]/gu
 function auditable(paragraphs: Paragraph[]): Paragraph[] {
   return sectionsOf(paragraphs).flatMap((section) => section.targets).filter((item) => item.part === 'body' && item.heading === null && !/^title$/iu.test(item.style));
 }
-function auditBatch(rows: Paragraph[], article: Paragraph[]): string {
+export function auditBatch(rows: Paragraph[], article: Paragraph[]): string {
   const safe = (text: string): string => text.replace(/</gu, '‹');
   const note = (part: string): string => article.filter((item) => item.part === part).map((item) => item.text.trim()).join(' ');
   return rows.map((item) => `PARAGRAPH_INDEX: ${item.p}\nPARAGRAPH_ID: audit_p_${item.p}\n<PARAGRAPH_TEXT>\n${safe(item.text)}\n${(item.notes ?? []).map((part) => `[footnote] ${safe(note(part))}\n`).join('')}</PARAGRAPH_TEXT>\n`).join('\n');
+}
+
+/** What an auditor is told: file paths and ids only, never a paragraph. */
+export function auditPrompt(project: string, run: string, unit: string, file: string): string {
+  return `unitId: ${unit}\nrunId: ${run}\nThe batch of paragraphs (PARAGRAPH_INDEX, PARAGRAPH_ID and quarantined PARAGRAPH_TEXT blocks) is in this file: ${file}\nThe citation registry: ${sourcesFile(project) ?? 'none (this article has no source list)'}\ntools: the integrations enabled in ${join(project, '.academic-helper', 'profile.md')}`;
 }
 
 function scorePrompt(dump: string, project: string): string {
@@ -223,11 +229,11 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
   const folder = roundFolder(store);
   const before = loadRound(store);
   const word = currentWord(store);
-  const paragraphs = sync(store, word.path);
+  const { paragraphs, read } = sync(store, word.path);
   const state = loadState(store);
   const choice = chooseReviewers(state, store.project, asked);
   const shown = relative(store.project, word.path).replace(/\\/gu, '/');
-  const plan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [] as object[], gemini: [] as string[], notRun: choice.notRun, checks: 0, more: '' };
+  const plan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [] as object[], gemini: [] as string[], notRun: choice.notRun, checks: 0, more: '', ...(read.warnings?.length ? { warnings: read.warnings } : {}) };
   if (!choice.members.length) return plan;
 
   rmSync(folder, { recursive: true, force: true });
@@ -284,7 +290,7 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
         const unit = `review-${pad(at / size + 1)}`;
         const file = join(folder, `audit-${pad(at / size + 1)}.txt`);
         writeText(file, auditBatch(batch, paragraphs));
-        entry.parts.push({ ...part(`citations-${pad(at / size + 1)}`, 'academic-writer:auditor', `unitId: ${unit}\nrunId: ${run}\nThe batch of paragraphs (PARAGRAPH_INDEX, PARAGRAPH_ID and quarantined PARAGRAPH_TEXT blocks) is in this file: ${file}\nThe citation registry: ${sourcesFile(store.project)!}\ntools: the integrations enabled in ${join(store.project, '.academic-helper', 'profile.md')}`), indexes: batch.map((item) => item.p) });
+        entry.parts.push({ ...part(`citations-${pad(at / size + 1)}`, 'academic-writer:auditor', auditPrompt(store.project, run, unit, file)), indexes: batch.map((item) => item.p) });
       }
     } else entry.parts = [part('scorecard', 'general-purpose', scorePrompt(dump, store.project))];
     round.reviewers[member] = entry;
@@ -319,7 +325,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 const firstSentence = (text: string): string => (/^[\s\S]*?[.!?…׃](?=\s|$)/u.exec(text)?.[0] ?? text).trim();
 /** The issues of an auditor's feedback: it numbers them 1. 2. 3. */
-function issuesOf(feedback: string): string[] {
+export function issuesOf(feedback: string): string[] {
   const starts: { at: number; from: number }[] = [];
   let next = 1;
   for (const match of feedback.matchAll(/(?:^|\s)(\d{1,2})\.(?=\s)/gu)) {
@@ -330,12 +336,12 @@ function issuesOf(feedback: string): string[] {
   return starts.length ? starts.map((start, i) => feedback.slice(start.from, starts[i + 1]?.at).trim()) : [feedback.trim()];
 }
 /** The words of the paragraph an issue quotes, the longest first. */
-function quotedIn(issue: string, text: string): string | undefined {
+export function quotedIn(issue: string, text: string): string | undefined {
   const claim = issue.split(/\s[—–]\s|\s-\s/u)[0]!.trim().replace(/^["“״«\[]|["”״»\].]+$/gu, '');
   const inside = [...issue.matchAll(/"([^\n]+?)"(?=$|[\s.,;:)—–-])|“([^”]+)”|«([^»]+)»/gu)].map((m) => m[1] ?? m[2] ?? m[3] ?? '');
   return [claim, ...inside.sort((a, b) => b.length - a.length)].map((found) => found.replace(/\[\^[^\]]*\]/gu, '').trim()).find((found) => found.length >= 4 && text.includes(found));
 }
-function citationCategory(issue: string): string {
+export function citationCategory(issue: string): string {
   const rules: [RegExp, string][] = [[/no footnote|source for/iu, 'missing-citation'], [/metadata_mismatch|title mismatch/iu, 'metadata-mismatch'], [/textual anchor/iu, 'missing-anchor'], [/page/iu, 'page-mismatch'], [/misquot|quotation/iu, 'quote-mismatch'], [/unverified|unavailable|could not/iu, 'unverified']];
   return rules.find(([pattern]) => pattern.test(issue))?.[1] ?? 'unsupported-by-source';
 }
@@ -437,7 +443,7 @@ export function collect(store: Store, options: { retry?: boolean } = {}): object
   const failed = Object.entries(reviewers).filter(([, item]) => item.state === 'failed').map(([name]) => name);
   return { reviewers, failed, retry, ...(scorecard ? { scorecard: { scores: scorecard.scores, total: scorecard.total, max: scorecard.max, grade: scorecard.grade, passed: scorecard.passed, notInWord: scorecard.chat } } : {}) };
 }
-const dumpFile = (path: string): Paragraph[] => readText(path).split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as Paragraph);
+export const dumpFile = (path: string): Paragraph[] => readText(path).split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as Paragraph);
 
 // ---------------------------------------------------------------- the Gemini-only reviewers
 
@@ -516,7 +522,7 @@ export function checkerApply(store: Store): object {
 
 const keyOf = (part: string, p: number): string => `${part}#${p}`;
 /** What goes into the new file, and the low-severity problems over the cap of their section, which stay in the report. */
-export function selectForWord(state: ReviewState, paragraphs: Paragraph[], unchecked: Set<string>): { take: StoredComment[]; held: StoredComment[]; waiting: StoredComment[] } {
+export function selectForWord(state: Pick<ReviewState, 'comments'>, paragraphs: Paragraph[], unchecked: Set<string>): { take: StoredComment[]; held: StoredComment[]; waiting: StoredComment[] } {
   const section = new Map<string, number>();
   sectionsOf(paragraphs).forEach((item, index) => { for (const row of item.targets) section.set(keyOf(row.part, row.p), index); });
   const low = (c: StoredComment): boolean => c.kind === 'problem' && c.severity === 'low';
@@ -612,7 +618,7 @@ export function build(store: Store): object {
   const round = needRound(store);
   const word = currentWord(store).path;
   emit(round.run, 'review', 'step_start', { step: 'word' }, store.project);
-  const paragraphs = sync(store, word);
+  const { paragraphs } = sync(store, word);
   const state = loadState(store);
   const { take, held, waiting: notJudged } = selectForWord(state, paragraphs, new Set(round.unchecked));
   let current = word; let wrote = false; let skipped: Skipped[] = [];

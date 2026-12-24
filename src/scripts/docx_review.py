@@ -672,13 +672,27 @@ class Sheet:
         return int(near), left, right
 
 
+def nameless(name: str) -> bool:
+    """What Word leaves of an author when it removes personal information on saving."""
+    return name.strip().casefold() in ('', 'author')
+
+
+NAMES_REMOVED = ('Word removed the names from the changes in this file, so for {} suggestion(s) it cannot be told whether '
+                 'you accepted or rejected them. They are left as they stand in the file. To keep the names: in Word, '
+                 'turn off "Remove personal information from file properties on save".')
+
+
 def decide(article: Article, edits: List[Tuple[Json, dc.Owner]]) -> List[str]:
-    """The state of each edit: pending, accepted, rejected or changed.
+    """The state of each edit: pending, accepted, rejected, changed, or nameless (still marked in the file, but
+    without its author's name, so nothing is known about a decision).
 
     Every place that could be the edit is scored by the words around it; the best places are given out first,
     and no place is given twice. An edit left without a place is looked for again once its accepted
     neighbours, which changed the words around it, are known."""
     ours = {owner for _, owner in edits}
+    ours |= {owner for part in {e['part'] for e, _ in edits} for p in article.parts.get(part, [])
+             for el in p.iter(W + 'ins', W + 'del') for owner in [(el.get(W + 'author', ''), el.get(W + 'date', ''))]
+             if nameless(owner[0])}
     sheets = {part: [Sheet(n, p, ours) for n, p in enumerate(article.parts.get(part, []))]
               for part in {e['part'] for e, _ in edits}}
     states = ['changed'] * len(edits)
@@ -726,7 +740,7 @@ def places_of(sheets: Dict[str, List[Sheet]], edits: List[Tuple[Json, dc.Owner]]
 
         for sheet in sheets[part]:
             for a, b, whose, deleted, inserted in sheet.changes:
-                if whose != owner:
+                if whose != owner and not nameless(whose[0]):
                     continue
                 exact, p0, s0 = 0, prefix, suffix
                 # a note mark inside the words can make the change narrower than the words that differ
@@ -740,8 +754,10 @@ def places_of(sheets: Dict[str, List[Sheet]], edits: List[Tuple[Json, dc.Owner]]
                     if exact:
                         break
                 quality, left, right = sheet.context(a, b, p0, s0)
-                if exact or quality:
+                if whose == owner and (exact or quality):
                     add('pending', sheet, a, b, max(quality, 1), 1, exact, left + right, len(deleted + inserted))
+                elif whose != owner and quality and (exact or (old in deleted and new in inserted)):
+                    add('nameless', sheet, a, b, quality, 1, exact, left + right, len(deleted + inserted))
             for state, needle in (('accepted', new), ('rejected', old)):
                 text = sheet.views[0]
                 if needle not in text:
@@ -768,6 +784,8 @@ def places_of(sheets: Dict[str, List[Sheet]], edits: List[Tuple[Json, dc.Owner]]
 
 
 def overall(states: List[str]) -> str:
+    if 'nameless' in states:
+        return 'changed'
     if 'pending' in states:
         return 'pending'
     if 'accepted' in states and 'rejected' in states:
@@ -775,7 +793,8 @@ def overall(states: List[str]) -> str:
     return 'changed' if 'changed' in states else states[0]
 
 
-def suggestion_states(article: Article, known: List[Json]) -> List[Json]:
+def suggestion_states(article: Article, known: List[Json]) -> Tuple[List[Json], List[str]]:
+    """The state of every suggestion, and what to tell the author about it."""
     edits: Dict[str, Tuple[Json, dc.Owner]] = {}  # the same change under two ids is in the file once
     keys: List[Tuple[str, List[str]]] = []
     for item in known:
@@ -788,7 +807,10 @@ def suggestion_states(article: Article, known: List[Json]) -> List[Json]:
         if mine:
             keys.append((item['id'], mine))
     state = dict(zip(edits, decide(article, list(edits.values()))))
-    return [{'id': cid, 'state': overall([state[k] for k in mine]), 'edits': [state[k] for k in mine]} for cid, mine in keys]
+    unnamed = sum('nameless' in [state[k] for k in mine] for _, mine in keys)
+    return ([{'id': cid, 'state': overall([state[k] for k in mine]),
+              'edits': ['changed' if state[k] == 'nameless' else state[k] for k in mine]} for cid, mine in keys],
+            [NAMES_REMOVED.format(unnamed)] if unnamed else [])
 
 
 def read(path: str, known: Any = None) -> Json:
@@ -800,8 +822,11 @@ def read(path: str, known: Any = None) -> Json:
     reply_keys = ('wordId', 'paraId', 'parent', 'author', 'date', 'body', 'own')
     out = [dict({k: t[k] for k in keys if k in t}, replies=[{k: r[k] for k in reply_keys} for r in t['replies']])
            for t in threads]
-    return {'v': 1, 'sha256': dc.sha256_of(path), 'threads': out,
-            'suggestions': suggestion_states(article, known), 'missing': missing}
+    suggestions, warnings = suggestion_states(article, known)
+    result: Json = {'v': 1, 'sha256': dc.sha256_of(path), 'threads': out, 'suggestions': suggestions, 'missing': missing}
+    if warnings:
+        result['warnings'] = warnings
+    return result
 
 
 def load(path: str) -> Any:

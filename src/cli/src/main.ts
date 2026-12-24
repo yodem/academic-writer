@@ -7,7 +7,7 @@ import { runProofread } from './proofread.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { buildEvidence } from './evidence.ts';
 import { voiceBundle, voiceCandidates, voiceMigrate, voiceMoves, voiceSync } from './voice.ts';
-import { classify, applyPlan, type RevisePlan } from './revise.ts';
+import { REVISE_COMMANDS, classify, applyPlan, runReviseCli, type RevisePlan } from './revise.ts';
 import { draftAll } from './draft.ts';
 import { synthesizeAll } from './synthesize.ts';
 import { editText } from './edit.ts';
@@ -57,6 +57,8 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
   }
 } else if (command === 'models' && subcommand === 'check') {
   process.stdout.write(`Configured Gemini steps: ${stepIds.join(', ')}\nLive model verification requires GOOGLE_API_KEY.\n`);
+} else if (command === 'revise' && REVISE_COMMANDS.includes(subcommand ?? '')) {
+  process.exitCode = runReviseCli(args.slice(1));
 } else if (command === 'revise') {
   try {
     dataDir(); projectDir();
@@ -64,10 +66,9 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
     if (!fileArg) throw new Error('ERROR revise: --items/--plan path required');
     const input = JSON.parse(readFileSync(fileArg, 'utf8')) as unknown;
     if (subcommand === 'classify') {
-      if (!Array.isArray(input)) throw new Error('ERROR revise.classify: items must be an array');
       process.stdout.write(`${JSON.stringify(await classify(input, args[args.indexOf('--run') + 1] ?? 'revise'))}\n`);
     } else if (subcommand === 'apply') process.stdout.write(`${JSON.stringify(await applyPlan(input as RevisePlan))}\n`);
-    else throw new Error('ERROR revise: expected classify or apply');
+    else throw new Error('ERROR revise: expected prepare, check, audit, build, classify or apply');
   } catch (error) { process.stderr.write(`${error instanceof Error ? error.message : 'ERROR revise: unknown failure'}\n`); process.exitCode = 2; }
 } else if (command === 'evidence' && subcommand === 'build') {
   const value = (name: string): string | undefined => {
@@ -163,6 +164,6 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
 } else if (command === 'library') {
   process.exitCode = await runLibraryCli(args.slice(1));
 } else {
-  process.stderr.write('ERROR: expected aw models check, aw ledger show <runId>, aw evidence build, aw comments <add|list|respond|mark|import|status>, aw review <prepare|collect|gemini|checker|build|checks|--lane ...>, or aw library <status|index|backfill|install|eval|...>\n');
+  process.stderr.write('ERROR: expected aw models check, aw ledger show <runId>, aw evidence build, aw comments <add|list|respond|mark|import|status>, aw revise <prepare|check|audit|build|classify|apply>, aw review <prepare|collect|gemini|checker|build|checks|--lane ...>, or aw library <status|index|backfill|install|eval|...>\n');
   process.exitCode = 2;
 }

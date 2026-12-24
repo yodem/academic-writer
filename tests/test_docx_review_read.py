@@ -286,6 +286,42 @@ def test_a_paragraph_that_was_split_merged_or_deleted(tmp_path, shape, expect):
     assert states(read(out, known)) == {cid(1): expect}
 
 
+@pytest.mark.parametrize('name', ['', 'Author'])
+@pytest.mark.parametrize('kind', sorted(KINDS))
+def test_without_names_a_waiting_suggestion_never_reads_as_decided(tmp_path, name, kind):
+    """Word can remove the names and dates from tracked changes when it saves."""
+    quote, new = KINDS[kind]
+    out, known = written(tmp_path, ['פתיחה.', TEXT, 'סיום קצר.'], [sug(1, 1, quote, new), sug(2, 2, 'קצר', 'ארוך')])
+    decide_changes(out, 'accept', only=lambda e: 'קצר' in ''.join(e.itertext()) or 'ארוך' in ''.join(e.itertext()))
+
+    def forget(part, tree):
+        for el in tree.iter(W + 'ins', W + 'del'):
+            el.set(W + 'author', name)
+            el.attrib.pop(W + 'date', None)
+
+    rewrite(out, forget)
+    word_saves(out)
+    result = read(out, known)
+    assert states(result) == {cid(1): 'changed', cid(2): 'accepted'}  # the second one was decided, and that still shows
+    [warning] = result['warnings']
+    assert 'names' in warning and '1 suggestion' in warning
+    decide_changes(out, 'accept')
+    assert states(read(out, known)) == {cid(1): 'accepted', cid(2): 'accepted'} and 'warnings' not in read(out, known)
+
+
+def test_the_plain_reader_opens_a_file_through_the_same_limits(tmp_path):
+    src = build(tmp_path / 'a.docx', [para(run('שלום עולם'))])
+    rewrite(src, lambda name, tree: None)
+    with zipfile.ZipFile(src) as z:
+        files = {i.filename: z.read(i) for i in z.infolist()}
+    files['word/document.xml'] = b'<!DOCTYPE a [<!ENTITY b "c">]>' + files['word/document.xml']
+    with zipfile.ZipFile(src, 'w') as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    done = subprocess.run([sys.executable, str(READER), src, '--json'], capture_output=True, text=True, encoding='utf-8')
+    assert done.returncode == 2 and not done.stdout and 'DTD' in done.stderr and 'Traceback' not in done.stderr
+
+
 # ---------------------------------------------------------------- threads
 
 def person_comment(path, number, author, body, on=0, parent_para=None, para_id=None):

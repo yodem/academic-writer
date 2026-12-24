@@ -1,0 +1,348 @@
+"""`aw revise prepare | check | audit | build` from a reviewed Word file to the next one, and once more.
+
+The article, the comments and the agents' answers are invented. What the author does in Word (accepting,
+rejecting, commenting, replying, typing with tracking on) is made in the XML of the file, and the file is then
+rewritten the way Word saves it. `aw` is bundled from src/cli and runs the real Word engine.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from lxml import etree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _awbuild import ROOT, bundle_aw, clean_env  # noqa: E402
+from test_docx_review import W, W15, apply, build, para, plan, root, run, texts  # noqa: E402
+from test_docx_review_read import decide_changes, person_comment, rewrite, word_saves  # noqa: E402
+
+import docx_review as review  # noqa: E402  (test_docx_review put the script folders on the path)
+
+SRC = ROOT / "src"
+NOTE = '<w:r><w:footnoteReference w:id="1"/></w:r>'
+TEXTS = [
+    "המשורר כתב את כל שיריו בלילה, ולכן שירתו אפלה מאוד.",
+    "הדפוס הראשון ראה אור בשנת 1890 בעיר הנמל.",
+    "הקוראים קיבלו את הספר בשמחה גדולה, ואיש לא ציין זאת.",
+    "לסיכום, השירה אפלה מפני שנכתבה בלילה.",
+]
+REMARKS = {  # name: reviewer, category, paragraph, quote, offered wording, reason
+    "taken": ("hebrew", "wording", 0, "אפלה מאוד", "אפלה", "המילה מיותרת"),
+    "refused": ("hebrew", "wording", 2, "בשמחה גדולה", "בשמחה", "אפשר לקצר"),
+    "gap": ("logic", "reasoning-gap", 0, "ולכן שירתו", None, "מה מקשר בין הלילה לאפלה?"),
+    "source": ("citations", "unsupported-by-source", 1, "בשנת 1890", None, "השנה אינה מופיעה בעמוד המצוין"),
+    "flow": ("flow", "repetition", 3, "לסיכום", None, "הסיכום חוזר על הפתיחה"),
+}
+AUTHORS = {"logic": "Logic (Claude)", "hebrew": "Hebrew (Claude)", "citations": "Citations (Claude)", "flow": "Flow (Claude)"}
+
+
+@pytest.fixture(scope="module")
+def aw(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("aw")
+    program = bundle_aw(folder)
+    shutil.copytree(SRC / "scripts", folder / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    return program
+
+
+class Article:
+    """One project with one article, driven only through the command line and through its Word files."""
+
+    def __init__(self, program, folder):
+        self.program, self.folder = program, folder
+        (folder / ".academic-helper").mkdir(parents=True)
+        (folder / ".academic-helper" / "sources.json").write_text("[]", encoding="utf-8")
+        (folder.parent / "data" / "voice").mkdir(parents=True)
+        (folder.parent / "data" / "voice" / "rules.md").write_text("בלי סימני קריאה.", encoding="utf-8")
+        self.first = build(folder / "a.docx", [para(run(TEXTS[0])), para(run(TEXTS[1]), NOTE)] + [para(run(t)) for t in TEXTS[2:]])
+
+    def aw(self, *args):
+        return subprocess.run(["node", str(self.program), "--project-dir", str(self.folder), "--data-dir", str(self.folder.parent / "data"), *args],
+                              cwd=str(self.folder), env=clean_env(), capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+    def ok(self, *args):
+        done = self.aw(*args)
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+    def revise(self, command, *args, article="a.md"):
+        return self.ok("revise", command, "--article", article, *args)
+
+    def comments(self):
+        return {c["id"]: c for c in self.ok("comments", "list", "--article", "a.docx")}
+
+    def save(self, name, value):
+        (self.folder / name).write_text(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), encoding="utf-8")
+        return name
+
+    def review_copy(self):
+        """What a review leaves behind: the comments in the store and in a.review-1.docx."""
+        remarks = [dict(reviewer=r, category=c, kind="problem", severity="medium", part="body", p=p, quote=q, body=b, **({"replacement": n} if n else {}))
+                   for r, c, p, q, n, b in REMARKS.values()]
+        self.save("dump.jsonl", review.dump(self.first))
+        added = self.ok("comments", "add", "--article", "a.docx", "--comments", self.save("new.json", remarks), "--paragraphs", "dump.jsonl")
+        assert added["refused"] == []
+        self.ids = dict(zip(REMARKS, added["added"]))
+        spots = {name: dict(id=self.ids[name], author=AUTHORS[r[0]], part="body", p=r[2], quote=r[3]) for name, r in REMARKS.items()}
+        self.result, self.word = apply(self.first, plan(
+            suggestions=[dict(spots[name], replacement=r[4]) for name, r in REMARKS.items() if r[4]],
+            comments=[dict(spots[name], body=r[5]) for name, r in REMARKS.items()]), self.folder / "a.review-1.docx")
+        self.ok("comments", "mark", "--article", "a.docx", "--result", self.save("result.json", self.result))
+        return self.word
+
+    def written(self, name):
+        return next(w for w in self.result["written"] if w["id"] == self.ids[name])
+
+    def answer(self, path, value):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text("```json\n" + json.dumps(value, ensure_ascii=False) + "\n```\n", encoding="utf-8")
+
+
+@pytest.fixture
+def article(aw, tmp_path):
+    return Article(aw, tmp_path / "proj")
+
+
+def suggest(cid, reply, *edits, cites=False):
+    return {"id": cid, "outcome": "suggest", "reply": reply, "touchesCitation": cites,
+            "edits": [{"part": "body", "p": p, "quote": q, "replacement": n} for p, q, n in edits]}
+
+
+def says(cid, outcome, reply):
+    return {"id": cid, "outcome": outcome, "reply": reply}
+
+
+def threads(path):
+    return {t["body"]: t for t in review.read(str(path))["threads"]}
+
+
+def prompt_file(prompt, label):
+    return json.loads(Path(re.search("(?m)^" + re.escape(label) + ": (.+)$", prompt).group(1)).read_text(encoding="utf-8"))
+
+
+def author_types(path, paragraph, words):
+    """The author adds words of their own at the start of a paragraph, with tracking on."""
+    def change(name, tree):
+        if name == "word/document.xml":
+            p = list(tree.iter(W + "p"))[paragraph]
+            p.insert(0, etree.fromstring('<w:ins xmlns:w="{}" w:id="900" w:author="Dana" w:date="2026-03-01T10:00:00Z"><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:ins>'.format(W[1:-1], words)))
+    rewrite(path, change)
+
+
+def test_from_a_reviewed_word_file_to_the_next_one_and_once_more(article):
+    word = article.review_copy()
+    ids = article.ids
+    # what the author did in Word
+    marks = {name: set(article.written(name)["revisionIds"]) for name in ("taken", "refused")}
+    decide_changes(word, "accept", only=lambda e: e.get(W + "id") in marks["taken"])
+    decide_changes(word, "reject", only=lambda e: e.get(W + "id") in marks["refused"])
+    person_comment(word, 60, "Dana", "לרכך את הטענה", on=0)
+    person_comment(word, 61, "Dana", "להוסיף מראה מקום", on=2)
+    person_comment(word, 62, "Dana", "בדקתי, השנה נכונה", parent_para=article.written("source")["paraId"])
+    author_types(word, 3, "ללא ספק ")
+    word_saves(word)
+
+    first = article.revise("prepare", "--run", "revise-1")
+    assert first["word"] == "a.review-1.docx" and first["read"]["newComments"] == 2
+    assert (first["read"]["accepted"], first["read"]["rejected"]) == (1, 1)
+    assert first["open"] == {"total": 5, "yours": 2, "argument": 3, "wording": 0}
+    responder = first["responder"]
+    assert (SRC / "agents" / (responder["agent"].split(":")[1] + ".md")).is_file()
+    for hebrew in ("אפלה", "לרכך", "1890"):
+        assert hebrew not in responder["prompt"]  # paths only
+    asked = {c["body"]: c for c in prompt_file(responder["prompt"], "The open comments")}
+    soften, reference = asked["לרכך את הטענה"], asked["להוסיף מראה מקום"]
+    assert soften["reviewer"] == "author" and soften["author"] == "Dana"
+    assert [(r["author"], r["own"], r["body"]) for r in asked[REMARKS["source"][5]]["replies"]] == [("Dana", False, "בדקתי, השנה נכונה")]
+    assert [(r["quote"], r["replacement"]) for r in prompt_file(responder["prompt"], "Earlier rejections")] == [("בשמחה גדולה", "בשמחה")]
+    assert "The author's voice rules: " in responder["prompt"]
+    # the author's own tracked words are the text now
+    dump = Path(re.search("The article: (.+)", responder["prompt"]).group(1)).read_text(encoding="utf-8")
+    assert "ללא ספק לסיכום" in dump and "אפלה מאוד" not in dump
+    assert {w["what"] for w in json.loads(Path(first["authorSaid"]).read_text(encoding="utf-8"))} == {"comment", "reply", "rejection"}
+
+    # one quote that is not in the text, one change the author already rejected with more words quoted around it, one left out
+    article.answer(responder["answer"], {"outcomes": [
+        suggest(ids["gap"], "נוסף השלב החסר", (0, "ולכן כל שירתו", "ולכן, לדבריו, שירתו"), cites=True),
+        suggest(ids["source"], "הושמטה השנה", (1, "בשנת 1890 בעיר", "בעיר"), cites=True),
+        suggest(soften["id"], "הטענה צומצמה", (0, "את כל שיריו", "את רוב שיריו")),
+        suggest(reference["id"], "קוצר", (2, "הספר בשמחה גדולה,", "הספר בשמחה,"))]})
+    check = article.revise("check")
+    assert check["ready"] is False and check["usable"] == 2
+    again = {c["id"] for c in prompt_file(check["retry"]["prompt"], "The open comments")}
+    assert again == {ids["gap"], ids["flow"], reference["id"]}
+    article.answer(check["retry"]["answer"], {"outcomes": [
+        suggest(ids["gap"], "נוסף השלב החסר", (0, "ולכן שירתו", "ולכן, לדבריו, שירתו"), cites=True),
+        says(ids["flow"], "answer", "הסיכום מוסיף את הסיבה."),
+        suggest(reference["id"], "קוצר", (2, "בשמחה גדולה", "בשמחה"))]})
+    check = article.revise("check", "--retry")
+
+    # the auditor reads paragraphs of the article as they would read, never a comment or a reply
+    [auditor] = check["audit"]
+    batch = Path(re.search("this file: (.+)", auditor["prompt"]).group(1)).read_text(encoding="utf-8")
+    assert "ולכן, לדבריו, שירתו אפלה." in batch and "הדפוס הראשון ראה אור בעיר הנמל." in batch and "[footnote] לוי, הגן הנעול" in batch
+    for private in ("נוסף השלב החסר", "הושמטה השנה", REMARKS["gap"][5], "בדקתי"):
+        assert private not in batch + auditor["prompt"]
+    numbers = {re.search(r"PARAGRAPH_INDEX: (\d+)", block).group(0): block for block in batch.split("\n\n") if "PARAGRAPH_INDEX" in block}
+    verdicts = [{"paragraphIndex": int(key.split()[1]), **({"verdict": "FAIL", "feedback": '1. "ראה אור בעיר הנמל" — page mismatch: not on the page. Rewrite instructions: x.', "taggedText": None}
+                 if "הנמל" in block else {"verdict": "PASS", "feedback": "ok", "taggedText": "x"})} for key, block in numbers.items()]
+    article.answer(auditor["answer"], {"results": verdicts[:1]})
+    assert article.revise("audit")["again"][0]["answer"] == auditor["answer"]  # a paragraph without a verdict is no pass
+    article.answer(auditor["answer"], {"results": verdicts})
+    groups = {g["group"]: g for g in article.revise("audit")["groups"]}
+    assert {name: g["count"] for name, g in groups.items()} == {"wording": 1, "argument": 1, "answers": 1, "questions": 2}
+    failed = next(i for i in groups["questions"]["items"] if i["id"] == ids["source"])
+    assert "ראה אור בעיר הנמל" in failed["reply"] and "changes" not in failed
+
+    # the author leaves the answers out
+    built = article.revise("build", "--leave-out", "answers")
+    assert built["wrote"] and built["word"] == "a.review-2.docx"
+    assert built["counts"] == {"ask-author": 2, "suggest": 2, "answer": 0, "decline": 0}
+    message = built["message"]
+    assert message.index("Questions for you (2)") < message.index("Suggestions in the text: 2") < message.index("a.review-2.docx")
+    second = article.folder / "a.review-2.docx"
+    seen = threads(second)
+    assert {body: t["resolved"] for body, t in seen.items()} == {
+        "המילה מיותרת": False, "אפשר לקצר": False, REMARKS["gap"][5]: True, REMARKS["source"][5]: False, REMARKS["flow"][5]: False,
+        "לרכך את הטענה": True, "להוסיף מראה מקום": False}
+    assert [r["body"] for r in seen["לרכך את הטענה"]["replies"]] == ["הטענה צומצמה"]
+    assert len(seen[REMARKS["source"][5]]["replies"]) == 2 and seen[REMARKS["flow"][5]]["replies"] == []
+    assert texts(root(second))[0] == "המשורר כתב את רוב שיריו בלילה, ולכן, לדבריו, שירתו אפלה."
+    assert texts(root(second))[1:3] == [TEXTS[1] + "[1]", TEXTS[2]]
+    # nothing of the author's own changes was reverted or taken over
+    [own] = [e for e in root(second).iter(W + "ins") if e.get(W + "author") == "Dana"]
+    assert "".join(own.itertext()) == "ללא ספק "
+    assert {e.get(W + "author") for e in root(second).iter(W + "del")} == {"Revision (Claude)"}
+    status = {name: article.comments()[cid]["status"] for name, cid in dict(ids, soften=soften["id"], reference=reference["id"]).items()}
+    assert status == {"taken": "accepted", "refused": "rejected", "gap": "suggested", "source": "needs-author", "flow": "open", "soften": "suggested", "reference": "needs-author"}
+
+    # twice changes nothing
+    events = next((article.folder / ".academic-helper" / "reviews").glob("*/events.jsonl"))
+    before = events.read_bytes()
+    assert article.revise("build")["wrote"] is False
+    assert events.read_bytes() == before and not (article.folder / "a.review-3.docx").exists()
+    word_saves(second)
+    quiet = article.revise("prepare")
+    assert quiet["open"]["total"] == 1 and quiet["read"] == {"newComments": 0, "accepted": 0, "rejected": 0, "partly": 0, "changedByHand": 0}
+
+    # the next round: the author rejects one of our changes, answers a question, and the comment left out comes up again
+    fix = next(e for e in review.read(str(second))["threads"] if e["body"] == "להוסיף מראה מקום")
+    person_comment(second, 80, "Dana", "כהן, עמוד 7", parent_para=fix["paraId"], para_id="00000ABC")
+    decide_changes(second, "reject", only=lambda e: "רוב" in "".join(e.itertext()) or "".join(e.itertext()) == "כל")
+    word_saves(second)
+    third = article.revise("prepare")
+    assert third["read"]["rejected"] == 1 and third["open"]["total"] == 2
+    assert ("את כל שיריו", "את רוב שיריו") in [(r["quote"], r["replacement"]) for r in prompt_file(third["responder"]["prompt"], "Earlier rejections")]
+    article.answer(third["responder"]["answer"], {"outcomes": [
+        says(ids["flow"], "decline", "הסיכום נחוץ."), suggest(reference["id"], "נוסף", (2, "זאת.", "זאת (כהן, עמ' 7)."))]})
+    assert [g["group"] for g in article.revise("check")["groups"]] == ["wording", "declined"]
+    last = article.revise("build")
+    assert last["word"] == "a.review-3.docx" and threads(article.folder / last["word"])["להוסיף מראה מקום"]["resolved"] is True
+    record = (article.folder / ".academic-helper" / "runs" / "revise-1" / "activity.jsonl").read_text(encoding="utf-8")
+    assert '"step":"update-draft"' in record and not re.search("[א-ת]", record)
+
+
+def test_a_comment_is_answered_for_three_rounds_and_then_listed(article):
+    person_comment(article.review_copy(), 60, "Dana", "למה?", on=3)
+    word = article.word
+
+    # the reviewers' own comments are settled in Word, so only the author's stays
+    def settle(name, tree):
+        if name == "word/commentsExtended.xml":
+            for row in list(tree.iter(W15 + "commentEx"))[:-1]:
+                row.set(W15 + "done", "1")
+
+    rewrite(word, settle)
+    decide_changes(word, "reject")
+    for n in range(3):
+        if n:
+            mine = threads(word)["למה?"]
+            person_comment(word, 100 + n, "Dana", "עדיין לא ברור {}".format(n), parent_para=mine["paraId"], para_id="0000A00{}".format(n))
+        word_saves(word)
+        got = article.revise("prepare")
+        [mine] = prompt_file(got["responder"]["prompt"], "The open comments")
+        article.answer(got["responder"]["answer"], {"outcomes": [says(mine["id"], "answer", "תשובה {}".format(n))]})
+        article.revise("check")
+        built = article.revise("build")
+        word = str(article.folder / built["word"])
+        assert "Answered without a change: 1" in built["message"]
+        assert threads(word)["למה?"]["resolved"] is False
+    person_comment(word, 110, "Dana", "ועדיין", parent_para=threads(word)["למה?"]["paraId"], para_id="0000A00F")
+    got = article.revise("prepare")
+    assert got["responder"] is None and got["afterTheLastRound"] == 1 and got["open"]["total"] == 0
+    built = article.revise("build")
+    assert built["wrote"] is False and "3 rounds" in built["message"] and "למה?" in built["message"]
+
+
+def test_the_author_chooses_when_the_file_named_is_not_the_latest(article):
+    article.review_copy()
+    got = article.revise("prepare")
+    article.answer(got["responder"]["answer"], {"outcomes": [says(article.ids[n], "answer", "כך.") for n in ("gap", "source", "flow")]})
+    article.revise("check")
+    assert article.revise("build")["word"] == "a.review-2.docx"
+    events = next((article.folder / ".academic-helper" / "reviews").glob("*/events.jsonl"))
+    before = events.read_bytes()
+    ask = article.revise("prepare", article="a.review-1.docx")
+    assert ask["choose"] is True and (ask["current"], ask["given"]) == ("a.review-2.docx", "a.review-1.docx")
+    assert events.read_bytes() == before  # nothing is read or recorded before the author chose
+    assert article.revise("prepare", "--take", "current", article="a.review-1.docx")["open"]["total"] == 0
+    # going on from the earlier file, its comments are open again, and the next copy takes a new number
+    back = article.revise("prepare", "--take", "given", article="a.review-1.docx")
+    assert back["word"] == "a.review-1.docx" and back["open"]["total"] == 3
+    article.answer(back["responder"]["answer"], {"outcomes": [says(article.ids[n], "answer", "אחרת.") for n in ("gap", "source", "flow")]})
+    article.revise("check")
+    assert article.revise("build")["word"] == "a.review-3.docx"
+    assert [r["body"] for r in threads(article.folder / "a.review-3.docx")[REMARKS["gap"][5]]["replies"]] == ["אחרת."]
+
+
+def test_an_open_or_changed_file_is_not_written(article):
+    word = article.review_copy()
+    owner = article.folder / "~$review-1.docx"
+    owner.write_bytes(b"")
+    done = article.aw("revise", "prepare", "--article", "a.docx", "--take", "current")
+    assert done.returncode == 3 and "Save it, close it" in done.stderr
+    owner.unlink()
+    got = article.revise("prepare")
+    article.answer(got["responder"]["answer"], {"outcomes": [says(article.ids[n], "answer", "כך.") for n in ("gap", "source", "flow")]})
+    early = article.aw("revise", "build", "--article", "a.md")
+    assert early.returncode == 2 and "not checked yet" in early.stderr
+    article.revise("check")
+    word_saves(word)  # the author saved something in between
+    late = article.aw("revise", "build", "--article", "a.md")
+    assert late.returncode == 2 and "changed after it was read" in late.stderr
+    assert not (article.folder / "a.review-2.docx").exists()
+    assert article.comments()[article.ids["gap"]]["status"] == "open"
+
+
+def test_a_suggestion_word_cannot_hold_never_resolves_its_comment(article):
+    article.review_copy()
+    got = article.revise("prepare")
+    article.answer(got["responder"]["answer"], {"outcomes": [
+        suggest(article.ids["gap"], "נוסף שלב", (0, "ולכן שירתו", "ולכן \u0001 שירתו")), says(article.ids["source"], "answer", "כך."), says(article.ids["flow"], "answer", "כך.")]})
+    article.revise("check")
+    built = article.revise("build")
+    assert built["word"] == "a.review-2.docx" and built["counts"]["suggest"] == 0 and built["counts"]["ask-author"] == 1
+    assert threads(article.folder / "a.review-2.docx")[REMARKS["gap"][5]]["resolved"] is False
+    assert article.comments()[article.ids["gap"]]["status"] == "needs-author"
+
+
+def test_every_command_the_phase_names_is_accepted(article):
+    text = (SRC / "skills" / "write" / "phases" / "revise.md").read_text(encoding="utf-8")
+    text = text[:text.index("## Editor mode")]
+    named = set(re.findall(r"`revise (\w+)", text))
+    assert named == {"prepare", "check", "audit", "build"}
+    for command in named:  # a known command asks for the article, an unknown one lists the commands
+        assert "--article is required" in article.aw("revise", command).stderr
+    for flag in ("--take current", "--take given", "--retry", "--final", "--leave-out"):
+        assert flag in text
+
+
+def test_classify_takes_what_the_plain_reader_prints(article):
+    items = [{"id": "comment-1", "kind": "comment", "text": "למה?", "author": "Dana"}]
+    for value, refused in (({"items": items, "summary": {}}, False), (items, False), ({"summary": {}}, True)):
+        done = article.aw("revise", "classify", "--items", article.save("items.json", value), "--run", "r")
+        # with no Google key here it always stops, but only the last one because of its shape
+        assert done.returncode == 2 and ("list of items" in done.stderr) is refused, done.stderr
