@@ -96,6 +96,8 @@ Run `book next` and do what its `say` says. Then run it again, until `step` is `
 - With `agents`: start each entry as in step 2 above (its `agent` as `subagent_type`, the prompt exactly as given), at most six at once, and save each answer exactly as returned to its `answer` path. Then run `book collect`. When `retry` is not empty, start its entries once in the same way and run `book collect --retry`. An empty `agents` list means that all the answers are already there: run `book collect`.
 - With `gemini`: run `book gemini`. Exit code 4 means that Gemini stopped, usually at the dollar limit; go on with `book next`, which says how to continue. The 1.50 dollars are for the whole book run. The notes and the comparison always run on Claude; say so once.
 - After `book collect` or `book gemini` for a chapter or for the comparison, run `book checker`. When `needed` is true, start its `agent`, save the answer and run `book checker --apply`; when that fails, start the agent once more. Do the same when `step` is `check`.
+- When an answer of any of these commands has `dropped`, a chapter was taken out while its step was under way. Tell the author that sentence, leave the agents of that step, and run `book next`.
+- When a command says that the chapters are not the ones the author confirmed, go back to B1: show the new list and ask again. What is finished stays.
 
 **When a usage limit is reached, or agents stop answering for another reason than their task**, do not run `book collect` for this step and do not start more agents. The answers already saved stay, and so does every finished chapter. Tell the author the `ifYouStop` line of the last `book next`: the same command later does only what is left.
 

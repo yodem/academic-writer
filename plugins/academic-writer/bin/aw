@@ -49180,9 +49180,9 @@ function voiceSync(direction, options = {}) {
 }
 
 // src/revise.ts
-import { appendFileSync as appendFileSync4, existsSync as existsSync15, mkdirSync as mkdirSync8, readdirSync as readdirSync8, readFileSync as readFileSync15, writeFileSync as writeFileSync9 } from "node:fs";
+import { appendFileSync as appendFileSync4, existsSync as existsSync15, mkdirSync as mkdirSync9, readdirSync as readdirSync8, readFileSync as readFileSync15, writeFileSync as writeFileSync9 } from "node:fs";
 import { createHash as createHash9, randomBytes as randomBytes4 } from "node:crypto";
-import { basename as basename14, dirname as dirname11, join as join21, relative as relative5, resolve as resolve16 } from "node:path";
+import { basename as basename14, dirname as dirname12, join as join21, relative as relative5, resolve as resolve16 } from "node:path";
 
 // src/comments.ts
 import { closeSync, existsSync as existsSync13, fstatSync, mkdirSync as mkdirSync7, openSync, readdirSync as readdirSync6, readFileSync as readFileSync13, readSync, realpathSync as realpathSync5, renameSync as renameSync5, rmSync as rmSync7, statSync as statSync6, writeFileSync as writeFileSync8 } from "node:fs";
@@ -53682,16 +53682,24 @@ function recordRevision(store2, outcomes, before, applied, now, made = {}) {
     return { events, result: { file, orphaned: orphanedBy(events) } };
   });
 }
+function renamedFile(store2, path2) {
+  update(store2, ({ state }) => {
+    if (!state.file) return { events: [], result: void 0 };
+    const file = { ...state.file, path: relativeTo(store2.project, path2), round: splitName(path2).round };
+    return { events: sameFile(state.file, file) ? [] : [{ type: "file", file }], result: void 0 };
+  });
+}
 function returnTo(store2, path2) {
   const file = fileRef(store2, path2);
   return update(store2, ({ events }) => {
     const opens2 = events.map((event2) => event2.type === "file" || event2.type === "marked" || event2.type === "returned" ? event2.file.path : void 0);
     const last = opens2.lastIndexOf(file.path);
     if (last < 0) return { events: [], result: false };
+    const { sha256: read } = events[last].file;
     let until = opens2.findIndex((other, i2) => i2 > last && other !== void 0);
     until = (until < 0 ? events.length : until) - 1;
     if (until > last && until < events.length - 1 && events[until].type === "responded") until -= 1;
-    return { events: [{ type: "returned", to: events[until].id, file }], result: true };
+    return { events: [{ type: "returned", to: events[until].id, file: { ...file, sha256: read } }], result: true };
   });
 }
 function markApplied(store2, applied, texts, from, was) {
@@ -53703,14 +53711,6 @@ function markApplied(store2, applied, texts, from, was) {
     const events = before ? [] : [{ type: "marked", file, written: applied.written, skipped: applied.skipped }];
     if (texts && !before) events.push(...anchorEvents(after(events), texts, rewrittenBy(state, applied, was)));
     return { events, result: { file, written: applied.written.length, skipped: applied.skipped.length, orphaned: orphanedBy(events) } };
-  });
-}
-function markFile(store2, path2, texts) {
-  const file = fileRef(store2, path2);
-  return update(store2, ({ state }) => {
-    const events = sameFile(state.file, file) ? [] : [{ type: "file", file }];
-    if (texts) events.push(...anchorEvents(state, texts));
-    return { events, result: { file, orphaned: orphanedBy(events) } };
   });
 }
 function markVerdicts(store2, verdicts) {
@@ -53975,7 +53975,6 @@ var USAGE3 = `expected aw comments <command> --article <file.docx or file.md>, o
   list     [--open] [--known] [--status a,b] [--reviewer <name>]
   respond  --plan <json> --paragraphs <dump>
   mark     --result <json> [--paragraphs <dump>]
-  mark     --file <docx> [--paragraphs <dump>]
   mark     --verdicts <json>
   mark     --reviewer <name> --state started|finished|failed [--chapter <id>] [--reason <text>]
   import   --read <json> --paragraphs <dump> [--file <docx>]
@@ -54044,7 +54043,6 @@ ${USAGE3}`);
     }
     if (command3 === "mark") {
       if (value("--result")) print(markApplied(store2, parseShape("applyResult", readJson3(need2("--result")), "the result"), maybeTexts()));
-      else if (value("--file")) print(markFile(store2, need2("--file"), maybeTexts()));
       else if (value("--verdicts")) print(markVerdicts(store2, parseShape("checkerVerdicts", readJson3(need2("--verdicts")), "the verdicts").verdicts));
       else {
         const state = need2("--state");
@@ -54072,8 +54070,8 @@ ${USAGE3}`);
 
 // src/book-chapters.ts
 import { createHash as createHash8 } from "node:crypto";
-import { existsSync as existsSync14, readdirSync as readdirSync7, readFileSync as readFileSync14, renameSync as renameSync6, statSync as statSync7 } from "node:fs";
-import { basename as basename13, join as join20, relative as relative4, resolve as resolve15 } from "node:path";
+import { existsSync as existsSync14, mkdirSync as mkdirSync8, readdirSync as readdirSync7, readFileSync as readFileSync14, renameSync as renameSync6, statSync as statSync7 } from "node:fs";
+import { basename as basename13, dirname as dirname11, join as join20, relative as relative4, resolve as resolve15 } from "node:path";
 var settings2 = thresholds_default.review;
 var fail3 = (reason) => new Error(`ERROR book: ${reason}`);
 function bookAt(project, given) {
@@ -54097,7 +54095,7 @@ var isText = (value) => typeof value === "string";
 var isFlag = (value) => typeof value === "boolean";
 var isStem = (value) => isText(value) && value !== "" && value !== "." && value !== ".." && !/[\\/\0]/u.test(value);
 function isSaved(value) {
-  return isRecord5(value) && fits(CHAPTER)(value.id) && isText(value.title) && fits(HASH)(value.hash) && (value.stem === void 0 || isStem(value.stem)) && tableOf(value.read, (name) => [...SUBSTANCE, ...LANGUAGE].includes(name), fits(HASH)) && (value.out === void 0 || value.out === true) && (value.notes === void 0 || isRecord5(value.notes) && fits(HASH)(value.notes.made) && fits(HASH)(value.notes.seen));
+  return isRecord5(value) && fits(CHAPTER)(value.id) && isText(value.title) && fits(HASH)(value.hash) && (value.stem === void 0 || isStem(value.stem)) && tableOf(value.read, (name) => [...SUBSTANCE, ...LANGUAGE].includes(name), fits(HASH)) && (value.out === void 0 || value.out === true) && (value.gone === void 0 || value.gone === true) && (value.notes === void 0 || isRecord5(value.notes) && fits(HASH)(value.notes.made) && fits(HASH)(value.notes.seen));
 }
 function isRun(value) {
   const known = (id) => fits(CHAPTER)(id) || id === "comparison";
@@ -54218,7 +54216,8 @@ function chaptersOfFolder(at, used) {
     const all = dumpOnce(at, word.path, used);
     const rows = stretch(all, 0, Number.MAX_SAFE_INTEGER);
     const heading = rows.find((row) => row.heading !== null || /^title$/iu.test(row.style));
-    return { title: heading?.text.trim() ?? stem, stem, rows, all, store: store2, word: word.path, created: word.created, warning: word.warning, hash: hashOf(rows) };
+    const recorded = loadState(store2).file;
+    return { title: heading?.text.trim() ?? stem, stem, ...recorded && !existsSync14(resolve15(at.project, recorded.path)) ? { lost: true } : {}, rows, all, store: store2, word: word.path, created: word.created, warning: word.warning, hash: hashOf(rows) };
   });
 }
 function look(at, book, level = book?.level) {
@@ -54234,16 +54233,26 @@ function look(at, book, level = book?.level) {
     const file = join20(at.dir, "texts", `${was.hash}.json`);
     return existsSync14(file) ? JSON.parse(readFileSync14(file, "utf8")) : [];
   };
+  const storeOf = (was) => {
+    const store2 = chapterStore(at, was.stem);
+    const aside = asideOf(at, was.id);
+    return existsSync14(aside) ? { ...store2, folder: inReview(aside) } : store2;
+  };
+  const once = (title) => found.filter((one) => one.title === title).length === 1 && saved.filter((one) => one.title === title).length === 1;
+  const sameName = (now, was) => now.stem === was.stem;
   const rules = [
     (now, was) => now.hash === was.hash,
-    (now, was) => sameText2(at.dir, was.hash, now, offered(was.stem === void 0 ? now.store : openStore(at.project, join20(at.path, `${was.stem}.docx`)))),
-    (now, was) => now.stem !== void 0 && now.stem === was.stem,
-    (now, was) => now.title === was.title,
-    (now, was) => now.rows.length > 1 && bare2(textOf(now.rows)) === bare2(kept(was))
+    (now, was) => sameText2(at.dir, was.hash, now, offered(was.stem === void 0 ? now.store : storeOf(was))),
+    (now, was) => now.rows.length > 1 && bare2(textOf(now.rows)) === bare2(kept(was)),
+    (now, was) => !was.gone && now.title === was.title && once(now.title),
+    (now, was) => now.stem !== void 0 && was.stem !== void 0 && holdsThreads(at, storeOf(was), now.word),
+    (now, was) => !was.gone && now.stem !== void 0 && sameName(now, was),
+    (now, was) => !was.gone && now.title === was.title
   ];
-  for (const rule of rules) for (const now of found) {
-    if (pairs.has(now)) continue;
-    const was = saved.find((one) => !taken.has(one) && rule(now, one));
+  const order = [...found].sort((a, b) => Number(a.lost ?? false) - Number(b.lost ?? false));
+  for (const rule of rules) for (const stayed of [true, false]) for (const now of order) {
+    if (pairs.has(now) || stayed && now.lost) continue;
+    const was = saved.find((one) => !taken.has(one) && (!stayed || sameName(now, one)) && rule(now, one));
     if (was) {
       pairs.set(now, was);
       taken.add(was);
@@ -54265,9 +54274,9 @@ function look(at, book, level = book?.level) {
   chapters.filter((chapter) => !chapter.out).forEach((chapter, i2) => {
     chapter.n = i2 + 1;
   });
-  const known = chapters.filter((chapter) => saved.some((one) => one.id === chapter.id)).map((chapter) => chapter.id);
+  const known = chapters.filter((chapter) => saved.some((one) => one.id === chapter.id && !one.gone)).map((chapter) => chapter.id);
   const gone = saved.filter((one) => !taken.has(one));
-  const before = saved.filter((one) => taken.has(one)).map((one) => one.id);
+  const before = saved.filter((one) => taken.has(one) && !one.gone).map((one) => one.id);
   return { chapters, opening, ...top === void 0 ? {} : { level: top }, gone, added: chapters.filter((chapter) => !known.includes(chapter.id)), moved: known.some((id, i2) => id !== before[i2]) };
 }
 function offered(store2) {
@@ -54277,24 +54286,64 @@ function offered(store2) {
 function toSaved({ id, title, stem, rows, read, notes, out }, dir) {
   return { id, title, ...stem === void 0 ? {} : { stem }, hash: keepText(dir, rows), read, ...notes ? { notes } : {}, ...out ? { out } : {} };
 }
-function moveStores(at, book, chapters) {
-  const folderOf3 = (stem) => openStore(at.project, join20(at.path, `${stem}.docx`)).folder;
-  const moves = chapters.flatMap((chapter) => {
-    const was = book.chapters.find((one) => one.id === chapter.id)?.stem;
-    return was === void 0 || chapter.stem === void 0 || was === chapter.stem || !existsSync14(folderOf3(was)) ? [] : [{ from: folderOf3(was), to: chapter.store.folder, chapter }];
+var chapterStore = (at, stem) => openStore(at.project, join20(at.path, `${stem}.docx`));
+var asideOf = (at, id) => join20(at.dir, "moving", id);
+function holdsThreads(at, store2, word) {
+  const state = loadState(store2);
+  const known = knownForRead(state);
+  if (![...state.comments.values()].some((c) => c.wordId !== void 0)) return false;
+  const list = join20(at.dir, "known.json");
+  writeJson(list, known);
+  const run = python("docx_review.py", ["read", word, "--known", list]);
+  if (run.status !== 0) return false;
+  return JSON.parse(run.stdout).threads.some((thread) => {
+    const c = thread.id ? state.comments.get(thread.id) : void 0;
+    return c !== void 0 && c.author === thread.author && thread.body.includes((c.wordBody ?? c.body).trim());
   });
-  for (const { from, to } of moves) {
-    inReview(from);
-    inReview(to);
+}
+function fileAfter(at, store2, stem, other) {
+  const file = loadState(store2).file;
+  if (!file) return void 0;
+  const names = readdirSync7(at.path).filter((name) => /^[^~.].*\.docx$/iu.test(name) && splitName(name).stem === stem).sort((a, b) => splitName(b).round - splitName(a).round);
+  const later = other && loadState(other).file;
+  const newer = later && later.round > file.round ? names.find((name) => splitName(name).round === later.round && holdsThreads(at, store2, join20(at.path, name))) : void 0;
+  const found = newer ?? names.find((name) => splitName(name).round === file.round) ?? names.find((name) => holdsThreads(at, store2, join20(at.path, name)));
+  return join20(at.path, found ?? `${stem}${file.round ? `.review-${file.round}` : ""}.docx`);
+}
+function moveStores(at, book, chapters) {
+  const stemNow = (saved) => chapters.find((one) => one.id === saved.id)?.stem;
+  let renamed = false;
+  for (const saved of book.chapters) {
+    if (saved.stem === void 0 || stemNow(saved) === saved.stem) continue;
+    if (stemNow(saved) !== void 0) renamed = true;
+    const taken = saved.gone || book.chapters.some((one) => one !== saved && one.stem === saved.stem && stemNow(one) === one.stem);
+    const aside = asideOf(at, saved.id);
+    if (taken || existsSync14(aside)) continue;
+    const { folder } = chapterStore(at, saved.stem);
+    if (existsSync14(folder)) {
+      mkdirSync8(dirname11(inReview(aside)), { recursive: true });
+      renameSync6(inReview(folder), aside);
+    }
   }
-  for (const { from } of moves) renameSync6(from, `${from}.moving`);
-  for (const { from, to, chapter } of moves) {
-    if (existsSync14(to)) renameSync6(to, `${to}.old-${Date.now()}`);
-    renameSync6(`${from}.moving`, to);
-    const files = readdirSync7(at.path).filter((name) => /\.docx$/iu.test(name) && splitName(name).stem === chapter.stem).sort((a, b) => splitName(b).round - splitName(a).round);
-    if (files[0] && loadState(chapter.store).file) markFile(chapter.store, join20(at.path, files[0]));
+  if (renamed) {
+    for (const saved of book.chapters) {
+      const stem = stemNow(saved);
+      if (saved.stem !== void 0 && stem !== void 0) saved.stem = stem;
+    }
+    saveBook(at, book);
   }
-  return moves.length > 0;
+  for (const saved of book.chapters) {
+    const aside = asideOf(at, saved.id);
+    if (saved.stem === void 0 || stemNow(saved) === void 0 || !existsSync14(aside)) continue;
+    const to = chapterStore(at, saved.stem);
+    const store2 = { ...to, folder: inReview(aside) };
+    const word = fileAfter(at, store2, saved.stem, existsSync14(to.folder) ? to : void 0);
+    if (word) renamedFile(store2, word);
+    if (existsSync14(inReview(to.folder))) renameSync6(to.folder, `${to.folder}.old-${Date.now()}`);
+    renameSync6(aside, to.folder);
+    renamed = true;
+  }
+  return renamed;
 }
 function chaptersIn(store2, all) {
   const book = loadBook(join20(store2.folder, "book"));
@@ -54326,7 +54375,7 @@ function voiceDir() {
   return dataOverride2 ?? join21(dataDir(), "voice");
 }
 function append(file, row) {
-  mkdirSync8(dirname11(file), { recursive: true });
+  mkdirSync9(dirname12(file), { recursive: true });
   appendFileSync4(file, `${JSON.stringify(row)}
 `, "utf8");
 }
@@ -54390,7 +54439,7 @@ async function applyItems(plan2) {
       }
     } else if (item.category === "argument") {
       const file = join21(projectDir(), ".academic-helper", "revise-todo.md");
-      mkdirSync8(join21(projectDir(), ".academic-helper"), { recursive: true });
+      mkdirSync9(join21(projectDir(), ".academic-helper"), { recursive: true });
       appendFileSync4(file, `
 - [ ] ${item.author ? `${item.author}: ` : ""}${String(item.proposal.text ?? JSON.stringify(item.proposal))}
 `, "utf8");
@@ -54405,7 +54454,7 @@ async function applyItems(plan2) {
         continue;
       }
       const dir = voiceDir();
-      mkdirSync8(dir, { recursive: true });
+      mkdirSync9(dir, { recursive: true });
       const { before, after } = item.proposal;
       if (before || after) appendVoicePair({ before: String(before ?? ""), after: String(after ?? ""), source: plan2.runId }, dataOverride2 ?? dataDir());
       if (item.proposal.styleWords !== void 0) writeVoiceStyleWords(item.proposal.styleWords, dataOverride2 ?? dataDir());
@@ -54473,7 +54522,7 @@ function wordFile(store2, take) {
   if (named2 && !existsSync15(article)) throw fail4(`there is no file ${shown2(store2, article)}`);
   const recorded = whichWord(store2, take, "revise", true);
   if (recorded !== void 0) return recorded;
-  const word = named2 ? article : join21(dirname11(article), `${splitName(article).stem}.docx`);
+  const word = named2 ? article : join21(dirname12(article), `${splitName(article).stem}.docx`);
   if (!existsSync15(word)) throw fail4(`${shown2(store2, article)} has no Word file yet. Run /academic-writer:write review first, or name the Word file that holds your comments.`);
   return word;
 }
@@ -54516,7 +54565,7 @@ function inChapters(asked, chapters) {
   return { groups, last: asked.filter((c) => !placed.has(c)) };
 }
 function otherChapter(store2, file, quotes) {
-  const folder = dirname11(file);
+  const folder = dirname12(file);
   if (!isInside(realPath(store2.project), folder)) return void 0;
   const stems = [.../* @__PURE__ */ new Set([splitName(file).stem, ...(existsSync15(folder) ? readdirSync8(folder) : []).filter((name) => /^[^~.].*\.docx$/iu.test(name)).map((name) => splitName(name).stem)])];
   let named2;
@@ -55373,8 +55422,8 @@ import { existsSync as existsSync18, readFileSync as readFileSync18, readdirSync
 import { join as join24 } from "node:path";
 
 // src/suggest.ts
-import { existsSync as existsSync17, lstatSync as lstatSync4, mkdirSync as mkdirSync9, readdirSync as readdirSync9, readFileSync as readFileSync17, writeFileSync as writeFileSync10 } from "node:fs";
-import { basename as basename15, dirname as dirname12, join as join23, relative as relative6, resolve as resolve17 } from "node:path";
+import { existsSync as existsSync17, lstatSync as lstatSync4, mkdirSync as mkdirSync10, readdirSync as readdirSync9, readFileSync as readFileSync17, writeFileSync as writeFileSync10 } from "node:fs";
+import { basename as basename15, dirname as dirname13, join as join23, relative as relative6, resolve as resolve17 } from "node:path";
 var fail5 = (reason) => new Error(`ERROR suggest: ${reason}`);
 var readText3 = (path2) => readFileSync17(path2, "utf8").replace(/^\uFEFF/u, "");
 var writeJson2 = (path2, value) => writeWork(path2, `${JSON.stringify(value, null, 2)}
@@ -55508,8 +55557,15 @@ function wordFileOf(store2) {
     if (existsSync17(resolve17(store2.project, recorded.path))) return resolve17(store2.project, recorded.path);
     throw fail5(`the current Word file of this article is ${recorded.path}, and it is not there. Put it back, or name another Word file of it.`);
   }
-  const own = /\.docx$/iu.test(article) ? article : join23(dirname12(article), `${splitName(article).stem}.docx`);
+  const own = /\.docx$/iu.test(article) ? article : join23(dirname13(article), `${splitName(article).stem}.docx`);
   return existsSync17(own) ? own : null;
+}
+function readBack(store2, word, paragraphs2) {
+  const known = join23(store2.folder, "known.json");
+  writeJson2(known, knownForRead(loadState(store2)));
+  const read = python3("docx_review.py", ["read", word, "--known", known]);
+  if (read.status !== 0) throw fail5(read.stderr.trim() || `${basename15(word)} could not be read`);
+  importRead(store2, JSON.parse(read.stdout), textsOf(paragraphs2), word);
 }
 function openWord(store2) {
   const word = wordFileOf(store2);
@@ -55518,13 +55574,7 @@ function openWord(store2) {
   if (wordOwnerFile(word)) throw fail5(`the file "${basename15(word)}" is open in Word. Save it, close it and run this again.`);
   const paragraphs2 = dumpArticle(word);
   const state = loadState(store2);
-  if (state.file || state.comments.size) {
-    const known = join23(store2.folder, "known.json");
-    writeJson2(known, knownForRead(state));
-    const read = python3("docx_review.py", ["read", word, "--known", known]);
-    if (read.status !== 0) throw fail5(read.stderr.trim() || `${basename15(word)} could not be read`);
-    importRead(store2, JSON.parse(read.stdout), textsOf(paragraphs2), word);
-  }
+  if (state.file || state.comments.size) readBack(store2, word, paragraphs2);
   const marks = python3("docx_marks.py", [word]);
   if (marks.status !== 0) throw fail5(marks.stderr.trim() || `${basename15(word)} could not be read`);
   const rows = jsonLines2(marks.stdout);
@@ -55580,7 +55630,7 @@ ${HEBREW.test(comment.quote) ? "\u05D4\u05E6\u05E2\u05D4" : "Suggestion"}: "${re
   if (problems.length) throw fail5(`the list of changes is not in the expected form: ${problems.slice(0, 3).join("; ")}`);
   const file = join23(store2.folder, "apply.json");
   writeJson2(file, input);
-  if (!state.file) markFile(store2, open4.word);
+  if (!state.file) readBack(store2, open4.word, open4.paragraphs);
   const { result, out, record: record2 } = applyNext(store2, open4.word, file, "suggest");
   for (const item of result.skipped) {
     const c = state.comments.get(item.id);
@@ -55678,7 +55728,7 @@ function separateDraftTags(project, runId2, unitIds) {
   return found;
 }
 function freeWordName(project, out) {
-  const folder = dirname12(out);
+  const folder = dirname13(out);
   const { stem, round } = splitName(out);
   const names = existsSync17(folder) ? readdirSync9(folder).filter((name) => /\.docx$/iu.test(name)).map(splitName) : [];
   const used = (name) => names.some((other) => other.stem === name.normalize("NFC")) || existsSync17(join23(reviewFolder(project, resolve17(folder, `${name}.docx`)), "events.jsonl"));
@@ -55829,7 +55879,7 @@ function writeOut(project, path2, text4) {
   }
   if (lstatSync4(path2, { throwIfNoEntry: false })?.isSymbolicLink()) throw fail5(`${basename15(path2)} is a link to another file, so nothing was written`);
   inProject(project, path2, "suggest");
-  mkdirSync9(dirname12(path2), { recursive: true });
+  mkdirSync10(dirname13(path2), { recursive: true });
   writeFileSync10(path2, text4, "utf8");
 }
 function extractText(store2, out, pick2 = {}) {
@@ -56179,7 +56229,7 @@ Return one JSON object with revised_text.`;
 // src/ocr.ts
 import { existsSync as existsSync19, mkdtempSync as mkdtempSync3, readFileSync as readFileSync20, readdirSync as readdirSync11, rmSync as rmSync9, statSync as statSync8, writeFileSync as writeFileSync12 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { dirname as dirname13, extname as extname2, isAbsolute as isAbsolute5, join as join25, resolve as resolve18 } from "node:path";
+import { dirname as dirname14, extname as extname2, isAbsolute as isAbsolute5, join as join25, resolve as resolve18 } from "node:path";
 import { spawnSync as spawnSync3 } from "node:child_process";
 var schema3 = { type: "array", items: { type: "object", required: ["page_number", "text", "is_born_digital"], properties: { page_number: { type: "integer" }, text: { type: "string" }, is_born_digital: { type: "boolean" }, confidence: { type: "string", enum: ["high", "medium", "low"] }, notes: { type: "string" } } } };
 var cfg = thresholds_default.ocr;
@@ -56209,7 +56259,7 @@ function countGeminiOcr(runId2) {
   }, 0);
 }
 function reserve(runId2, pages) {
-  makeWorkFolder(dirname13(reserveFile(runId2)));
+  makeWorkFolder(dirname14(reserveFile(runId2)));
   const row = (count3) => appendLine(reserveFile(runId2), { ts: (/* @__PURE__ */ new Date()).toISOString(), pid: process.pid, pages: count3, page_numbers: pages });
   row(pages.length);
   return () => row(-pages.length);
@@ -56252,7 +56302,7 @@ function checkOverrides(options) {
   if ((options.geminiModel || options.claudeModel) && !options.confirmCost) throw new AwError("ERROR", "ocr", "--gemini-model and --claude-model run a stronger model that needs the author's approval; add --confirm-cost to confirm");
 }
 function runScript2(name, args2) {
-  const plugin2 = resolve18(dirname13(process.argv[1] ?? ""), "..");
+  const plugin2 = resolve18(dirname14(process.argv[1] ?? ""), "..");
   const script = join25(plugin2, "scripts", "ocr", name);
   const env = pythonEnv(allowedEnv(process.env, "script"));
   const run = pythonProgram(script, args2, env);
@@ -56680,7 +56730,7 @@ import { randomBytes as randomBytes6 } from "node:crypto";
 import { createHash as createHash10, randomBytes as randomBytes5 } from "node:crypto";
 import { existsSync as existsSync21, lstatSync as lstatSync5, realpathSync as realpathSync6 } from "node:fs";
 import { appendFile, chmod, lstat as lstat2, mkdir as mkdir4, readFile as readFile4, rename as rename3, rm as rm4, writeFile as writeFile3 } from "node:fs/promises";
-import { dirname as dirname14, join as join27, sep as sep3 } from "node:path";
+import { dirname as dirname15, join as join27, sep as sep3 } from "node:path";
 
 // ../schemas/ledger-row.schema.json
 var ledger_row_schema_default = {
@@ -57314,7 +57364,7 @@ async function writeJson3(file, value, mode = 420) {
 `, mode);
 }
 async function writeText2(file, text4, mode = 420) {
-  await mkdir4(dirname14(file), { recursive: true });
+  await mkdir4(dirname15(file), { recursive: true });
   try {
     if ((await lstat2(file)).isSymbolicLink()) throw new LibraryError("config", `ERROR library eval: ${file} is a symbolic link; refusing to write it`);
   } catch (error) {
@@ -57358,7 +57408,7 @@ async function appendUsage(project, row) {
   if (checkSchema(ledger_row_schema_default, row).length > 0) return false;
   try {
     const file = inWork(join27(runFolderOf(project, row.run_id), "usage.jsonl"));
-    await mkdir4(dirname14(file), { recursive: true });
+    await mkdir4(dirname15(file), { recursive: true });
     await appendFile(file, `${JSON.stringify(row)}
 `, "utf8");
     return true;
@@ -57595,10 +57645,10 @@ async function indexBook(indexer, request) {
     return { ok: false, code, message: needsYes ? `${base} This book needs more than ${limits6.index.askAboveCalls} Gemini calls: ask the researcher, then run it again with --yes.` : base, needs_yes: needsYes, result: { ...pick(answer), trove_id: request.troveId }, read_back: null, ledger_recorded: ledger2 };
   }
   if (request.dryRun) return { ok: true, code: null, message: null, needs_yes: false, result, read_back: null, ledger_recorded: false };
-  const readBack = request.verify ? await verifyBook(indexer, request, result) : null;
-  const ledger = await recordUsage(indexer, request, answer, readBack === null || readBack.ok, readBack && !readBack.ok ? "read_back_failed" : null, wall);
-  if (readBack && !readBack.ok) return { ok: false, code: "read_back_failed", message: plainFailure("read_back_failed", readBack.problems.join("; ")), needs_yes: false, result, read_back: readBack, ledger_recorded: ledger };
-  return { ok: true, code: null, message: null, needs_yes: false, result, read_back: readBack, ledger_recorded: ledger };
+  const readBack2 = request.verify ? await verifyBook(indexer, request, result) : null;
+  const ledger = await recordUsage(indexer, request, answer, readBack2 === null || readBack2.ok, readBack2 && !readBack2.ok ? "read_back_failed" : null, wall);
+  if (readBack2 && !readBack2.ok) return { ok: false, code: "read_back_failed", message: plainFailure("read_back_failed", readBack2.problems.join("; ")), needs_yes: false, result, read_back: readBack2, ledger_recorded: ledger };
+  return { ok: true, code: null, message: null, needs_yes: false, result, read_back: readBack2, ledger_recorded: ledger };
 }
 function walkTree(nodes, visit) {
   if (!Array.isArray(nodes)) return;
@@ -61486,13 +61536,9 @@ var Work = class {
     this.changes.set(chapter.store.folder, changes);
     return sameText2(this.at.dir, hash, chapter, changes);
   }
-  /** Reads back what the author did in Word since the last command, as every review does first. Not while files wait to change names: their comments are still under the old ones. */
+  /** Reads back what the author did in Word since the last command, as every review does first. A left-out chapter without its latest copy holds nothing up. */
   sync() {
-    if (this.seen.chapters.some((chapter) => {
-      const was = this.book.chapters.find((one) => one.id === chapter.id);
-      return was !== void 0 && was.stem !== chapter.stem;
-    })) return;
-    const files = new Map(this.seen.chapters.map((chapter) => [chapter.store.folder, chapter]));
+    const files = new Map(this.seen.chapters.filter((chapter) => !(chapter.out && chapter.lost)).map((chapter) => [chapter.store.folder, chapter]));
     for (const chapter of files.values()) {
       currentWord(chapter.store);
       const { file } = loadState(chapter.store);
@@ -61501,7 +61547,7 @@ var Work = class {
     this.states.clear();
   }
   get stale() {
-    return !this.known || this.seen.moved || this.seen.added.length > 0 || this.seen.gone.some((chapter) => !chapter.out);
+    return !this.known || this.seen.moved || this.seen.added.length > 0 || this.seen.gone.some((chapter) => !chapter.out && !chapter.gone);
   }
   /** Saves the chapters as they are now. A text that only our own suggestions changed counts as read from here on. */
   save() {
@@ -61509,14 +61555,43 @@ var Work = class {
       chapter.read = Object.fromEntries(Object.entries(chapter.read).map(([member, hash]) => [member, hash !== chapter.hash && this.same(chapter, hash) ? keepText(this.at.dir, chapter.rows) : hash]));
       if (chapter.notes && this.same(chapter, chapter.notes.seen)) chapter.notes.seen = keepText(this.at.dir, chapter.rows);
     }
-    this.book.chapters = this.seen.chapters.map((chapter) => toSaved(chapter, this.at.dir));
+    this.keepChapters();
     saveBook(this.at, this.book);
+  }
+  /** The list as it is now, and after it the chapters the author took away. */
+  keepChapters() {
+    this.book.chapters = [...this.seen.chapters.map((chapter) => toSaved(chapter, this.at.dir)), ...this.seen.gone.map((chapter) => ({ ...chapter, gone: true }))];
   }
   need() {
     if (!this.book.run) throw fail3('nothing was started for this book: run "aw book prepare", show the author the list, and then "aw book confirm"');
     return this.book.run;
   }
 };
+function openBook(at, level) {
+  const work = new Work(at, level);
+  return at.kind === "folder" && work.known && moveStores(at, work.book, work.seen.chapters) ? new Work(at, level) : work;
+}
+var AGAIN = 'Run "aw book next".';
+function dropStep(work, run) {
+  const { current } = run;
+  if (!current) return void 0;
+  const left = current.ids.filter((id2) => work.chapters.some((chapter2) => chapter2.id === id2));
+  if (left.length === current.ids.length) return void 0;
+  if (left.length && (current.step === "notes" || current.collected)) {
+    current.ids = left;
+    return void 0;
+  }
+  delete run.current;
+  if (current.step === "compare") {
+    run.compareTried = false;
+    return "The comparison of the chapters was stopped, because a chapter it was made for is no longer in the review. It starts again with the chapters that are left. Everything that was finished stays.";
+  }
+  const [id] = current.ids;
+  const chapter = work.seen.chapters.find((one) => one.id === id);
+  if (chapter && current.step === "chapter" && unjudged(work.storeOf(chapter))) for (const member of setOf(run.round)) delete chapter.read[member];
+  const title = chapter?.title ?? work.book.chapters.find((one) => one.id === id)?.title;
+  return `${title === void 0 ? "The chapter that was being read" : `The chapter "${title}"`} is no longer in the review, so ${current.step === "chapter" ? "the reading of it" : "the notes on it"} was stopped. Everything that was finished stays.`;
+}
 function dueChapters(work, set, geminiOnly) {
   return work.chapters.flatMap((chapter) => {
     if (!sectionsOf(chapter.rows).length) return [];
@@ -61573,7 +61648,7 @@ function estimate(work, round, geminiOnly) {
   };
 }
 function prepareBook(at, asked) {
-  const work = new Work(at, asked.level);
+  const work = openBook(at, asked.level);
   work.sync();
   const { round, why } = choose(work, asked);
   const notRun = round ? setOf(round).flatMap((member) => {
@@ -61581,6 +61656,7 @@ function prepareBook(at, asked) {
     return reason ? [{ reviewer: member, why: reason }] : [];
   }) : [];
   const { seen } = work;
+  const goneNow = seen.gone.filter((chapter) => !chapter.gone);
   return {
     kind: at.kind,
     confirmed: !work.stale,
@@ -61597,7 +61673,7 @@ function prepareBook(at, asked) {
       ...work.known && seen.added.includes(chapter) ? { isNew: true } : {},
       ...sectionsOf(chapter.rows).length ? {} : { nothingToRead: true }
     })),
-    ...seen.gone.length ? { gone: seen.gone.map((chapter) => chapter.title) } : {},
+    ...goneNow.length ? { gone: goneNow.map((chapter) => chapter.title) } : {},
     ...seen.moved ? { moved: true } : {},
     ...seen.opening ? { opening: `The ${seen.opening} words before the first chapter are not read.` } : {},
     round,
@@ -61607,7 +61683,7 @@ function prepareBook(at, asked) {
   };
 }
 function confirmBook(at, asked) {
-  const work = new Work(at, asked.level);
+  const work = openBook(at, asked.level);
   const { book, seen } = work;
   if (asked.ids) {
     const unknown = asked.ids.filter((id) => !seen.chapters.some((chapter) => chapter.id === id));
@@ -61625,15 +61701,13 @@ function confirmBook(at, asked) {
     else chapter.out = true;
   }
   if (!work.chapters.length) throw fail3("no chapter is left to review");
-  if (at.kind === "folder" && work.known && moveStores(at, book, seen.chapters)) {
-    work.save();
-    return confirmBook(at, asked);
-  }
+  const dropped = book.run && !book.run.ended ? dropStep(work, book.run) : void 0;
+  const say = dropped ? { dropped } : {};
   if (seen.level !== void 0) book.level = seen.level;
   work.save();
   work.sync();
   const { round, why } = choose(work, asked);
-  if (!round) return { started: false, why, chapters: work.chapters.length };
+  if (!round) return { started: false, why, ...say, chapters: work.chapters.length };
   const going = book.run && !book.run.ended ? book.run : void 0;
   const current = going && going.round === round && going.geminiOnly === asked.geminiOnly ? going.current : void 0;
   book.run = {
@@ -61651,7 +61725,7 @@ function confirmBook(at, asked) {
   };
   startRunOnce(book.run.id, "book", at.project);
   saveBook(at, book);
-  return { started: true, run: book.run.id, round, why, chapters: work.chapters.length, more: 'Run "aw book next" and do what it says, until its step is "done" or "stopped".' };
+  return { started: true, run: book.run.id, round, why, ...say, chapters: work.chapters.length, more: 'Run "aw book next" and do what it says, until its step is "done" or "stopped".' };
 }
 var onlyHere = (chapter) => (all) => {
   const mine = new Set(chapter.rows.map((row) => `${row.part}#${row.p}`));
@@ -61659,18 +61733,20 @@ var onlyHere = (chapter) => (all) => {
 };
 var COMPARISON = "comparison";
 var waitingForAnswer = (agents) => agents.filter((agent) => !existsSync29(agent.answer));
-var unjudged = (work, store2) => (loadRound(store2)?.unchecked ?? []).some((id) => loadState(store2).comments.get(id)?.status === "open");
+var unjudged = (store2) => (loadRound(store2)?.unchecked ?? []).some((id) => loadState(store2).comments.get(id)?.status === "open");
 var stepFile = (at, name) => join36(at.dir, name);
 function nextStep(at, given) {
-  const work = new Work(at);
+  const work = openBook(at);
   const { book } = work;
   const run = work.need();
   if (run.ended) throw fail3('this round is finished. To start the next one run "aw book prepare" and "aw book confirm".');
   if (work.stale) throw fail3('the chapters are not the ones the author confirmed: some were added, removed or moved. Run "aw book prepare", show the list, and then "aw book confirm".');
+  const dropped = dropStep(work, run);
+  const say = dropped ? { dropped } : {};
   work.save();
   const left = () => {
     const reading = run.stopped ? [] : dueChapters(work, setOf(run.round), run.geminiOnly).filter(({ chapter }) => !run.tried.includes(chapter.id));
-    return { chaptersLeft: reading.length, ifYouStop: `Everything finished so far is saved. To go on later, run /academic-writer:write review --book "${given}" again: it does only what is left.` };
+    return { ...say, chaptersLeft: reading.length, ifYouStop: `Everything finished so far is saved. To go on later, run /academic-writer:write review --book "${given}" again: it does only what is left.` };
   };
   const { current } = run;
   if (current && !current.collected) {
@@ -61682,13 +61758,13 @@ function nextStep(at, given) {
     else run.compareTried = false;
     delete run.current;
   } else if (current) {
-    if (current.checks < 2 && (current.step === "compare" ? toJudge(work).length > 0 : current.step === "chapter" && unjudged(work, work.storeOf(work.chapter(current.ids[0]))))) return { step: "check", say: 'Run "aw book checker".', ...left() };
+    if (current.checks < 2 && (current.step === "compare" ? toJudge(work).length > 0 : current.step === "chapter" && unjudged(work.storeOf(work.chapter(current.ids[0]))))) return { step: "check", say: 'Run "aw book checker".', ...left() };
     delete run.current;
   }
   saveBook(at, book);
   if (at.kind === "folder" && run.toBuild.length) {
     buildNow(work, run);
-    return nextStep(at, given);
+    return { ...nextStep(at, given), ...say };
   }
   if (!run.stopped) {
     const step = nextChapter(work, run) ?? (run.round === "language" ? void 0 : nextNotes(work, run) ?? nextComparison(work, run));
@@ -61699,11 +61775,11 @@ function nextStep(at, given) {
   }
   if (at.kind === "file") buildNow(work, run);
   const message = finalMessage(work, run, given);
-  if (run.stopped) return { step: "stopped", message };
+  if (run.stopped) return { step: "stopped", ...say, message };
   run.ended = true;
   saveBook(at, book);
   emit(run.id, "book", "run_end", { exit: "OK" }, at.project);
-  return { step: "done", message };
+  return { step: "done", ...say, message };
 }
 function resume(work, run) {
   const { step, ids } = run.current;
@@ -61748,12 +61824,17 @@ function nextChapter(work, run) {
   for (const member of members) chapter.read[member] = keepText(at.dir, chapter.rows);
   run.current = { step: "chapter", ids: [chapter.id], collected: false, checks: 0 };
   run.tried.push(chapter.id);
-  work.book.chapters = work.seen.chapters.map((one) => toSaved(one, at.dir));
+  work.keepChapters();
   return chapterStep(chapter, run, plan2.agents, plan2.gemini, plan2.checks);
 }
 async function geminiChapter(at) {
-  const work = new Work(at);
+  const work = openBook(at);
   const run = work.need();
+  const dropped = dropStep(work, run);
+  if (dropped) {
+    saveBook(at, work.book);
+    return { result: { dropped, say: AGAIN }, stopped: false };
+  }
   const { current } = run;
   if (!run.geminiOnly || current?.step !== "chapter" || current.collected) throw fail3('no chapter waits for Gemini: run "aw book next"');
   const result = await gemini(work.storeOf(work.chapter(current.ids[0])));
@@ -61767,8 +61848,13 @@ var addToBuild = (run, id) => {
   if (!run.toBuild.includes(id)) run.toBuild.push(id);
 };
 function collectStep(at, options) {
-  const work = new Work(at);
+  const work = openBook(at);
   const run = work.need();
+  const dropped = dropStep(work, run);
+  if (dropped) {
+    saveBook(at, work.book);
+    return { dropped, say: AGAIN, retry: [] };
+  }
   const { current } = run;
   if (!current || options.retry && !current.collected) throw fail3('no agents are out: run "aw book next"');
   if (current.step === "chapter" && run.geminiOnly) throw fail3('this chapter is read by Gemini: run "aw book gemini"');
@@ -61781,13 +61867,21 @@ function collectStep(at, options) {
     result = got;
   } else result = current.step === "notes" ? collectNotes(work, run, options.retry ?? false) : collectComparison(work, run, options.retry ?? false);
   current.collected = true;
-  work.book.chapters = work.seen.chapters.map((one) => toSaved(one, at.dir));
+  for (const saved of work.book.chapters) {
+    const notes = work.seen.chapters.find((one) => one.id === saved.id)?.notes;
+    if (notes) saved.notes = notes;
+  }
   saveBook(at, work.book);
   return result;
 }
 function checkerStep(at, options) {
-  const work = new Work(at);
+  const work = openBook(at);
   const run = work.need();
+  const dropped = dropStep(work, run);
+  if (dropped) {
+    saveBook(at, work.book);
+    return { needed: false, dropped, say: AGAIN };
+  }
   const { current } = run;
   if (!current?.collected || current.step === "notes") return { needed: false };
   const store2 = current.step === "chapter" ? work.storeOf(work.chapter(current.ids[0])) : void 0;
@@ -61984,7 +62078,7 @@ Your earlier answer could not be used: ${summaryBad.slice(0, 3).join("; ") || "i
     addToBuild(run, at.kind === "file" ? COMPARISON : chapter.id);
     (book.comparison ??= { key: "", ids: [] }).ids = [.../* @__PURE__ */ new Set([...book.comparison.ids, ...result.added])];
   }
-  book.comparison = { key: comparisonKey(withText(work)), ids: book.comparison?.ids ?? [] };
+  book.comparison = { key: comparisonKey(run.current.ids.flatMap((id) => withText(work).find((chapter) => chapter.id === id) ?? [])), ids: book.comparison?.ids ?? [] };
   const again = refused.length > 0 && !retrying;
   const file = agent.answer.replace(/\.txt$/u, ".refused.json");
   if (again) writeJson(file, refused);
@@ -61999,13 +62093,20 @@ Answer in the same format. In "comments" give only corrected versions of those, 
   };
 }
 var comparisonStores = (work) => [...new Map(work.chapters.map((chapter) => [chapter.store.folder, { ...chapter.store, scope: COMPARISON }])).values()];
+function otherOf(work, chapter, comment) {
+  const { secondQuote } = comment;
+  if (secondQuote?.file === void 0) return chapter;
+  const { stem } = splitName(secondQuote.file);
+  const holds = work.seen.chapters.filter((one) => one !== chapter && one.rows.some((row) => row.text.includes(secondQuote.quote)));
+  return holds.find((one) => one.stem === stem) ?? holds[0] ?? work.seen.chapters.find((one) => one !== chapter && one.stem === stem);
+}
 function toJudge(work) {
   return comparisonStores(work).flatMap((one) => {
     const { comments: all } = loadState(one);
     return (loadRound(one)?.unchecked ?? []).flatMap((id) => {
       const comment = all.get(id);
       const chapter = comment && work.chapters.find((row) => row.store.folder === one.folder && row.rows.some((item) => item.part === comment.part && item.p === comment.p));
-      return comment?.status === "open" && chapter ? [{ chapter, comment }] : [];
+      return comment?.status === "open" && chapter && otherOf(work, chapter, comment) ? [{ chapter, comment }] : [];
     });
   });
 }
@@ -62013,14 +62114,14 @@ function comparisonChecker(work, run) {
   const { at } = work;
   const open4 = toJudge(work);
   if (!open4.length) return { needed: false };
-  const files = at.kind === "file" ? [work.chapters[0]] : work.chapters;
+  const files = at.kind === "file" ? [work.chapters[0]] : work.seen.chapters;
   const step = at.kind === "file" ? 0 : 1e5;
   const moved = (index, row) => {
     const [kind, number2] = row.part.split(":");
     return { ...row, part: number2 === void 0 ? row.part : `${kind}:${Number(number2) + index * step}`, p: row.part === "body" && row.p !== null ? row.p + index * step : row.p };
   };
   const indexOf = (chapter) => at.kind === "file" ? 0 : files.indexOf(chapter);
-  const second = (comment, from) => comment.secondQuote?.file === void 0 ? indexOf(from) : files.findIndex((one) => one.stem === splitName(comment.secondQuote.file).stem);
+  const second = (comment, from) => indexOf(otherOf(work, from, comment));
   const rows = files.flatMap((chapter, index) => around(chapter.all, open4.flatMap(({ chapter: from, comment }) => [
     ...indexOf(from) === index ? [{ part: comment.part, p: comment.p }] : [],
     ...comment.secondQuote && second(comment, from) === index ? [comment.secondQuote] : []
@@ -62077,11 +62178,11 @@ function buildNow(work, run) {
   const done = [...run.toBuild];
   if (at.kind === "file" && done.length) {
     const base = work.chapters[0].store;
-    write3("", base, [...work.chapters.map((chapter) => work.storeOf(chapter)), { ...base, scope: COMPARISON }]);
+    write3("", base, [...work.seen.chapters.map((chapter) => work.storeOf(chapter)), { ...base, scope: COMPARISON }]);
     run.toBuild = [];
   }
   if (at.kind === "folder") for (const id of done) {
-    const chapter = work.chapters.find((one) => one.id === id);
+    const chapter = work.seen.chapters.find((one) => one.id === id && !(one.out && one.lost));
     if (chapter) write3(id, chapter.store, [chapter.store, { ...chapter.store, scope: COMPARISON }]);
     run.toBuild = run.toBuild.filter((one) => one !== id);
     saveBook(at, book);
@@ -62092,10 +62193,10 @@ function finalMessage(work, run, given) {
   const { at } = work;
   const lines = [];
   if (run.stopped) lines.push(`The run stopped: ${run.stopped}. Everything finished so far is saved and is in Word.`);
-  for (const [id, item] of Object.entries(run.built)) lines.push(`${id ? `${work.chapters.find((chapter) => chapter.id === id)?.title ?? id}: ` : ""}${item.inWord} comment(s) in ${item.word}. Report: ${shown(at.project, item.report)}`);
+  for (const [id, item] of Object.entries(run.built)) lines.push(`${id ? `${work.seen.chapters.find((chapter) => chapter.id === id)?.title ?? id}: ` : ""}${item.inWord} comment(s) in ${item.word}. Report: ${shown(at.project, item.report)}`);
   lines.push(Object.keys(run.built).length ? REPORT_ONLY : "Nothing new to add to Word.");
   const scores = Object.entries(run.scores).flatMap(([id, score]) => {
-    const chapter = work.chapters.find((one) => one.id === id);
+    const chapter = work.seen.chapters.find((one) => one.id === id);
     return chapter ? [`- ${chapter.title}: ${score}`] : [];
   });
   if (scores.length) lines.push("Scorecard of each chapter:", ...scores);
