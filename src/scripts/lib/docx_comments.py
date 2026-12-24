@@ -22,6 +22,7 @@ import re
 import tempfile
 import zipfile
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
+from xml.parsers import expat
 
 from lxml import etree
 
@@ -67,6 +68,9 @@ LATIN = re.compile("([{0}](?:[{0}0-9 .,'\u2019-]*[{0}0-9])?(?: \\([{0}][{0}0-9 .
 # characters XML cannot hold
 NOT_XML = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 MAX_ID = 2 ** 31 - 1
+# safety limits on what a file unpacks to, far above any real book
+MAX_XML_BYTES = 100 * 1024 * 1024  # one XML part
+MAX_TOTAL_BYTES = 500 * 1024 * 1024  # all parts, pictures included
 
 
 class Refused(Exception):
@@ -79,16 +83,54 @@ class Refused(Exception):
 
 # ---------------------------------------------------------------- the file
 
+TOO_LARGE = 'The Word file is far larger inside than any real document, so it was not opened.'
+
+
+class _Doctype(Exception):
+    pass
+
+
+class _PrologDone(Exception):
+    pass
+
+
+def refuse_doctype(data: bytes, name: str) -> None:
+    """Refuse a part with a DTD. Reads only what comes before the first element, in any encoding; builds nothing."""
+    def doctype(*_: Any) -> None:
+        raise _Doctype
+
+    def element(*_: Any) -> None:
+        raise _PrologDone
+
+    reader = expat.ParserCreate()
+    reader.StartDoctypeDeclHandler = doctype
+    reader.StartElementHandler = element
+    try:
+        reader.Parse(data, True)
+    except _PrologDone:
+        return
+    except _Doctype:
+        raise Refused('The Word file holds something Word never writes (a DTD in "{}"), so it was not opened.'.format(name))
+    except (expat.ExpatError, ValueError, LookupError):
+        pass
+    raise _damaged(name)
+
+
+def _damaged(name: str) -> Refused:
+    return Refused('The Word file looks damaged: its part "{}" cannot be read. '
+                   'Open it in Word, save it again and retry.'.format(name))
+
+
 def parse(data: bytes, name: str) -> Any:
+    if len(data) > MAX_XML_BYTES:
+        raise Refused(TOO_LARGE)
+    refuse_doctype(data, name)
+    # huge_tree only lifts the parser's own limits (long texts); the size limit and the DTD check came first
     parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=True)
     try:
-        root = etree.fromstring(data, parser)
+        return etree.fromstring(data, parser)
     except etree.XMLSyntaxError:
-        raise Refused('The Word file looks damaged: its part "{}" cannot be read. '
-                      'Open it in Word, save it again and retry.'.format(name))
-    if root.getroottree().docinfo.internalDTD is not None:
-        raise Refused('The Word file holds something Word never writes (a DTD in "{}"), so it was not opened.'.format(name))
-    return root
+        raise _damaged(name)
 
 
 def serialize(root: Any) -> bytes:
@@ -102,6 +144,11 @@ class Package:
         try:
             with zipfile.ZipFile(path) as zf:
                 self.infos = zf.infolist()
+                # zipfile never unpacks more than the size stated here
+                if sum(i.file_size for i in self.infos) > MAX_TOTAL_BYTES:
+                    raise Refused(TOO_LARGE)
+                if any(i.file_size > MAX_XML_BYTES for i in self.infos if i.filename.lower().endswith(('.xml', '.rels'))):
+                    raise Refused(TOO_LARGE)
                 self.data = {i.filename: zf.read(i) for i in self.infos}
         except FileNotFoundError:
             raise Refused('The Word file was not found: {}'.format(path))

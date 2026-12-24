@@ -562,6 +562,46 @@ def test_unsafe_or_damaged_files_and_bad_input_are_refused(tmp_path):
         assert code == 2 and result['error'] and not (tmp_path / 'out.docx').exists()
 
 
+@pytest.mark.parametrize('encoding', ['utf-8', 'utf-16'])
+@pytest.mark.parametrize('part', ['word/document.xml', 'word/footnotes.xml'])
+def test_a_doctype_is_refused_before_any_tree_is_built(tmp_path, monkeypatch, encoding, part):
+    good, bad = build(tmp_path / 'a.docx', [para(run('שלום'))]), str(tmp_path / 'bad.docx')
+    entities = '<!ENTITY e0 "ha">' + ''.join('<!ENTITY e{} "{}">'.format(n, '&e{};'.format(n - 1) * 10) for n in range(1, 12))
+    with zipfile.ZipFile(good) as z, zipfile.ZipFile(bad, 'w') as out:
+        for name in z.namelist():
+            body = z.read(name)
+            if name == part:
+                text = body.decode('utf-8').replace('UTF-8', encoding.upper())
+                text = text.replace('?>\n', '?>\n<!DOCTYPE w [{}]>'.format(entities), 1).replace('</w:t>', '&e11;</w:t>', 1)
+                body = text.encode(encoding)
+            out.writestr(name, body)
+    built = []
+    real = review.dc.etree.fromstring
+    monkeypatch.setattr(review.dc.etree, 'fromstring', lambda data, *a: (built.append(bytes(data)), real(data, *a))[1])
+    with pytest.raises(review.dc.Refused) as caught:
+        review.apply(bad, plan(comments=[com(1, 0, 'שלום')]), str(tmp_path / 'out.docx'))
+    assert caught.value.code == 2 and 'DTD in "{}"'.format(part) in str(caught.value)
+    assert not [x for x in built if 'DOCTYPE'.encode(encoding)[-14:] in x]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['a.docx', 'bad.docx']
+
+
+@pytest.mark.parametrize('limit', ['MAX_XML_BYTES', 'MAX_TOTAL_BYTES'])
+def test_a_file_that_unpacks_to_too_much_is_refused(tmp_path, monkeypatch, limit):
+    src = build(tmp_path / 'a.docx', [para(run('א' * 5000))])
+    monkeypatch.setattr(review.dc, limit, 4000)
+    with pytest.raises(review.dc.Refused) as caught:
+        review.apply(src, plan(comments=[com(1, 0, 'א', occurrence=1)]), str(tmp_path / 'out.docx'))
+    assert caught.value.code == 2 and 'larger' in str(caught.value) and [p.name for p in tmp_path.iterdir()] == ['a.docx']
+
+
+def test_a_large_hebrew_document_still_works(tmp_path):
+    line = 'הגן בסיפור הוא מקום סגור והחומה שומרת עליו מפני הרחוב. ' * 40
+    src = build(tmp_path / 'a.docx', [para(run(line, '<w:rtl/>'), REF.format(1))] * 3000 + [para(run('סוף דבר'))])
+    assert len(etree.tostring(root(src), encoding='utf-8')) > 10 * 1024 * 1024
+    result, out = apply(src, plan(suggestions=[sug(1, 3000, 'סוף', 'סיום')]))
+    assert result['wrote'] and texts(root(out))[-1] == 'סיום דבר'
+
+
 # ---------------------------------------------------------------- the round trip, on many documents
 
 WORDS = st.text(alphabet='אבגד. ,a', min_size=1, max_size=9)
