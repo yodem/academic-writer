@@ -116,7 +116,6 @@ export function protectedSpans(text: string): { spans: Span[]; open?: number } {
 
 /** Words that are doubled on purpose. */
 const DOUBLED_ON_PURPOSE = new Set(['אט', 'לאט', 'יום', 'איש', 'סוף', 'אחד', 'אחת', 'שניים', 'שתיים', 'הוא', 'היא', 'הם', 'הן', 'מעט', 'צעד', 'שלב', 'שורה', 'מילה', 'פסוק', 'דור', 'בית', 'טיפין', 'מינים', 'had', 'that']);
-const CONNECTIVES = ['יתרה מכך', 'יתר על כן', 'זאת ועוד', 'כמו כן', 'עם זאת', 'לעומת זאת', 'נוסף על כך', 'בנוסף', 'אולם', 'ברם', 'אמנם', 'לפיכך', 'לכן', 'על כן', 'משום כך', 'אם כן'];
 /** Full spelling, a closed list (hebrew-editorial-conventions.md 2.1) without the forms that are also names or other words. */
 const FULL_SPELLING: Record<string, string> = { 'ידים': 'ידיים', 'תצוה': 'תצווה', 'מצדו': 'מצידו', 'לצדן': 'לצידן', 'מלים': 'מילים', 'נדונו': 'נידונו' };
 
@@ -164,26 +163,6 @@ function surfaceChecks(paragraph: Paragraph, say: Say): NewComment[] {
   if (lonely !== undefined) add(...wordAt(lonely), 'punctuation', 'medium', say('לא מצאתי לסוגר הזה בן זוג בפסקה. האם חסר סוגר?', 'I could not find the other half of this bracket in the paragraph. Is one missing?'));
   if (open !== undefined) add(...wordAt(open), 'punctuation', 'medium', say('לא מצאתי למירכאות האלה בנות זוג בפסקה. היכן הציטוט מתחיל ונגמר?', 'I could not find the other half of these quotation marks in the paragraph. Where does the quotation start and end?'));
   return found.sort((a, b) => a.start - b.start).map((item) => item.comment);
-}
-
-/** The same connective again and again within a few paragraphs. */
-function connectiveChecks(paragraphs: Paragraph[], say: Say): NewComment[] {
-  const comments: NewComment[] = [];
-  const prose = paragraphs.filter((item) => item.part === 'body' && item.heading === null && item.text.trim()).map((item) => ({ item, spans: protectedSpans(item.text).spans }));
-  for (const word of CONNECTIVES) {
-    let seen: number[] = [];
-    prose.forEach(({ item, spans }, index) => {
-      for (const match of item.text.matchAll(new RegExp(`(?<![א-ת])[וש]?${word}(?![א-ת])`, 'gu'))) {
-        if (overlaps(spans, match.index, match.index + match[0].length)) continue;
-        if (item.text.slice(0, match.index).trimEnd().endsWith(match[0])) continue; // written twice by mistake: one use
-        seen = [...seen.filter((at) => at > index - settings.connectiveWindowParagraphs), index];
-        if (seen.length < settings.connectiveRepeats) continue;
-        comments.push(quoted({ reviewer: 'hebrew', ...placeAt(item, match.index, match.index + match[0].length), category: 'connective', severity: 'low', body: say(`מילת הקישור הזאת מופיעה ${settings.connectiveRepeats} פעמים בפסקאות סמוכות. האם בכל פעם היא מביעה את הקשר המדויק?`, `This connective appears ${settings.connectiveRepeats} times in neighbouring paragraphs. Does it state the exact relation each time?`) }));
-        seen = [];
-      }
-    });
-  }
-  return comments;
 }
 
 type Found = { line: number; before: string; after: string | null; class: string; occurrence?: number };
@@ -276,7 +255,7 @@ export function runChecks(paragraphs: Paragraph[]): NewComment[] {
   const skip = notProse(paragraphs);
   const prose = paragraphs.filter((item) => !skip.has(keyOf(item.part, item.p)));
   const order = new Map(paragraphs.map((item, index) => [keyOf(item.part, item.p), { item, index }]));
-  const placed = [...prose.flatMap((item) => surfaceChecks(item, say)), ...connectiveChecks(prose, say), ...wordListChecks(paragraphs, say)].map((comment) => {
+  const placed = [...prose.flatMap((item) => surfaceChecks(item, say)), ...wordListChecks(paragraphs, say)].map((comment) => {
     const { item, index } = order.get(keyOf(comment.part, comment.p))!;
     const start = starts(item.text, comment.quote)[(comment.occurrence ?? 1) - 1]!;
     return { comment, index, start, end: start + comment.quote.length };

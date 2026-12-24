@@ -71,10 +71,9 @@ test('the checks never edit a quotation, a block quotation or the bibliography',
   assert.deepEqual(runChecks(article).filter((item) => item.replacement !== undefined), []);
 });
 
-test('a connective that keeps returning gets one remark and no edit', () => {
+test('a connective that keeps returning is left to the reviewers: code never counts them', () => {
   const article = [para(0, 'לכן הדבר ברור.'), para(1, 'ולכן נכתב הספר.'), para(2, 'לכן נדפס.'), para(3, 'פסקה אחרת.'), para(4, 'עוד פסקה.'), para(5, 'וגם זו.'), para(6, 'לכן נמכר.')];
-  const comments = runChecks(article);
-  assert.deepEqual(comments.map((item) => [item.reviewer, item.category, item.p, item.replacement]), [['hebrew', 'connective', 2, undefined]]);
+  assert.deepEqual(runChecks(article), []);
 });
 
 test('word lists: whole words with their prefix, the terms of the article first, nothing inside a quotation', () => {
