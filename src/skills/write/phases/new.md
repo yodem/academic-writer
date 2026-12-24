@@ -283,9 +283,20 @@ every auditor prompt, so the auditor's page reads and verdicts are recorded unde
 The auditor is the only mandatory hard gate, and it always runs — nothing in this pipeline
 substitutes for it or skips it.
 
+`PARAGRAPH_INDEX` counts the draft's paragraphs (blocks separated by an empty line) from 0; footnote
+definition lines are not paragraphs.
+
 For each unit's batch of `results`:
-- Every `PASS` paragraph: write its `taggedText` back into `drafts/<unitId>.md` at that paragraph's
-  position (this is where a `[NEEDS REVIEW: <field>]` tag actually lands in the committed text).
+- Save the auditor's whole answer, exactly as returned, to
+  `.academic-helper/runs/<run-id>/audit-<unitId>.json`, then record it. Do not write `taggedText` or a
+  `[NEEDS REVIEW: ...]` tag into the draft: the command keeps those notes apart, and they appear as
+  comments on the Word file (W6).
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/bin/aw" --project-dir "$CLAUDE_PROJECT_DIR" --data-dir "${CLAUDE_PLUGIN_DATA}" suggest audit \
+  --run <run-id> --unit <unitId> --results "$CLAUDE_PROJECT_DIR/.academic-helper/runs/<run-id>/audit-<unitId>.json"
+```
+
 - Any `FAIL`/`PARTIAL` paragraph, or any paragraph the auditor omitted or listed twice (an ERROR,
   never a silent pass): collect its `feedback` (or, for an omitted/duplicate index, a note saying
   so) into a feedback file for that unit, e.g. a JSON array of `{paragraphIndex, feedback}`.
@@ -305,9 +316,10 @@ same `runId`), and repeat. Track rewrite attempts **per unit**, reading the ceil
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -c "import json,sys;print(json.load(open(sys.argv[1], encoding='utf-8'))['rewriteCycles']['max'])" "${CLAUDE_PLUGIN_ROOT}/thresholds.json"
 ```
 
-A unit that still has failing paragraphs after `rewriteCycles.max` attempts ships with those
-paragraphs tagged `[NEEDS REVIEW: unresolved after rewrite]` in `drafts/<unitId>.md`, rather than
-looping forever — note this in the closing report (W6) so the author knows exactly which
+A unit that still has failing paragraphs after `rewriteCycles.max` attempts ships as drafted, and each
+of those paragraphs carries a comment on the Word file with the auditor's reason (the recorded answer
+does this; if only a code gate failed, record an answer in the same JSON shape with `FAIL` and the gate's
+detail), rather than looping forever — note this in the closing report (W6) so the author knows exactly which
 paragraphs to check by hand.
 
 When every unit is final, close the audit stage: `activity step --run-id <run-id> --step audit --state end`.
@@ -323,19 +335,22 @@ only — it never rewrites a paragraph from scratch, and citations are untouched
   --outline "$CLAUDE_PROJECT_DIR/.academic-helper/outline.json" --run <run-id>
 ```
 
-It prints `{"edits": [{unitId, paragraphIndex, before, after, reason}, ...], "applied": n}` and
-applies the edits to `drafts/*.md` itself — there is nothing further for you to write back. Non-zero
-exit is a real error; stop and report it.
+It prints `{"edits": [{unitId, paragraphIndex, before, after, reason}, ...], "matched": n, "saved": path}`.
+The drafts stay as they are: the edits are saved, and in W6 they become suggestions on the Word file, each
+with its reason, for the author to accept or reject. Do not apply them yourself. Non-zero exit is a real
+error; stop and report it.
 
 ### W6: Output and handoff
 
 Follow the abstract and self-review procedures in `${CLAUDE_SKILL_DIR}/references/write-completion.md`, then create the
-DOCX in code from the synthesized drafts in outline order. Keep the audited text and citations intact.
+DOCX in code from the drafts in outline order. Keep the audited text and citations intact.
 Call `aw docx` with `--data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD"`, the outline, run id,
 output path, and optional title/cover/abstract/format JSON files. The command writes the article JSON
-under `.academic-helper/runs/<id>/article.json` and invokes `scripts/generate-docx.py`.
+under `.academic-helper/runs/<id>/article.json` and invokes `scripts/generate-docx.py`. It never writes
+over a Word file: its `docx` output names the file it made, which may be a new name such as `name-2.docx`.
 
-After the DOCX is written, close the loop with the author: tell them to open the `.docx`, add Word
+Then run `aw suggest finish` on that file (the command is in the completion reference, Step 9c). After it,
+close the loop with the author: tell them to open the file it names as `word`, add Word
 comments or tracked changes anywhere they want something revisited, and then run
 `/academic-writer:write revise` to fold those comments back into the draft and feedback stores. Mention
 any unit that hit the W4 rewrite cap by name, since those paragraphs need the author's attention
