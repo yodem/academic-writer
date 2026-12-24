@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -119,6 +120,8 @@ test('the one-line status is shown when the author turned the pane off, and not 
   try {
     mkdirSync(join(plugin, 'bin'));
     writeFileSync(join(plugin, 'bin', 'aw'), '#!/bin/sh\necho "write: step 3/6"\n', { mode: 0o755 });
+    // a script that was never run can take longer than the hook waits the first time macOS starts it: run it once first
+    execFileSync(join(plugin, 'bin', 'aw'), { stdio: 'ignore' });
     process.env['CLAUDE_PLUGIN_ROOT'] = plugin;
     process.env['CLAUDE_PLUGIN_OPTION_ACTIVITY_PANE'] = 'true';
     assert.equal(subagentStop(input(root, { agent_type: 'Explore' })).systemMessage, undefined);
