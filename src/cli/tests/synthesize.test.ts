@@ -15,34 +15,36 @@ function freshProject(prefix: string, drafts: Record<string, string>): string {
   return root;
 }
 
-test('an exact-match edit is applied to the drafts on disk', async () => {
-  const root = freshProject('aw-synth-apply-', { U1: 'פסקה ראשונה.\n\nפסקה שנייה.' });
+const draft = (root: string): string => readFileSync(join(root, 'proj', '.academic-helper', 'drafts', 'U1.md'), 'utf8');
+const savedEdits = (path: string): { after: string; reason: string; matched: boolean }[] => (JSON.parse(readFileSync(path, 'utf8')) as { edits: { after: string; reason: string; matched: boolean }[] }).edits;
+
+test('an exact-match edit is saved with its reason and the draft is left as it was', async () => {
+  const text = 'פסקה ראשונה.\n\nפסקה שנייה.';
+  const root = freshProject('aw-synth-apply-', { U1: text });
   __stubs({ gen: async () => [{ unitId: 'U1', paragraphIndex: 1, before: 'פסקה שנייה.', after: 'פסקה שנייה, מחוברת יותר.', reason: 'bridge' }] });
   const r = await synthesizeAll({ runId: 'apply' });
-  assert.equal(r.applied, 1);
+  assert.equal(r.matched, 1);
   assert.equal(r.edits.length, 1);
-  const text = readFileSync(join(root, 'proj', '.academic-helper', 'drafts', 'U1.md'), 'utf8');
-  assert.match(text, /פסקה שנייה, מחוברת יותר\./);
+  assert.deepEqual(savedEdits(r.saved).map((e) => [e.after, e.reason, e.matched]), [['פסקה שנייה, מחוברת יותר.', 'bridge', true]]);
+  assert.equal(draft(root), text);
 });
 
-test('an edit whose "before" does not match exactly is skipped, never applied', async () => {
-  const root = freshProject('aw-synth-mismatch-', { U1: 'פסקה ראשונה.\n\nפסקה שנייה.' });
+test('an edit whose "before" does not match exactly is saved as unmatched, never dropped', async () => {
+  const text = 'פסקה ראשונה.\n\nפסקה שנייה.';
+  const root = freshProject('aw-synth-mismatch-', { U1: text });
   __stubs({ gen: async () => [{ unitId: 'U1', paragraphIndex: 1, before: 'טקסט שלא קיים בפסקה', after: 'צריך היה להיכשל', reason: 'bridge' }] });
   const r = await synthesizeAll({ runId: 'mismatch' });
-  assert.equal(r.applied, 0);
-  const text = readFileSync(join(root, 'proj', '.academic-helper', 'drafts', 'U1.md'), 'utf8');
-  assert.doesNotMatch(text, /צריך היה להיכשל/);
-  assert.match(text, /פסקה שנייה\./);
+  assert.equal(r.matched, 0);
+  assert.deepEqual(savedEdits(r.saved).map((e) => e.matched), [false]);
+  assert.equal(draft(root), text);
 });
 
-test('never rewrites the whole article — every other paragraph is untouched', async () => {
-  const root = freshProject('aw-synth-scope-', { U1: 'א.\n\nב.\n\nג.' });
+test('the drafts are byte for byte the same after synthesis', async () => {
+  const text = 'א.\r\n\r\nב.\n\n\nג.[^x]\n\n[^x]: הערה';
+  const root = freshProject('aw-synth-scope-', { U1: text });
   __stubs({ gen: async () => [{ unitId: 'U1', paragraphIndex: 1, before: 'ב.', after: 'ב, מתוקן.', reason: 'bridge' }] });
   await synthesizeAll({ runId: 'scope' });
-  const text = readFileSync(join(root, 'proj', '.academic-helper', 'drafts', 'U1.md'), 'utf8');
-  assert.match(text, /^א\./m);
-  assert.match(text, /^ג\./m);
-  assert.match(text, /ב, מתוקן\./);
+  assert.equal(draft(root), text);
 });
 
 test('missing drafts directory is a named ERROR', async () => {
