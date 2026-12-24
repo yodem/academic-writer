@@ -156,12 +156,14 @@ const hue = h => HUES.includes(h) ? h : 'slate';
 const hueClass = h => 'c-' + hue(h);
 
 /* ================= writing runs (shared by the Overview and the Writing page) ================= */
-const FLOW = {write:'מאמר', proofread:'הגהה', revise:'עדכון לפי הערות', edit:'עריכה', 'edit-section':'עריכת סעיף'};
+const FLOW = {write:'מאמר', proofread:'הגהה', revise:'עדכון לפי הערות', edit:'עריכה', 'edit-section':'עריכת סעיף', review:'ביקורת', book:'ביקורת ספר'};
 const STEP = {
   write: {outline:'תכנון ומתווה', draft:'טיוטה', audit:'בדיקת מקורות', redraft:'כתיבה מחדש', synthesize:'מעברים בין פסקאות', word:'קובץ Word'},
   proofread: {find:'איתור', verify:'אימות', memo:'תזכיר', apply:'החלה'},
   revise: {read:'קריאת ההערות', 'update-draft':'עדכון הטיוטה', 'update-stores':'עדכון המאגרים'},
-  edit: {edit:'עריכה'}, 'edit-section': {edit:'עריכה'}
+  edit: {edit:'עריכה'}, 'edit-section': {edit:'עריכה'},
+  review: {prepare:'הכנה', review:'קריאת הסוקרים', check:'בדיקה שנייה', word:'קובץ Word'},
+  book: {prepare:'הכנה', review:'קריאת הסוקרים', check:'בדיקה שנייה', notes:'רשימות לכל פרק', compare:'השוואת הפרקים', word:'קובץ Word'}
 };
 const flowWord = f => FLOW[f] || 'ריצה';
 const stepWord = (f, id) => (STEP[f] || STEP.edit)[id] || id;

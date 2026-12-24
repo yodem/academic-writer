@@ -1,0 +1,535 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Writer book review: the notes on one chapter, and the comparison of the chapters",
+  "description": "notes: what the book-reader agent returns for one chapter. comparison: what the book-reviewer agent returns for the whole book. A place is part + p + exact quote, as in review-comment.schema.json; every quote is looked up in the text before it is used. The remarks go into the review store as ordinary comments of the logic or the flow reviewer.",
+  "$ref": "#/$defs/notes",
+  "$defs": {
+    "notes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "thesis",
+        "claims",
+        "terms",
+        "facts",
+        "promises",
+        "stories",
+        "questions"
+      ],
+      "properties": {
+        "thesis": {
+          "type": "array",
+          "description": "What the chapter argues, in one to three sentences, each with the words that state it.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text",
+              "part",
+              "p",
+              "quote"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "part": {
+                "type": "string",
+                "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$"
+              },
+              "p": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact text of the paragraph."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Only when the quote appears more than once in the paragraph: which appearance, from 1."
+              }
+            }
+          }
+        },
+        "claims": {
+          "type": "array",
+          "description": "Claims the chapter rests on. strength is how certain the chapter words it.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text",
+              "strength",
+              "part",
+              "p",
+              "quote"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "strength": {
+                "enum": [
+                  "certain",
+                  "likely",
+                  "tentative"
+                ]
+              },
+              "part": {
+                "type": "string",
+                "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$"
+              },
+              "p": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact text of the paragraph."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Only when the quote appears more than once in the paragraph: which appearance, from 1."
+              }
+            }
+          }
+        },
+        "terms": {
+          "type": "array",
+          "description": "Terms that do work in the argument, and the sense each has here.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "term",
+              "sense",
+              "part",
+              "p",
+              "quote"
+            ],
+            "properties": {
+              "term": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sense": {
+                "type": "string",
+                "minLength": 1
+              },
+              "part": {
+                "type": "string",
+                "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$"
+              },
+              "p": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact text of the paragraph."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Only when the quote appears more than once in the paragraph: which appearance, from 1."
+              }
+            }
+          }
+        },
+        "facts": {
+          "type": "array",
+          "description": "Dates, numbers, names and the role or description each person or place is given.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "text",
+              "part",
+              "p",
+              "quote"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "date",
+                  "name",
+                  "role",
+                  "number",
+                  "title"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "part": {
+                "type": "string",
+                "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$"
+              },
+              "p": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact text of the paragraph."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Only when the quote appears more than once in the paragraph: which appearance, from 1."
+              }
+            }
+          }
+        },
+        "promises": {
+          "type": "array",
+          "description": "What the chapter says will be shown or was shown. made: announced for later; kept: carries out or closes something announced; back: says that an earlier chapter showed it.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "text",
+              "part",
+              "p",
+              "quote"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "made",
+                  "kept",
+                  "back"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "part": {
+                "type": "string",
+                "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$"
+              },
+              "p": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact text of the paragraph."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Only when the quote appears more than once in the paragraph: which appearance, from 1."
+              }
+            }
+          }
+        },
+        "stories": {
+          "type": "array",
+          "description": "Stories, examples and quotations the chapter uses, and what it uses each for.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "text",
+              "use",
+              "part",
+              "p",
+              "quote"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "story",
+                  "example",
+                  "quotation"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "use": {
+                "type": "string",
+                "minLength": 1
+              },
+              "part": {
+                "type": "string",
+                "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$"
+              },
+              "p": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact text of the paragraph."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Only when the quote appears more than once in the paragraph: which appearance, from 1."
+              }
+            }
+          }
+        },
+        "questions": {
+          "type": "array",
+          "description": "Questions the chapter opens and does not close.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text",
+              "part",
+              "p",
+              "quote"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "part": {
+                "type": "string",
+                "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$"
+              },
+              "p": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact text of the paragraph."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Only when the quote appears more than once in the paragraph: which appearance, from 1."
+              }
+            }
+          }
+        }
+      }
+    },
+    "crossComment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reviewer",
+        "kind",
+        "category",
+        "severity",
+        "chapter",
+        "part",
+        "p",
+        "quote",
+        "body",
+        "secondQuote"
+      ],
+      "description": "A remark on two chapters. It sits in the later one (chapter, part, p, quote); secondQuote is the place in the earlier one. chapter is the id the chapter has in the notes file.",
+      "properties": {
+        "reviewer": {
+          "enum": [
+            "logic",
+            "flow"
+          ]
+        },
+        "kind": {
+          "const": "problem"
+        },
+        "category": {
+          "enum": [
+            "unsupported-claim",
+            "overclaim",
+            "reasoning-gap",
+            "contradiction",
+            "term-shift",
+            "undefined-term",
+            "unanswered-objection",
+            "broken-promise",
+            "conclusion-not-following",
+            "false-connective",
+            "fact-mismatch",
+            "attribution-blur",
+            "thread",
+            "paragraph-job",
+            "order",
+            "transition",
+            "repetition",
+            "roadmap",
+            "unclear-reference",
+            "balance"
+          ]
+        },
+        "severity": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "chapter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "part": {
+          "type": "string",
+          "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$"
+        },
+        "p": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact text of the paragraph."
+        },
+        "occurrence": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Only when the quote appears more than once in the paragraph: which appearance, from 1."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        },
+        "secondQuote": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "chapter",
+            "part",
+            "p",
+            "quote"
+          ],
+          "properties": {
+            "chapter": {
+              "type": "string",
+              "minLength": 1
+            },
+            "part": {
+              "type": "string",
+              "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$"
+            },
+            "p": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "quote": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Exact text of the paragraph."
+            },
+            "occurrence": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Only when the quote appears more than once in the paragraph: which appearance, from 1."
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "thesis",
+        "promises",
+        "balance",
+        "decisions"
+      ],
+      "description": "What the margins of a Word file cannot hold.",
+      "properties": {
+        "thesis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The thesis of the book in one sentence, or what stands in the way of saying it in one."
+        },
+        "promises": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "chapter",
+              "promise",
+              "kept",
+              "where"
+            ],
+            "properties": {
+              "chapter": {
+                "type": "string",
+                "minLength": 1
+              },
+              "promise": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kept": {
+                "enum": [
+                  "yes",
+                  "partly",
+                  "no"
+                ]
+              },
+              "where": {
+                "type": "string",
+                "description": "In words, where it is kept or what is missing; empty when there is nothing to add."
+              }
+            }
+          }
+        },
+        "balance": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "What the author should decide first, the most important first."
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "summary",
+        "comments"
+      ],
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/summary"
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/crossComment"
+          }
+        }
+      }
+    }
+  }
+}
