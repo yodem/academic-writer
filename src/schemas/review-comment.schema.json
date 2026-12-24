@@ -516,6 +516,10 @@
         "reason": {
           "type": "string",
           "description": "Why the status is what it is, when there is something to say."
+        },
+        "wordBody": {
+          "type": "string",
+          "description": "The text of the comment as it last stood in Word, when that is not only `body`: a suggestion that could not be made is shown in it, and the author can type inside it."
         }
       },
       "description": "(b) One comment in its present state, as `aw comments list` prints it. The fields up to textHash (with author and date on an imported comment) are what an `added` event stores."
@@ -557,6 +561,10 @@
         "own": {
           "type": "boolean",
           "description": "true for a reply this plugin wrote."
+        },
+        "wordBody": {
+          "type": "string",
+          "description": "The text of our own reply as it last stood in Word, when the author typed inside it."
         }
       }
     },
@@ -1079,6 +1087,133 @@
             }
           },
           "description": "The author chose to go on from an earlier Word file: the state is again what it was after event `to`. Rejected edits stay remembered."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment",
+            "body"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "edited"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            },
+            "reply": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Which reply of the comment, by its place in `replies`; without it the comment itself."
+            },
+            "body": {
+              "type": "string"
+            }
+          },
+          "description": "The text of a comment or reply is another one in Word now. For what the author wrote this is the new text; for ours it only becomes `wordBody`."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment",
+            "states"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "decided"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            },
+            "states": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "oneOf": [
+                  {
+                    "enum": [
+                      "accepted",
+                      "rejected",
+                      "changed"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "What the author decided about each tracked change ever made for this comment, oldest first; null while it waits."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "unlinked"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            }
+          },
+          "description": "Another program dropped the resolved mark of this comment from the file, so that an open mark in the next file does not mean that the author opened it again."
         }
       ]
     },
@@ -1352,6 +1487,10 @@
         "date": {
           "type": "string",
           "description": "w:date written."
+        },
+        "body": {
+          "type": "string",
+          "description": "The text of the new Word comment, line by line; absent when the comment was there before."
         }
       }
     },
@@ -1532,6 +1671,22 @@
                   ],
                   "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
                   "pattern": "^[0-9A-Fa-f]{8}$"
+                },
+                "own": {
+                  "type": "boolean",
+                  "description": "false for a reply a person wrote; without it the reply is ours."
+                },
+                "author": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "body": {
+                  "type": "string"
                 }
               }
             }
@@ -1586,10 +1741,26 @@
                 "replacement": {
                   "type": "string",
                   "description": "The text that takes the place of the whole quote. An empty string deletes the quote."
+                },
+                "author": {
+                  "type": "string",
+                  "description": "Author name on this edit's own tracked changes; without it, revisionAuthor."
+                },
+                "date": {
+                  "type": "string",
+                  "description": "w:date of this edit's own tracked changes; without it, revisionDate."
+                },
+                "state": {
+                  "enum": [
+                    "accepted",
+                    "rejected",
+                    "changed"
+                  ],
+                  "description": "What the author decided about it on an earlier reading; read gives it back as it is."
                 }
               }
             },
-            "description": "The tracked changes made for it; empty when there are none."
+            "description": "Every tracked change ever made for it, oldest first; empty when there are none."
           }
         }
       },
@@ -1748,6 +1919,10 @@
                   }
                 },
                 "description": "In file order."
+              },
+              "resolvedUnknown": {
+                "type": "boolean",
+                "description": "true when the file does not say whether the comment is resolved: another program dropped that part. `resolved` is then false and means nothing."
               }
             }
           },
@@ -1774,7 +1949,7 @@
                   "mixed",
                   "changed"
                 ],
-                "description": "pending: at least one tracked change is still there. mixed: some accepted, some rejected. changed: gone, and the text is neither the old nor the new."
+                "description": "Over the edits that were not decided on an earlier reading. pending: at least one tracked change is still there. mixed: some accepted, some rejected. changed: gone, and nothing certain can be said about a decision."
               },
               "edits": {
                 "type": "array",

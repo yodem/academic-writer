@@ -292,8 +292,9 @@ def refuse_existing(path: str) -> None:
             os.path.basename(path)), 4)
 
 
-def write_new(path: str, write: Callable[[Any], None], check: Callable[[str], None]) -> str:
-    """Write a file that did not exist: a temporary file in the same folder, checked, then renamed. Returns its sha256."""
+def write_new(path: str, write: Callable[[Any], None], check: Callable[[str], None], before: Callable[[str], None] = lambda _: None) -> str:
+    """Write a file that did not exist: a temporary file in the same folder, checked, then renamed. ``before`` gets its sha256
+    just before the new name is taken. Returns the sha256."""
     folder = os.path.dirname(os.path.abspath(path))
     if not os.path.isdir(folder):
         raise Refused('The folder for the new file does not exist: {}'.format(folder))
@@ -308,6 +309,7 @@ def write_new(path: str, write: Callable[[Any], None], check: Callable[[str], No
             check(tmp)
             digest = sha256_of(tmp)
             refuse_open(path)
+            before(digest)
             try:  # claim the name first, so a file that appeared meanwhile is never written over
                 claim = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
             except FileExistsError:
@@ -382,18 +384,22 @@ def spans(p: Any) -> List[Tuple[int, int, Any]]:
     return out
 
 
-def fixed_places(p: Any) -> List[int]:
-    """Offsets of the note marks, pictures and equations of a paragraph."""
-    out = []
+def fixed_marks(p: Any) -> List[Tuple[int, Optional[str]]]:
+    """(offset, 'footnote:3' or None) of the note marks, pictures and equations of a paragraph."""
+    out: List[Tuple[int, Optional[str]]] = []
     for start, _, piece in spans(p):
         if piece.tag != R:
-            out.append(start)
+            out.append((start, None))
             continue
         for child in piece:
             if child.tag in FIXED:
-                out.append(start)
+                out.append((start, '{}:{}'.format(NOTE_REFS[child.tag], child.get(W + 'id')) if child.tag in NOTE_REFS else None))
             start += len(letters(child) or '')
     return out
+
+
+def fixed_places(p: Any) -> List[int]:
+    return [offset for offset, _ in fixed_marks(p)]
 
 
 def note_marks(p: Any) -> List[Tuple[str, Any]]:
@@ -740,10 +746,15 @@ def with_namespaces(root: Any, extra: Dict[str, str], ignorable: Sequence[str]) 
     return root
 
 
+def comment_text(texts: Sequence[str]) -> str:
+    """The lines of a comment as they are written."""
+    return '\n'.join(line for text in texts for line in NOT_XML.sub('', text).splitlines())
+
+
 def comment_paragraphs(texts: Sequence[str]) -> List[Any]:
     """Comment text as Word paragraphs, right to left when it holds Hebrew."""
     out = []
-    lines = [line for text in texts for line in NOT_XML.sub('', text).splitlines()] or ['']
+    lines = comment_text(texts).split('\n')
     rtl = any(HEBREW.search(line) for line in lines)
     for n, line in enumerate(lines):
         p = etree.Element(P)
