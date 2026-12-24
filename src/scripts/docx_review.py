@@ -26,7 +26,8 @@ import os
 import re
 import sys
 import unicodedata
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib'))
 import docx_comments as dc  # noqa: E402
@@ -184,19 +185,16 @@ class Apply:
             self.skip(item, what, 'no-paragraph')
             return None
         text = self.texts[item['p']] if item['part'] == 'body' else dc.text_of(paragraphs[item['p']])
-        quote, hits = item['quote'], []
-        at = text.find(quote)
-        while at >= 0:
-            hits.append(at)
-            at = text.find(quote, at + 1)
+        quote = item['quote']
+        found = hits(text, quote)
         n = item.get('occurrence')
-        if not hits or (n or 1) > len(hits):
+        if not found or (n or 1) > len(found):
             self.skip(item, what, 'quote-not-found')
             return None
-        if n is None and len(hits) > 1:
-            self.skip(item, what, 'ambiguous-quote', 'The quote appears {} times in the paragraph.'.format(len(hits)))
+        if n is None and len(found) > 1:
+            self.skip(item, what, 'ambiguous-quote', 'The quote appears {} times in the paragraph.'.format(len(found)))
             return None
-        start = hits[(n or 1) - 1]
+        start = found[(n or 1) - 1]
         return item['part'], item['p'], start, start + len(quote)
 
     def item(self, cid: str, author: str = '') -> Json:
@@ -263,8 +261,9 @@ class Apply:
                                        [m - start for m in dc.fixed_places(p)])
             edit = dc.Edit(start, end, start + first, start + last, new, items[0]['author'])
             reason, detail = '', ''
-            if any(start < b and end > a for a, b in taken.get(n, [])):
-                reason = 'overlap'
+            if any(start < b and end > a for a, b in taken.get(n, [])) or (edit.first == edit.last and any(
+                    other.first == other.last == edit.first for other in self.edits.get(n, []))):
+                reason = 'overlap'  # also two additions at one point: nothing says which comes first
             elif dc.NOT_XML.search(edit.new + edit.author):
                 reason, detail = 'unsupported-content', 'The new text holds a character Word cannot store.'
             elif dc.above(p, (W + 'txbxContent',), W + 'body') is not None:
@@ -323,7 +322,7 @@ class Apply:
             for sid in thread['ids']:
                 entry = self.item(sid, thread['author'])
                 if entry['wordId'] is None or thread['own']:
-                    entry.update(wordId=cid, paraId=para, resolved=thread['resolved'])
+                    entry.update(wordId=cid, paraId=para, resolved=thread['resolved'], body=dc.comment_text(thread['texts']))
 
     def write_body(self) -> None:
         # comments that sit on one run: a note mark, or a text box
@@ -406,7 +405,7 @@ class Apply:
         if dc.canonical(made.root('body')) != dc.canonical(original):
             raise dc.Refused('Nothing was written: rejecting the suggestions would not give back the original document.', 1)
 
-    def run(self, out: str) -> Json:
+    def run(self, out: str, record: Optional[str] = None) -> Json:
         self.plan()
         self.write_body()
         self.write_marks()
@@ -418,8 +417,19 @@ class Apply:
         if self.revisions or self.new_comments:
             self.pkg.changed.add(self.pkg.main)
         self.comments.save()
-        digest = dc.write_new(out, self.pkg.write, self.check)
-        result.update(wrote=True, out=out, sha256=digest, written=list(self.written.values()))
+        result.update(wrote=True, out=out, written=list(self.written.values()))
+
+        def note(digest: str) -> None:
+            """The result is on the disk before the new file has its name, so a stop in between can be finished later."""
+            result['sha256'] = digest
+            if record:
+                with open(record + '.tmp', 'w', encoding='utf-8') as fh:
+                    json.dump(result, fh, ensure_ascii=False)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(record + '.tmp', record)
+
+        dc.write_new(out, self.pkg.write, self.check, note)
         return result
 
 
@@ -428,12 +438,12 @@ def stamp() -> str:
     return os.environ.get('AW_FIXED_NOW') or datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def apply(path: str, data: Any, out: str) -> Json:
+def apply(path: str, data: Any, out: str, record: Optional[str] = None) -> Json:
     data = check_input(data)
     dc.refuse_existing(out)
     dc.refuse_open(path)
     dc.refuse_open(out)
-    return Apply(path, data, stamp()).run(out)
+    return Apply(path, data, stamp()).run(out, record)
 
 
 # ---------------------------------------------------------------- read: the comments
@@ -505,7 +515,7 @@ def file_comments(article: Article) -> Tuple[List[Json], List[Json]]:
             continue
         found = row(c)
         where, order = places.get(info[c]['wordId'], ({'part': 'body', 'p': None, 'quote': ''}, (1 << 30, 0, 0)))
-        threads[c] = dict(info[c], id=None, parent=None, order=order, replies=[],
+        threads[c] = dict(info[c], id=None, parent=None, order=order, replies=[], loose=found is None,
                           resolved=found is not None and found.get(dc.W15 + 'done') in ('1', 'true', 'on'), **where)
     for top, reply in replies:
         if top in threads:
@@ -544,8 +554,14 @@ def comment_places(article: Article) -> Dict[str, Tuple[Json, Tuple[int, int, in
     return out
 
 
-def match_threads(threads: List[Json], known: List[Json]) -> List[str]:
-    """Give each thread its store id, and mark our replies. Returns the ids whose thread is not in the file.
+UNLINKED = ('Another program saved this file without the links between comments and replies. The {} earlier replies that now stand '
+            'as separate comments were recognised and are not read as new ones, and what was marked resolved stays as it was '
+            'recorded. A reply that somebody wrote there reads as a new comment. To keep the links, save with Word.')
+
+
+def match_threads(threads: List[Json], known: List[Json]) -> Tuple[List[str], int]:
+    """Give each thread its store id, and mark our replies. Returns the ids whose thread is not in the file, and how many
+    known replies stood as threads of their own; those are taken out of ``threads`` and put back under their comment.
 
     By paraId first; else by w:id with the same author and text (Word renumbers); else by author, date and
     text. Never by the author name alone. Comments the store wrote as one thread stay one."""
@@ -559,11 +575,15 @@ def match_threads(threads: List[Json], known: List[Json]) -> List[str]:
         have, want = plain_lines(thread['body']), plain_lines(item['body'])
         return 2 if have == want else int(want != '\n' and want in have)
 
+    def holds(thread: Json, item: Json) -> bool:
+        return bool(item['body'].strip()) and plain_lines(item['body']).strip() in plain_lines(thread['body'])
+
     passes: List[Callable[[Json, Json], bool]] = [
         lambda t, k: same_para(t['paraId'], k.get('paraId')) and text_fit(t, k) > 0,
         lambda t, k: same_para(t['paraId'], k.get('paraId')),
         lambda t, k: t['wordId'] == k.get('wordId') and t['author'] == k['author'] and text_fit(t, k) > 0,
         lambda t, k: t['author'] == k['author'] and t['date'] == k.get('date') and text_fit(t, k) > 0,
+        lambda t, k: t['author'] == k['author'] and t['date'] == k.get('date') and holds(t, k),  # words typed inside it
     ]
     taken: Dict[Any, int] = {}  # group -> thread
     used: Set[int] = set()
@@ -581,12 +601,38 @@ def match_threads(threads: List[Json], known: List[Json]) -> List[str]:
                 taken[key] = i
                 used.add(i)
                 threads[i]['id'] = cid
-    for key, i in taken.items():
-        ours = [r for item in groups[key] for r in item['replies']]
-        for reply in threads[i]['replies']:
-            reply['own'] = any(same_para(reply['paraId'], r.get('paraId')) or
-                               (not r.get('paraId') and reply['wordId'] == r.get('wordId')) for r in ours)
-    return [item['id'] for key, items in groups.items() if key not in taken for item in items if item.get('wordId')]
+
+    def same_reply(there: Json, r: Json) -> bool:
+        if same_para(there['paraId'], r.get('paraId')) or (not r.get('paraId') and there['wordId'] == r.get('wordId')):
+            return True
+        if 'body' not in r or there['author'] != r.get('author') or not (there['date'] == r.get('date') or r.get('own', True)):
+            return False
+        return plain_lines(there['body']) == plain_lines(r['body'])
+
+    lost: List[Tuple[Json, Any]] = []  # known replies that are not in their thread
+    for key, items in groups.items():
+        replies = threads[taken[key]]['replies'] if key in taken else []
+        for r in (r for item in items for r in item['replies']):
+            here = [reply for reply in replies if same_reply(reply, r)]
+            for reply in here:
+                reply['own'] = r.get('own', True)
+            if not here:
+                lost.append((r, key))
+    flat = []
+    for thread in [t for t in threads if t['id'] is None and not t['replies']]:
+        found = next((x for x in lost if same_reply(thread, x[0])), None)
+        if found is None:
+            continue
+        lost.remove(found)
+        flat.append(thread)
+        r, key = found
+        if key in taken:
+            top = threads[taken[key]]
+            top['replies'].append(dict({k: thread[k] for k in ('wordId', 'paraId', 'author', 'date', 'body')},
+                                       parent=top['wordId'], own=r.get('own', True)))
+    missing = [item['id'] for key, items in groups.items() if key not in taken for item in items if item.get('wordId')]
+    threads[:] = [t for t in threads if not any(t is x for x in flat)]
+    return missing, len(flat)
 
 
 # ---------------------------------------------------------------- read: what became of the suggestions
@@ -623,20 +669,6 @@ class Sheet:
             self.views.append(''.join(letters))
             self.seen.append(before)
         self.changes = self.blocks()
-        self.undone: List[Tuple[int, int, str]] = []  # accepted places found so far: (first, after, the old words)
-
-    def restore(self) -> None:
-        """A third view, as the paragraph was before our changes: with the accepted places given their old words back."""
-        letters, before, skip = [], [], 0
-        old = {a: (b, words) for a, b, words in self.undone}
-        for k in range(len(self.tokens) + 1):
-            before.append(len(letters))
-            if k in old:
-                letters.extend(old[k][1])
-                skip = max(skip, old[k][0])
-            if k >= skip and k < len(self.tokens) and self.tokens[k][1] != '+':
-                letters.append(self.tokens[k][0])
-        self.views[2:], self.seen[2:] = [''.join(letters)], [before]
 
     def blocks(self) -> List[Tuple[int, int, dc.Owner, str, str]]:
         """(first token, after the last, owner, deleted text, inserted text) of each run of our changes."""
@@ -652,24 +684,45 @@ class Sheet:
             k = j
         return out
 
-    def context(self, first: int, after: int, prefix: str, suffix: str) -> Tuple[int, int, int]:
-        """How well tokens ``first``..``after`` sit between prefix and suffix: (quality, left, right).
+    def context(self, first: int, after: int, befores: Sequence[str], afters: Sequence[str], edges: Tuple[bool, bool]) -> Tuple[int, int]:
+        """How well tokens ``first``..``after`` sit between the words that stood around the edit: (quality, how much agrees).
 
-        2: both sides are whole. 1: one side is whole and long enough, or both begin to agree. 0: not the place."""
-        left = right = 0
-        start = end = False
-        for view, seen in zip(self.views, self.seen):
-            head, tail = view[:seen[first]], view[seen[after]:]
-            left, right = max(left, shared_end(head, prefix)), max(right, shared_start(tail, suffix))
-            start, end = start or not head, end or not tail
-        whole_left = left == len(prefix) and (left > 0 or start)
-        whole_right = right == len(suffix) and (right > 0 or end)
+        3: both sides are whole. 2: both agree for STRONG letters or up to the edge of the paragraph. 1: one side is
+        whole and long, or both agree for some letters. 0: not the place."""
+        left, whole_left = self.side(first, befores, True, edges[0])
+        right, whole_right = self.side(after, afters, False, edges[1])
+        around = left + right + (whole_left + whole_right) * CONTEXT
         if whole_left and whole_right:
-            return 2, left, right
-        if (whole_left and left >= 8) or (whole_right and right >= 8):
-            return 1, left, right
-        near = 0 < min(4, len(prefix)) <= left and 0 < min(4, len(suffix)) <= right
-        return int(near), left, right
+            return 3, around
+        if (whole_left or left >= STRONG) and (whole_right or right >= STRONG):
+            return 2, around
+        if (whole_left and left >= STRONG) or (whole_right and right >= STRONG) or min(left, right) >= 2 * STRONG // 3:
+            return 1, around
+        return 0, around
+
+    def side(self, k: int, wanted: Sequence[str], left: bool, edge: bool) -> Tuple[int, bool]:
+        """The most letters that agree on one side of token ``k``, and whether a whole side does."""
+        best, whole = 0, False
+        for view, seen in zip(self.views, self.seen):
+            for want in wanted:
+                reach = len(want) + 1
+                text = view[max(0, seen[k] - reach):seen[k]] if left else view[seen[k]:seen[k] + reach]
+                n = shared_end(text, want) if left else shared_start(text, want)
+                best = max(best, n)
+                # one that ended at the edge of the paragraph must end there now too
+                whole = whole or (n == len(want) and (n == len(text) if edge else n >= STRONG))
+        return best, whole
+
+
+def _limits() -> Json:
+    try:
+        return json.loads((Path(__file__).resolve().parent.parent / 'thresholds.json').read_text(encoding='utf-8'))['review']
+    except OSError:  # the script was copied without the rest of the plugin
+        return {}
+
+
+CONTEXT = _limits().get('contextChars', 32)  # letters the store keeps on each side of an edit
+STRONG = _limits().get('decisionChars', 12)  # letters that must agree on a side that is not whole
 
 
 def nameless(name: str) -> bool:
@@ -682,104 +735,224 @@ NAMES_REMOVED = ('Word removed the names from the changes in this file, so for {
                  'turn off "Remove personal information from file properties on save".')
 
 
+class Known:
+    """One edit the store wrote: the words it took out and put in, and what stood around them."""
+
+    def __init__(self, edit: Json, owner: dc.Owner):
+        self.edit, self.owner, self.part, self.p = edit, owner, edit['part'], edit['p']
+        first, last, self.new = dc.trim(edit['quote'], edit['replacement'], [])
+        self.old = edit['quote'][first:last]
+        self.before, self.after = edit['prefix'] + edit['quote'][:first], edit['quote'][last:] + edit['suffix']
+        self.befores, self.afters = [self.before], [self.after]
+        self.olds = [self.old]
+        # fewer letters than the store keeps: the paragraph began, or ended, there
+        self.edges = (len(edit['prefix']) < CONTEXT, len(edit['suffix']) < CONTEXT)
+        # when one text holds the other, words typed beside the place can make one look like the other
+        self.nested = self.old in self.new or self.new in self.old
+
+    def exact(self, deleted: str, inserted: str) -> Optional[Tuple[str, str]]:
+        """What stands before and after a change that is this edit; a note mark inside the words can make it narrower than the
+        words that differ."""
+        old, new = self.old, self.new
+        for k in range(shared_start(old, new) + 1):
+            m = 0
+            while m <= min(len(old), len(new)) - k and (m == 0 or old[-m] == new[-m]):
+                if (old[k:len(old) - m], new[k:len(new) - m]) == (deleted, inserted):
+                    return old[:k], old[len(old) - m:]
+                m += 1
+        return None
+
+    def part_of(self, deleted: str, inserted: str) -> bool:
+        """The change can hold this edit, or what is left of it."""
+        def fits(mine: str, there: str) -> bool:
+            return not mine or not there or mine in there or there in mine
+        return fits(self.old, deleted) and fits(self.new, inserted) and bool((self.old and deleted) or (self.new and inserted))
+
+
+def place_in(full: str, other: Known) -> Optional[Tuple[int, int, str]]:
+    """Where another edit of the same paragraph stands in ``full``, taken in or not, and the other words for that place."""
+    best: Tuple[int, Optional[Tuple[int, int, str]]] = (STRONG - 1, None)
+    for was, now in ((other.old, other.new), (other.new, other.old)):
+        theirs, at = other.before + was + other.after, len(other.before)
+        for shift in range(at + len(was) - len(full), at + 1):  # theirs[shift] stands at full[0]
+            a, b = max(0, shift), min(len(theirs), shift + len(full))
+            if b - a > best[0] and theirs[a:b] == full[a - shift:b - shift]:
+                best = (b - a, (at - shift, at - shift + len(was), now))
+    return best[1]
+
+
+def with_neighbours(edits: List[Known]) -> None:
+    """The words around an edit, and those it took out, as they read when the author decided the other edits near it either way."""
+    paragraphs: Dict[Tuple[str, int], List[Known]] = {}
+    for one in edits:
+        paragraphs.setdefault((one.part, one.p), []).append(one)
+    for one in edits:
+        first = len(one.before)
+        sides: Tuple[List[Tuple[int, int, str]], List[Tuple[int, int, str]], List[Tuple[int, int, str]]] = ([], [], [])
+        for other in paragraphs[(one.part, one.p)]:
+            if other is one:
+                continue
+            # a later edit knows the text with this one taken in
+            for mine in dict.fromkeys((one.old, one.new)):
+                found = place_in(one.before + mine + one.after, other)
+                if found is None:
+                    continue
+                a, b, words = found
+                after = first + len(mine)
+                if b <= first and (a < b or a < first):
+                    sides[0].append((a, b, words))
+                elif a >= after and (a < b or a > after):
+                    sides[2].append((a - after, b - after, words))
+                elif first <= a and b <= after and mine == one.old and (a < b or first < a < after):
+                    sides[1].append((a - first, b - first, words))
+                break
+
+        def ways(text: str, near: List[Tuple[int, int, str]]) -> List[str]:
+            out = [text]
+            for k in range(1, 1 << len(near)):
+                now = text
+                for i, (a, b, words) in sorted(enumerate(near), key=lambda x: x[1], reverse=True):
+                    if k >> i & 1:
+                        now = now[:a] + words + now[b:]
+                out.append(now)
+            return list(dict.fromkeys(out))
+
+        one.befores = ways(one.before, sorted(sides[0], reverse=True)[:4])
+        one.afters = ways(one.after, sorted(sides[2])[:4])
+        one.olds = [x for x in ways(one.old, sorted(sides[1])[:4]) if x != one.new]
+
+
+def hits(text: str, words: str) -> List[int]:
+    out, at = [], text.find(words)
+    while at >= 0:
+        out.append(at)
+        at = text.find(words, at + 1)
+    return out
+
+
+def is_word(letter: str) -> bool:
+    return unicodedata.category(letter)[0] in 'LNM'
+
+
+Place = Tuple[int, int, int, str, int, int, int]  # quality, letters that agree, size, state, paragraph, first token, after the last
+
+
 def decide(article: Article, edits: List[Tuple[Json, dc.Owner]]) -> List[str]:
     """The state of each edit: pending, accepted, rejected, changed, or nameless (still marked in the file, but
     without its author's name, so nothing is known about a decision).
 
-    Every place that could be the edit is scored by the words around it; the best places are given out first,
-    and no place is given twice. An edit left without a place is looked for again once its accepted
-    neighbours, which changed the words around it, are known."""
-    ours = {owner for _, owner in edits}
-    ours |= {owner for part in {e['part'] for e, _ in edits} for p in article.parts.get(part, [])
-             for el in p.iter(W + 'ins', W + 'del') for owner in [(el.get(W + 'author', ''), el.get(W + 'date', ''))]
-             if nameless(owner[0])}
-    sheets = {part: [Sheet(n, p, ours) for n, p in enumerate(article.parts.get(part, []))]
-              for part in {e['part'] for e, _ in edits}}
-    states = ['changed'] * len(edits)
-    done: Set[int] = set()
-    claimed: Dict[Tuple[str, int], List[Tuple[int, int]]] = {}
-    while True:
-        before = len(done)
-        found = places_of(sheets, edits, done)
-        for _, i, state, part, n, a, b in sorted(found, key=lambda x: x[0], reverse=True):
-            spans = claimed.setdefault((part, n), [])
-            if i in done or any((a, b) == (c, d) or (a < d and c < b) for c, d in spans):
-                continue
-            done.add(i)
-            spans.append((a, b))
-            states[i] = state
-            if state == 'accepted':
-                edit = edits[i][0]
-                first, last, _ = dc.trim(edit['quote'], edit['replacement'], [])
-                sheets[part][n].undone.append((a, b, edit['quote'][first:last]))
-        if len(done) == before or len(done) == len(edits):
-            return states
-        for part_sheets in sheets.values():
-            for sheet in part_sheets:
-                if sheet.undone:
-                    sheet.restore()
+    First every change that is still marked goes to the edit that made it: by author and date, and when another program
+    rewrote the dates, by author and text. Then the places of the others are looked for by the words around them. A decision
+    is reported only when nothing speaks for the opposite one and no mark that could be this edit is left; otherwise it is
+    "changed", because a wrong decision is worse than none."""
+    known = [Known(edit, owner) for edit, owner in edits]
+    with_neighbours(known)
+    authors = {k.owner[0] for k in known}
+    parts = {k.part for k in known}
+    ours = {owner for part in parts for p in article.parts.get(part, []) for el in p.iter(W + 'ins', W + 'del')
+            for owner in [(el.get(W + 'author', ''), el.get(W + 'date', ''))] if owner[0] in authors or nameless(owner[0])}
+    sheets = {part: [Sheet(n, p, ours) for n, p in enumerate(article.parts.get(part, []))] for part in parts}
+    # decided on an earlier reading: never asked again. One that was "changed" may still have its mark in the file
+    settled = [k.edit.get('state') or '' for k in known]
+    states = [state if state != 'changed' else '' for state in settled]
+    open_edits = [i for i, state in enumerate(states) if not state]
 
-
-Candidate = Tuple[Tuple[int, ...], int, str, str, int, int, int]  # rank, edit, state, part, paragraph, first, after
-
-
-def places_of(sheets: Dict[str, List[Sheet]], edits: List[Tuple[Json, dc.Owner]], done: Set[int]) -> List[Candidate]:
-    """Every place each edit not yet placed could be."""
-    found: List[Candidate] = []
-    for i, (edit, owner) in enumerate(edits):
-        if i in done:
-            continue
-        first, last, new = dc.trim(edit['quote'], edit['replacement'], [])
-        old = edit['quote'][first:last]
-        prefix, suffix = edit['prefix'] + edit['quote'][:first], edit['quote'][last:] + edit['suffix']
-        part = edit['part']
-
-        def add(state: str, sheet: Sheet, a: int, b: int, quality: int, pending: int, exact: int, around: int, size: int) -> None:
-            rank = (quality, pending, exact, around, size, -abs(sheet.n - edit['p']))
-            found.append((rank, i, state, part, sheet.n, a, b))
-
-        for sheet in sheets[part]:
+    marks = []
+    for i in open_edits:
+        k = known[i]
+        for sheet in sheets[k.part]:
             for a, b, whose, deleted, inserted in sheet.changes:
-                if whose != owner and not nameless(whose[0]):
+                named = whose[0] == k.owner[0]
+                if not named and not nameless(whose[0]):
                     continue
-                exact, p0, s0 = 0, prefix, suffix
-                # a note mark inside the words can make the change narrower than the words that differ
-                for k in range(shared_start(old, new) + 1):
-                    m = 0
-                    while m <= min(len(old), len(new)) - k and (m == 0 or old[-m] == new[-m]):
-                        if (old[k:len(old) - m], new[k:len(new) - m]) == (deleted, inserted):
-                            exact, p0, s0 = 1, prefix + old[:k], old[len(old) - m:] + suffix
-                            break
-                        m += 1
-                    if exact:
-                        break
-                quality, left, right = sheet.context(a, b, p0, s0)
-                if whose == owner and (exact or quality):
-                    add('pending', sheet, a, b, max(quality, 1), 1, exact, left + right, len(deleted + inserted))
-                elif whose != owner and quality and (exact or (old in deleted and new in inserted)):
-                    add('nameless', sheet, a, b, quality, 1, exact, left + right, len(deleted + inserted))
-            for state, needle in (('accepted', new), ('rejected', old)):
-                text = sheet.views[0]
-                if needle not in text:
+                kept = k.exact(deleted, inserted)
+                if kept is None and not k.part_of(deleted, inserted):
                     continue
-                if needle:
-                    starts = [m.start() for m in re.finditer('(?={})'.format(re.escape(needle)), text)]
-                else:  # nothing was added or removed here: look where the words before or after it are
-                    head, tail = prefix[-4:], suffix[:4]
-                    near = {m.start() + len(head) for m in re.finditer('(?={})'.format(re.escape(head)), text)} if head else set()
-                    near |= {m.start() for m in re.finditer('(?={})'.format(re.escape(tail)), text)} if tail else set()
-                    starts = sorted(near) if head or tail else [0]
-                for at in starts:
-                    a = sheet.at[at] if at < len(sheet.at) else len(sheet.tokens)
-                    b = sheet.at[at + len(needle) - 1] + 1 if needle else a
-                    if any(t[1] != '=' for t in sheet.tokens[a:b]):
-                        continue
-                    quality, left, right = sheet.context(a, b, prefix, suffix)
-                    # an empty needle fits anywhere, so both sides must agree
-                    if quality and (needle or quality == 2 or (left >= min(4, len(prefix)) and right >= min(4, len(suffix))
-                                                             and left and right)):
-                        add(state, sheet, a, b, quality, 0, 1, left + right, len(needle))
+                quality, around = sheet.context(a, b, [x + (kept or ('', ''))[0] for x in k.befores], [(kept or ('', ''))[1] + x for x in k.afters], k.edges)
+                if quality or (named and kept):
+                    marks.append(((named, kept is not None, whose == k.owner, quality, around, -abs(sheet.n - k.p)), i, (k.part, sheet.n, a, b)))
+    taken: Dict[Tuple[str, int, int, int], bool] = {}  # mark -> whether it is exactly one edit
+    holder: Dict[Tuple[str, int, int], Set[int]] = {}  # token -> the edits that wait there
+    marks.sort(key=lambda x: x[0], reverse=True)
+    unclear: Set[Tuple[str, int, int, int]] = set()
+    for n, (rank, i, mark) in enumerate(marks):
+        exact = bool(rank[1])
+        if states[i] or mark in taken and (exact or taken[mark]):
+            continue
+        if not rank[3]:  # the words around it are all new: it is this edit's only when no other comes close
+            if mark in unclear or any(mark == other and not states[j] and rank[4] - again[4] < CONTEXT for again, j, other in marks[n + 1:]):
+                unclear.add(mark)
+                continue
+        taken[mark] = exact
+        states[i] = 'pending' if rank[0] else 'nameless'
+        for token in range(mark[2], mark[3]):
+            holder.setdefault((mark[0], mark[1], token), set()).add(i)
 
+    # edits decided on an earlier reading take their places too, so that no other edit is given them
+    earlier = [i for i in range(len(known)) if i not in set(open_edits)]
+    places: Dict[int, List[Place]] = {i: places_of(sheets[known[i].part], known[i], holder) for i in range(len(known)) if not states[i] or i in earlier}
+    for i in earlier:
+        places[i] = [place for place in places[i] if place[3] == states[i]]
+    given: Dict[int, Place] = {}
+
+    def clash(i: int, place: Place, j: int) -> bool:
+        """Two edits of one round never share a place. A later one can stand around, or inside, the words of an earlier one."""
+        other = given[j]
+        (a, b), (c, d) = place[5:], other[5:]
+        if known[i].part != known[j].part or place[4] != other[4] or not ((a, b) == (c, d) or (a < d and c < b)):
+            return False
+        if known[i].owner != known[j].owner and all(getattr(known[i], x) == getattr(known[j], x) for x in ('old', 'new', 'before', 'after')):
+            return False  # the same change, offered again
+        return known[i].owner == known[j].owner or (a, b) == (c, d) or not ((a <= c and d <= b) or (c <= a and b <= d))
+
+    ranked = sorted((((i in earlier,) + place[:3] + (-abs(place[4] - known[i].p),), i, place) for i, found in places.items() for place in found), key=lambda x: x[0], reverse=True)
+    for _, i, place in ranked:
+        if i not in given and not any(clash(i, place, j) for j in given):
+            given[i] = place
+            states[i] = place[3]
+    for i, place in given.items():
+        k = known[i]
+        if i in earlier:
+            continue
+        against = any(other[3] != place[3] and other[0] >= place[0] and not any(clash(i, other, j) for j in given if j != i) for other in places[i])
+        for n, sheet in ((sheet.n, sheet) for sheet in sheets[k.part]):
+            for a, b, whose, deleted, inserted in sheet.changes:
+                if (k.part, n, a, b) not in taken and (whose[0] == k.owner[0] or nameless(whose[0])) and (k.exact(deleted, inserted) or k.part_of(deleted, inserted)):
+                    against = True
+        if against:
+            states[i] = 'changed'
+    return [was or state or 'changed' for was, state in zip(settled, states)]
+
+
+def places_of(sheets: List[Sheet], k: Known, holder: Dict[Tuple[str, int, int], Set[int]]) -> List[Place]:
+    """Every place where the edit could have been decided, and which way."""
+    found: List[Place] = []
+    heads, tails = {x[-STRONG:] for x in k.befores if x}, {x[:STRONG] for x in k.afters if x}
+    for sheet in sheets:
+        text = sheet.views[0]
+        for state, needle in [('accepted', k.new)] + [('rejected', old) for old in k.olds]:
+            if needle:
+                starts = hits(text, needle)
+            else:  # nothing was added or removed here: look where the words before and after it are
+                near = {0, len(text)}
+                near.update(start + len(head) for head in heads for start in hits(text, head))
+                near.update(start for tail in tails for start in hits(text, tail))
+                starts = sorted(near)
+            for at in starts:
+                end = at + len(needle)
+                # letters typed onto a word make it another word
+                if needle and any(is_word(x) and is_word(y) and not (was and is_word(was)) for x, y, was in (
+                        (text[at - 1:at] or ' ', needle[0], k.before[-1:]), (text[end:end + 1] or ' ', needle[-1], k.after[:1]))):
+                    continue
+                a = sheet.at[at] if at < len(sheet.at) else len(sheet.tokens)
+                b = sheet.at[end - 1] + 1 if needle else a
+                # marks inside the words belong to other suggestions, which still wait
+                if any(sheet.tokens[t][1] != '=' and (k.part, sheet.n, t) not in holder for t in range(a, b)):
+                    continue
+                quality, around = sheet.context(a, b, k.befores, k.afters, k.edges)
+                # one side is enough only in the paragraph the edit was made in
+                if quality >= (2 if k.nested or sheet.n != k.p else 1):
+                    found.append((quality, around, len(needle), state, sheet.n, a, b))
     return found
 
 
@@ -790,7 +963,7 @@ def overall(states: List[str]) -> str:
         return 'pending'
     if 'accepted' in states and 'rejected' in states:
         return 'mixed'
-    return 'changed' if 'changed' in states else states[0]
+    return 'changed' if 'changed' in states or not states else states[0]
 
 
 def suggestion_states(article: Article, known: List[Json]) -> Tuple[List[Json], List[str]]:
@@ -798,9 +971,9 @@ def suggestion_states(article: Article, known: List[Json]) -> Tuple[List[Json], 
     edits: Dict[str, Tuple[Json, dc.Owner]] = {}  # the same change under two ids is in the file once
     keys: List[Tuple[str, List[str]]] = []
     for item in known:
-        owner = (item.get('revisionAuthor') or item['author'], item.get('revisionDate') or '')
         mine = []
         for edit in item['edits']:
+            owner = (edit.get('author') or item.get('revisionAuthor') or item['author'], edit.get('date') or item.get('revisionDate') or '')
             key = json.dumps([owner, edit], sort_keys=True)
             edits.setdefault(key, (edit, owner))
             mine.append(key)
@@ -808,7 +981,9 @@ def suggestion_states(article: Article, known: List[Json]) -> Tuple[List[Json], 
             keys.append((item['id'], mine))
     state = dict(zip(edits, decide(article, list(edits.values()))))
     unnamed = sum('nameless' in [state[k] for k in mine] for _, mine in keys)
-    return ([{'id': cid, 'state': overall([state[k] for k in mine]),
+    # an edit decided on an earlier reading says nothing about the ones that waited until now
+    waited = {cid: [k for k in mine if not edits[k][0].get('state')] or mine for cid, mine in keys}
+    return ([{'id': cid, 'state': overall([state[k] for k in waited[cid]]),
               'edits': ['changed' if state[k] == 'nameless' else state[k] for k in mine]} for cid, mine in keys],
             [NAMES_REMOVED.format(unnamed)] if unnamed else [])
 
@@ -817,12 +992,18 @@ def read(path: str, known: Any = None) -> Json:
     known = check_known([] if known is None else known)
     article = Article(dc.Package(path))
     threads, _ = file_comments(article)
-    missing = match_threads(threads, known)
-    keys = ('id', 'wordId', 'paraId', 'parent', 'author', 'date', 'body', 'part', 'p', 'quote', 'occurrence', 'resolved')
+    missing, flat = match_threads(threads, known)
+    unlinked = any(t['id'] and t['loose'] for t in threads)
+    for t in threads:
+        if t['loose']:
+            t['resolvedUnknown'] = True
+    keys = ('id', 'wordId', 'paraId', 'parent', 'author', 'date', 'body', 'part', 'p', 'quote', 'occurrence', 'resolved', 'resolvedUnknown')
     reply_keys = ('wordId', 'paraId', 'parent', 'author', 'date', 'body', 'own')
     out = [dict({k: t[k] for k in keys if k in t}, replies=[{k: r[k] for k in reply_keys} for r in t['replies']])
            for t in threads]
     suggestions, warnings = suggestion_states(article, known)
+    if flat or unlinked:
+        warnings = [UNLINKED.format(flat)] + warnings
     result: Json = {'v': 1, 'sha256': dc.sha256_of(path), 'threads': out, 'suggestions': suggestions, 'missing': missing}
     if warnings:
         result['warnings'] = warnings
@@ -853,6 +1034,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     two.add_argument('file')
     two.add_argument('input', help='JSON file, or - for standard input')
     two.add_argument('out', help='the new Word file; it must not exist')
+    two.add_argument('--record', help='write the result here too, just before the new Word file gets its name')
     three = sub.add_parser('read', help='print the comments, replies and what became of the suggestions')
     three.add_argument('file')
     three.add_argument('--known', help='JSON file from `aw comments list --known`, or - for standard input')
@@ -863,7 +1045,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif args.command == 'read':
             say(json.dumps(read(args.file, load(args.known) if args.known else None), ensure_ascii=False) + '\n')
         else:
-            say(json.dumps(apply(args.file, load(args.input), args.out), ensure_ascii=False) + '\n')
+            say(json.dumps(apply(args.file, load(args.input), args.out, args.record), ensure_ascii=False) + '\n')
         return 0
     except dc.Refused as problem:
         if args.command == 'apply':

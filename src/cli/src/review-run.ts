@@ -9,11 +9,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { emit, startRunOnce } from './activity.ts';
-import { addComments, checkComment, importRead, knownForRead, loadState, markApplied, markReviewer, markVerdicts, nextReviewFile, openStore, readEvents as readStoreEvents, shapeProblems, splitName, textsOf, wasRejected, type AddResult, type ApplyResult, type NewComment, type ReadResult, type ReviewState, type Reviewer, type Store, type StoredComment, type Texts } from './comments.ts';
+import { addComments, checkComment, importRead, knownForRead, loadState, markApplied, markReviewer, markVerdicts, openStore, readEvents as readStoreEvents, shapeProblems, splitName, textsOf, wasRejected, type AddResult, type ApplyResult, type NewComment, type ReadResult, type ReviewState, type Reviewer, type Store, type StoredComment, type Texts } from './comments.ts';
 import { dataDir, inProject, isInside, projectDir, realPath } from './paths.ts';
 import { pluginRoot } from './pi.ts';
 import { allowedEnv } from './library/backends.ts';
 import { pythonEnv, pythonInvocation } from './python.ts';
+import { applyNext, strayCopies } from './writes.ts';
 import { runChecks, runLane, sectionsOf, unknownWords, type Lane, type Paragraph } from './review.ts';
 
 export const SUBSTANCE = ['logic', 'flow', 'citations', 'scorecard'] as const;
@@ -371,7 +372,8 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
   const state = loadState(store);
   const choice = book?.choice ?? chooseReviewers(state, store.project, asked);
   const shown = relative(store.project, word.path).replace(/\\/gu, '/');
-  const plan: ReviewPlan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [], gemini: [], notRun: choice.notRun, checks: 0, more: '', ...(read.warnings?.length || word.warning ? { warnings: [...(word.warning ? [word.warning] : []), ...(read.warnings ?? [])] } : {}) };
+  const warnings = [...(word.warning ? [word.warning] : []), ...(read.warnings ?? []), ...strayCopies(store)];
+  const plan: ReviewPlan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [], gemini: [], notRun: choice.notRun, checks: 0, more: '', ...(warnings.length ? { warnings } : {}) };
   if (!choice.members.length) return plan;
 
   remove(folder);
@@ -780,14 +782,9 @@ export function build(store: Store, parts: Store[] = [store]): Built {
     if (problems.length) throw fail(`the list of changes is not in the expected form: ${problems.slice(0, 3).join('; ')}`);
     const file = join(roundFolder(store), 'apply.json');
     writeJson(file, input);
-    const out = nextReviewFile(store.project, resolve(store.project, store.article), state.file);
-    inProject(store.project, dirname(out));
-    const run = python('docx_review.py', ['apply', word, file, out]);
-    let result: ApplyResult | undefined;
-    try { result = JSON.parse(run.stdout) as ApplyResult; } catch { result = undefined; }
-    if (run.status !== 0 || !result) throw fail(result?.error ?? (run.stderr.trim() || 'the Word file could not be written'));
+    const { result, out, record } = applyNext(store, word, file, 'review');
     skipped = result.skipped;
-    if (result.wrote) { markApplied(store, result, textsOf(dumpArticle(out))); current = out; wrote = true; }
+    if (result.wrote) { record((from) => markApplied(store, result, textsOf(dumpArticle(out)), from)); current = out; wrote = true; }
   }
   // skipped items of earlier runs stay listed, so nothing drops out of the report
   const earlier = readStoreEvents(store.folder).events.flatMap((event) => event.type === 'marked' ? event.skipped : []);

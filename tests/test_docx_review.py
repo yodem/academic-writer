@@ -378,6 +378,13 @@ def test_what_cannot_be_written_is_reported_with_its_reason(tmp_path):
     assert Path(src).read_bytes() == before
 
 
+def test_of_two_additions_at_one_place_the_later_is_listed_and_the_rest_is_written(tmp_path):
+    src = build(tmp_path / 'a.docx', [para(run('א ג וגם סוף'))])
+    result, out = apply(src, plan(suggestions=[sug(1, 0, 'א', 'א ב'), sug(2, 0, ' ג', 'ד ג'), sug(3, 0, 'סוף', 'קץ')], comments=[com(2, 0, 'ג וגם')]))
+    assert texts(root(out)) == ['א ב ג וגם קץ']
+    assert [(s['id'], s['what'], s['reason']) for s in result['skipped']] == [(cid(2), 'suggestion', 'overlap')]
+
+
 def test_nothing_to_write_makes_no_file(tmp_path):
     src = build(tmp_path / 'a.docx', [para(run('שלום'))])
     result, out = apply(src, plan(suggestions=[sug(1, 0, 'שלום', 'שלום')]))

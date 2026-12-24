@@ -9,12 +9,13 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { addComments, importRead, knownForRead, loadState, markApplied, nextReviewFile, openStore, reviewFolder, shapeProblems, splitName, textsOf, type ApplyResult, type NewComment, type Paragraph, type ReadResult, type Store, type StoredComment } from './comments.ts';
+import { addComments, importRead, knownForRead, loadState, markApplied, openStore, reviewFolder, shapeProblems, splitName, textsOf, type NewComment, type Paragraph, type ReadResult, type Store, type StoredComment } from './comments.ts';
 import { allowedEnv } from './library/backends.ts';
 import { inProject, projectDir } from './paths.ts';
 import { pluginRoot } from './pi.ts';
 import { pythonEnv, pythonInvocation } from './python.ts';
 import { dumpArticle, parseAnswer, wordOwnerFile } from './review-run.ts';
+import { applyNext, strayCopies } from './writes.ts';
 
 const fail = (reason: string): Error => new Error(`ERROR suggest: ${reason}`);
 const readText = (path: string): string => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
@@ -26,8 +27,9 @@ const HEBREW = /[\u05d0-\u05ea]/u;
 // ---------------------------------------------------------------- text
 
 const INVISIBLE = /[\u00ad\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
-/** A token or paragraph as compared: without direction marks, every space plain. */
-const plain = (text: string): string => text.replace(INVISIBLE, '').replace(/\s/gu, ' ');
+const BREAKS = /\n\s*\n/gu;
+/** A token or paragraph as compared: without direction marks, every space plain, and line breaks in a row as one. */
+const plain = (text: string): string => text.replace(INVISIBLE, '').replace(BREAKS, '\n').replace(/\s/gu, ' ');
 const same = (text: string): string => plain(text).replace(/ +/gu, ' ').trim().normalize('NFC');
 
 const DEFINITION = /^\s*\[\^[^\]]+\]:.*$/u;
@@ -157,7 +159,7 @@ export function wordFileOf(store: Store): string | null {
   return null;
 }
 
-type Open = { word: string; paragraphs: Paragraph[]; marks: Map<number, number[]> };
+type Open = { word: string; paragraphs: Paragraph[]; marks: Map<number, number[]>; notes: Map<number, (string | null)[]> };
 /** The Word file as it is now; what the author did in it goes into the store first. */
 function openWord(store: Store): Open {
   const word = wordFileOf(store);
@@ -175,7 +177,8 @@ function openWord(store: Store): Open {
   }
   const marks = python('docx_marks.py', [word]);
   if (marks.status !== 0) throw fail(marks.stderr.trim() || `${basename(word)} could not be read`);
-  return { word, paragraphs, marks: new Map(jsonLines<{ p: number; marks: number[] }>(marks.stdout).map((row) => [row.p, row.marks])) };
+  const rows = jsonLines<{ p: number; marks: number[]; notes: (string | null)[] }>(marks.stdout);
+  return { word, paragraphs, marks: new Map(rows.map((row) => [row.p, row.marks])), notes: new Map(rows.map((row) => [row.p, row.notes])) };
 }
 const bodyOf = (open: Open): Paragraph[] => open.paragraphs.filter((item) => item.part === 'body');
 
@@ -197,12 +200,15 @@ function remark(batch: Batch, paragraph: Paragraph, quote: string, note: Note): 
 }
 const firstWords = (text: string): string => /^\s*(?:\S+\s*){1,6}/u.exec(text)?.[0].trim() ?? text;
 
-export type Written = { word: string; wrote: boolean; suggestions: number; comments: number; notApplied: Missed[] };
-/** Records the batch and writes what is not in Word yet into the next review copy. */
-function write(store: Store, open: Open, batch: Batch): Written {
+export type Written = { word: string; wrote: boolean; suggestions: number; comments: number; notApplied: Missed[]; warnings?: string[] };
+/** Records the batch and writes what is not in Word yet into the next review copy. `asked`: the author asked for these changes now, which wins over an earlier rejection. */
+function write(store: Store, open: Open, batch: Batch, asked = false): Written {
+  const warnings = strayCopies(store);
   const texts = textsOf(open.paragraphs);
-  const first = addComments(store, batch.comments, texts);
+  const first = addComments(store, batch.comments, texts, undefined, asked ? { asked } : { skipRejected: true });
   const missed = [...batch.missed];
+  const before = first.unchanged.flatMap((id) => { const c = loadState(store).comments.get(id); return c?.status === 'rejected' && c.replacement !== undefined ? [c] : []; });
+  for (const c of [...before, ...(first.rejectedBefore ?? [])]) missed.push({ what: c.quote, why: 'you already rejected this change, so it is not suggested again', wanted: c.replacement ?? '' });
   const again: NewComment[] = [];
   for (const refusal of first.refused) {
     const { replacement, ...comment } = batch.comments[refusal.index]!;
@@ -215,7 +221,7 @@ function write(store: Store, open: Open, batch: Batch): Written {
   const ids = new Set([...first.added, ...first.unchanged, ...second.added, ...second.unchanged]);
   const take = [...ids].flatMap((id): StoredComment[] => { const c = state.comments.get(id); return c && c.wordId === undefined && c.status === 'open' && c.p !== null ? [c] : []; });
   const shown = (path: string): string => slashed(relative(store.project, path));
-  if (!take.length) return { word: shown(open.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed };
+  if (!take.length) return { word: shown(open.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed, ...(warnings.length ? { warnings } : {}) };
   const author = (c: StoredComment): string => `${c.reviewer === 'citations' ? 'Citations' : 'Editor'} (Claude)`;
   const spot = (c: StoredComment): object => ({ id: c.id, author: author(c), part: c.part, p: c.p, quote: c.quote, occurrence: c.occurrence });
   const input = {
@@ -227,16 +233,11 @@ function write(store: Store, open: Open, batch: Batch): Written {
   if (problems.length) throw fail(`the list of changes is not in the expected form: ${problems.slice(0, 3).join('; ')}`);
   const file = join(store.folder, 'apply.json');
   writeJson(file, input);
-  const out = nextReviewFile(store.project, resolve(store.project, store.article), state.file);
-  inProject(store.project, dirname(out), 'suggest');
-  const run = python('docx_review.py', ['apply', open.word, file, out]);
-  let result: ApplyResult | undefined;
-  try { result = JSON.parse(run.stdout) as ApplyResult; } catch { result = undefined; }
-  if (run.status !== 0 || !result) throw fail(result?.error ?? (run.stderr.trim() || 'the Word file could not be written'));
+  const { result, out, record } = applyNext(store, open.word, file, 'suggest');
   for (const item of result.skipped) { const c = state.comments.get(item.id); missed.push({ what: c?.quote ?? item.id, why: `${item.what} not written: ${item.reason}`, ...(c?.replacement === undefined ? {} : { wanted: c.replacement }) }); }
-  if (!result.wrote) return { word: shown(open.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed };
-  markApplied(store, result, textsOf(dumpArticle(out)));
-  return { word: shown(out), wrote: true, suggestions: result.written.filter((item) => item.revisionIds.length).length, comments: result.written.length, notApplied: missed };
+  if (!result.wrote) return { word: shown(open.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed, ...(warnings.length ? { warnings } : {}) };
+  record((from) => markApplied(store, result, textsOf(dumpArticle(out)), from));
+  return { word: shown(out), wrote: true, suggestions: result.written.filter((item) => item.revisionIds.length).length, comments: result.written.length, notApplied: missed, ...(warnings.length ? { warnings } : {}) };
 }
 
 // ---------------------------------------------------------------- what a run saved
@@ -488,16 +489,17 @@ export function extractText(store: Store, out: string, pick: { section?: string;
   }
   let n = 0; const definitions: string[] = [];
   const marked = rows.map((row) => {
-    const marks = open.marks.get(row.p) ?? [];
+    const marks = open.marks.get(row.p) ?? []; const notes = open.notes.get(row.p) ?? [];
     let text = ''; let last = 0;
     marks.forEach((mark, i) => {
       n += 1;
-      const part = row.notes?.[i];
+      const part = notes[i]; // a picture has a mark too, and no note
       const note = part ? open.paragraphs.filter((item) => item.part === part).map((item) => item.text.trim()).join(' ') : '';
       if (note) definitions.push(`[^w${n}]: ${note}`);
       text += `${row.text.slice(last, mark)}[^w${n}]`; last = mark;
     });
-    return text + row.text.slice(last);
+    // an empty line would read as the end of the paragraph
+    return (text + row.text.slice(last)).replace(BREAKS, '\n');
   });
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${[...marked, ...(definitions.length ? [definitions.join('\n')] : [])].join('\n\n')}\n`, 'utf8');
@@ -588,7 +590,7 @@ export function compare(store: Store, options: { old: string; now: string; instr
     const quote = paragraph.text.includes(item.quote) ? item.quote : firstWords(paragraph.text);
     remark(batch, paragraph, quote, { reviewer: 'citations', category: item.category, severity: item.severity, body: item.body });
   }
-  return write(store, open, batch);
+  return write(store, open, batch, true);
 }
 
 // ---------------------------------------------------------------- command line

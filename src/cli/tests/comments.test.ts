@@ -7,8 +7,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  addComments, checkComment, computeState, importRead, knownForRead, loadState, markApplied, markFile, markReviewer, markVerdicts, nextReviewFile, openStore, pending,
-  quotationSpans, readEvents, respond, restsOnSource, reviewFolder, runCommentsCli, shapeProblems, statusOf, textsOf, withStoreLock,
+  addComments, checkComment, computeState, importRead, knownForRead, loadState, markApplied, markFile, markReviewer, markVerdicts, MovedOn, nextReviewFile, openStore, pending,
+  quotationSpans, readEvents, recordRevision, requireCurrent, respond, restsOnSource, reviewFolder, runCommentsCli, shapeProblems, statusOf, textsOf, withStoreLock,
   type ApplyResult, type NewComment, type Outcome, type Paragraph, type ReadResult, type Store, type StoredComment,
 } from '../src/comments.js';
 import { protectedSpans } from '../src/review.ts';
@@ -231,6 +231,22 @@ test('mark --result records Word ids and the current file; a skipped suggestion 
   assert.throws(() => markApplied(store, applied(store, 2, [{ id: 'c-000000000000' }])), /not in this review/);
 });
 
+test('a file that was made from an older copy is not recorded, and nothing goes on from one', () => {
+  const store = setup();
+  const [id] = addComments(store, [by('grammar')], texts).added;
+  const first = markFile(store, store.article).file;
+  requireCurrent(store, store.article, 'review');
+  const [newer, late] = [applied(store, 1, []), applied(store, 2, [{ id }])];
+  markApplied(store, newer, undefined, first);
+  const count = lines(store).length;
+  assert.throws(() => markApplied(store, late, undefined, first), MovedOn);
+  assert.throws(() => recordRevision(store, [], texts, late, undefined, { from: first }), MovedOn);
+  assert.throws(() => requireCurrent(store, store.article, 'review'), /review-1\.docx, a newer file/);
+  writeFileSync(join(store.project, String(newer.out)), 'typed in Word');
+  assert.throws(() => requireCurrent(store, String(newer.out), 'review'), /changed after it was read/);
+  assert.equal(lines(store).length, count);
+});
+
 test('status names the current file, whether it changed, the next file, the counts and who did not finish', () => {
   const store = setup();
   addComments(store, samples.valid, texts);
@@ -322,7 +338,7 @@ test('import reads the decisions of the author: accepted, rejected, resolved, re
   const { added } = addComments(store, [by('grammar'), by('proofread'), by('flow'), by('logic'), by('citations')], texts);
   const [yes, no, closed, gone, talk] = added;
   markApplied(store, applied(store, 1, added.map((id, i) => ({ id, wordId: String(i + 1), paraId: `0000000${i + 1}`, revisionIds: i < 2 ? [String(20 + i)] : [] }))));
-  const own = (id: string, i: number, over = {}): ReadResult['threads'][number] => thread({ id, wordId: String(i), paraId: `0000000${i}`, author: 'x', ...over });
+  const own = (id: string, i: number, over = {}): ReadResult['threads'][number] => thread({ id, wordId: String(i), paraId: `0000000${i}`, author: 'x', body: only(store, id).body, ...over });
   const back = read(store, {
     threads: [own(yes, 1), own(no, 2), own(closed, 3, { resolved: true }), own(talk, 5, { part: 'footnote:2', p: 0, quote: '', replies: [answer('בדקתי, זה 12')] })],
     suggestions: [{ id: yes, state: 'accepted' }, { id: no, state: 'rejected' }], missing: [gone],

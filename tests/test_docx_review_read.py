@@ -4,6 +4,7 @@ The documents are built from invented text, and Word's own rewriting of a saved 
 """
 import json
 import os
+import random
 import struct
 import subprocess
 import sys
@@ -407,6 +408,141 @@ def test_a_comment_in_somebody_elses_insertion_and_one_on_a_note(tmp_path):
     got = {t['id']: t for t in read(out, known_from(src, data, result))['threads']}
     assert got[cid(1)]['quote'] == 'מילים שנוספו כאן'  # it covers the whole insertion
     assert (got[cid(2)]['part'], got[cid(2)]['p'], got[cid(2)]['quote']) == ('body', 0, '')
+
+
+def flatten(path, keep_ids=False):
+    """What a program that knows nothing of threads leaves: no links, no resolved marks, no paragraph ids."""
+    def change(name, tree):
+        for el in tree.iter():
+            for key in (W14 + 'paraId', W14 + 'textId'):
+                if not keep_ids:
+                    el.attrib.pop(key, None)
+    rewrite(path, change, drop=('word/commentsExtended.xml', 'word/commentsIds.xml'))
+
+
+@pytest.mark.parametrize('keep_ids', [False, True])
+def test_replies_another_program_flattened_are_known_again(tmp_path, keep_ids):
+    out, known = written(tmp_path, ['משפט אחד.', 'משפט שני.'], [], [com(1, 0, 'אחד', 'למה?'), com(2, 1, 'שני', 'ומה?')])
+    person_comment(out, 41, 'Dana', 'כי כך', parent_para=known[0]['paraId'])
+    marks = [{'id': cid(n), 'wordId': known[n - 1]['wordId'], 'paraId': known[n - 1]['paraId']} for n in (1, 2)]
+    result, second = apply(out, plan(replies=[dict(m, author='Editor (Claude)', body='תוקן') for m in marks],
+                                     resolved=[dict(marks[0], resolved=True)]), tmp_path / 'b.docx')
+    for item, entry in zip(known, result['written']):
+        item['replies'] = [dict(r, own=True, author='Editor (Claude)', date=entry['date'], body='תוקן') for r in entry['replies']]
+    known[0]['replies'].append({'wordId': '41', 'paraId': None, 'own': False, 'author': 'Dana', 'date': '2026-03-01T10:00:00Z', 'body': 'כי כך'})
+    valid('known', known)
+    assert 'warnings' not in read(second, known)
+    flatten(second, keep_ids)
+    word_saves(second)
+    got = read(second, known)
+    assert [(t['id'], t['resolved'], t.get('resolvedUnknown')) for t in got['threads']] == [(cid(1), False, True), (cid(2), False, True)]
+    assert [sorted((r['body'], r['own']) for r in t['replies']) for t in got['threads']] == [[('כי כך', False), ('תוקן', True)], [('תוקן', True)]]
+    [warning] = got['warnings']
+    assert 'Another program' in warning and '3 earlier replies' in warning
+
+
+# ---------------------------------------------------------------- never a wrong decision
+
+@pytest.mark.parametrize('verdict, quote, new, typed', [
+    ('accept', 'הזה', 'הזה אכן', (' אכן', ' המודפס אכן')),
+    ('reject', 'החשוב הזה', 'החשוב', (' הזה', ' המודפס הזה')),
+])
+def test_words_typed_beside_an_addition_or_a_deletion_never_turn_the_decision_round(tmp_path, verdict, quote, new, typed):
+    out, known = written(tmp_path, ['החוקר קבע שהספר החשוב הזה המוכר לקוראים נדפס בעיר'], [sug(1, 0, quote, new)])
+    decide_changes(out, verdict)
+    edit_text(out, *typed)
+    assert states(read(out, known)) == {cid(1): 'changed'}
+
+
+def other_dates(path, how):
+    def change(name, tree):
+        for el in tree.iter(W + 'ins', W + 'del'):
+            date = el.get(W + 'date')
+            if how == 'gone':
+                el.attrib.pop(W + 'date', None)
+            else:
+                el.set(W + 'date', {'no zone': date[:-1], 'whole minutes': date[:17] + '00Z', 'today': '2031-05-05T05:05:05Z'}[how])
+    rewrite(path, change)
+
+
+@pytest.mark.parametrize('how', ['no zone', 'whole minutes', 'today', 'gone'])
+@pytest.mark.parametrize('kind', sorted(KINDS))
+def test_a_waiting_suggestion_still_waits_when_a_program_rewrote_the_dates(tmp_path, monkeypatch, kind, how):
+    monkeypatch.setenv('AW_FIXED_NOW', '2026-12-01T10:20:33Z')
+    quote, new = KINDS[kind]
+    out, known = written(tmp_path, ['פתיחה.', TEXT, 'סיום קצר.'], [sug(1, 1, quote, new), sug(2, 2, 'קצר', 'ארוך')])
+    decide_changes(out, 'reject', only=lambda e: ''.join(e.itertext()) in ('קצר.', 'ארוך.', 'קצר', 'ארוך'))
+    other_dates(out, how)
+    assert states(read(out, known)) == {cid(1): 'pending', cid(2): 'rejected'}
+
+
+def random_author(tmp_path, seed):
+    """One article, random suggestions, and an author who does random things in Word. Returns what was read, what is true,
+    and whether words were typed beside the places."""
+    r = random.Random(seed)
+    few = 'אמר הבית גדול קטן את של כי לא רק עוד ספר חכם, נהר. מאוד'.split()
+    many = ['מ' + ''.join(chr(0x5d0 + (i * 7 + j * j * i) % 27) for j in range(4)) + str(i) for i in range(400)]
+    words = r.choice([few, many])
+    paragraphs = [' '.join(r.choice(words) for _ in range(r.randint(4, 30))) for _ in range(2)]
+    suggestions = []
+    for p, text in enumerate(paragraphs):
+        tokens, i = text.split(' '), r.randrange(2)
+        while i < len(tokens) and len(suggestions) < 5:
+            span, start = tokens[i:i + r.randint(1, 2)], len(' '.join(tokens[:i])) + (1 if i else 0)
+            quote = ' '.join(span)
+            new = r.choice([' '.join(['חדש'] + span[1:]), quote + ' אכן', span[0] if len(span) > 1 else quote + '!'])
+            suggestions.append(sug(len(suggestions) + 1, p, quote, new, occurrence=sum(text.startswith(quote, k) for k in range(start + 1))))
+            i += len(span) + r.randint(1, 4)
+    out, known = written(tmp_path, paragraphs, suggestions, [
+        com(n + 1, s['p'], s['quote'], occurrence=s['occurrence']) for n, s in enumerate(suggestions)])
+    truth, typing = {k['id']: 'pending' for k in known}, False
+    owners = {k['id']: set(k['revisionIds']) for k in known}
+
+    def typed(name, tree):
+        if name == 'word/document.xml':
+            runs = [t for run_ in tree.iter(W + 'r') if run_.getparent().tag == W + 'p' for t in run_.findall(W + 't') if t.text]
+            for t in r.sample(runs, min(len(runs), r.randint(1, 3))):
+                extra = r.choice(['והנה', 'אולם', 'כידוע לכול'])
+                t.text = extra + ' ' + t.text if r.random() < .5 else t.text + ' ' + extra
+                t.set('{http://www.w3.org/XML/1998/namespace}space', 'preserve')
+
+    def retold(name, tree):
+        if name == 'word/comments.xml':
+            for t in r.sample(list(tree.iter(W + 't')), 1):
+                t.text = r.choice(['אחרת לגמרי', t.text + ' ועוד'])
+
+    for sitting in range(r.randint(1, 2)):
+        for cid_, state in truth.items():
+            if state == 'pending':
+                truth[cid_] = r.choice(['pending', 'accepted', 'rejected'])
+                decide_changes(out, truth[cid_][:-2], only=lambda e: truth[cid_] != 'pending' and e.get(W + 'id') in owners[cid_])
+        for act in r.sample(['type', 'retell', 'flatten', 'dates'], r.randint(0, 4)):
+            if act == 'type':
+                typing = True
+                rewrite(out, typed)
+            elif act == 'retell':
+                rewrite(out, retold)
+            elif act == 'flatten':
+                flatten(out)
+            elif act == 'dates':
+                other_dates(out, 'gone' if sitting else r.choice(['no zone', 'whole minutes', 'today', 'gone']))
+        got = read(out, known)
+        for item, answer in zip(known, got['suggestions']):  # what the store keeps of a reading
+            for edit, state in zip(item['edits'], answer['edits']):
+                if state != 'pending':
+                    edit['state'] = state
+    word_saves(out, r.random() < .5)
+    return states(read(out, known)), truth, typing
+
+
+def test_random_authors_never_get_a_wrong_decision(tmp_path):
+    """The answer is the true one, or "changed". AW_REVIEW_AUTHORS sets how many authors are tried."""
+    for seed in range(int(os.environ.get('AW_REVIEW_AUTHORS', '300'))):
+        folder = tmp_path / str(seed)
+        folder.mkdir()
+        got, truth, typing = random_author(folder, seed)
+        for name, state in got.items():
+            assert state in ((truth[name], 'changed') if typing else (truth[name],)), (seed, name)
 
 
 # ---------------------------------------------------------------- with the real store
