@@ -8,9 +8,10 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   addComments, checkComment, computeState, importRead, knownForRead, loadState, markApplied, markFile, markReviewer, markVerdicts, nextReviewFile, openStore, pending,
-  quotationSpans, readEvents, respond, reviewFolder, runCommentsCli, shapeProblems, statusOf, textsOf, withStoreLock,
+  quotationSpans, readEvents, respond, restsOnSource, reviewFolder, runCommentsCli, shapeProblems, statusOf, textsOf, withStoreLock,
   type ApplyResult, type NewComment, type Outcome, type Paragraph, type ReadResult, type Store, type StoredComment,
 } from '../src/comments.js';
+import { protectedSpans } from '../src/review.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
 const fixtures = join(process.cwd(), '..', '..', 'tests', 'fixtures', 'review');
@@ -115,6 +116,33 @@ test('quotations are told apart from abbreviations', () => {
   const around = { ...whole, quote: 'כתבה כי "השער נפתח רק פעם אחת בשנה"', replacement: 'טענה כי "השער נפתח רק פעם אחת בשנה"' };
   assert.ok('id' in checkComment(around, texts));
   assert.equal((checkComment({ ...around, replacement: 'טענה כי "השער נפתח"' }, texts) as { code: string }).code, 'inside-quotation');
+});
+
+const HELD: [text: string, held: string][] = [
+  ['הוא כתב “אמר ד"ר לוי כך” ותו לא', 'אמר ד"ר לוי כך'],
+  ['הוא כתב "אמר ד"ר לוי כך" ותו לא', 'אמר ד"ר לוי כך'],
+  ['he wrote “foo "bar" baz” there', 'foo "bar" baz'],
+  ['he wrote "foo "bar" baz" there', 'foo "bar" baz'],
+  ['וכך נאמר "כדברי חז"ל".', 'כדברי חז"ל'],
+  ['וכך נאמר ״לפי חז״ל והרמב״ם בתשכ״ב״ ותו לא', 'לפי חז״ל והרמב״ם בתשכ״ב'],
+  ['נאמר „פסק ב"ד של מטה” ותו לא', 'פסק ב"ד של מטה'],
+  ['הוא כתב "ראו ב"תולדות הגן" ובעוד" וסיים', 'ראו ב"תולדות הגן" ובעוד'],
+];
+test('a quotation keeps its protection over abbreviations and quotations inside it, for the store and for the code checks', () => {
+  for (const [text, held] of HELD) {
+    assert.deepEqual(quotationSpans(text).map(([a, b]) => text.slice(a, b)), [held], text);
+    const at = text.indexOf(held);
+    assert.ok(protectedSpans(text).spans.some(([a, b]) => a <= at && at + held.length <= b), text);
+  }
+});
+
+test('a mark that never closes protects to the end of the paragraph', () => {
+  const text = 'הוא כתב "בלי סוף ועוד מילים';
+  assert.equal(protectedSpans(text).spans.some(([a, b]) => a <= text.indexOf('מילים') && b === text.length), true);
+  const rows: Paragraph[] = [{ p: 0, part: 'body', style: '', heading: null, text }];
+  const refused = checkComment({ ...by('grammar'), p: 0, quote: 'מילים', replacement: 'דברים' }, textsOf(rows));
+  assert.equal((refused as { code: string }).code, 'inside-quotation');
+  assert.equal(restsOnSource(rows[0]!), true);
 });
 
 test('a second passage in another file needs that text, and is checked against it', () => {

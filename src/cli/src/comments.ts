@@ -123,18 +123,23 @@ function findQuote(text: string, quote: string, occurrence: number | undefined):
 
 /** Inner spans of the quotations in a paragraph, without their marks. A mark that is never closed opens none. */
 export const quotationSpans = (text: string): [number, number][] => quotationsIn(text).closed.map(([from, to]) => [from + 1, to - 1]);
+/** What no edit may change: the quotations, and everything after a mark that is never closed. */
+function guardedSpans(text: string): [number, number][] {
+  const { open } = quotationsIn(text);
+  return [...quotationSpans(text), ...(open === undefined ? [] : [[open + 1, text.length] as [number, number]])];
+}
 /** BlockText is the style pandoc gives a block quotation. */
 const isBlockQuotation = (paragraph: Paragraph): boolean => /quot|ציטוט|^BlockText$/i.test(paragraph.style);
 /** Brackets with a number, a comma, a page or a citation word in them: (לוי, 1990), (בראשית א, ג), [שם], [@levi]. Wide on purpose: it only decides that something is checked. */
 const INLINE_CITATION = /[([][^()[\]]*(?:\d|,|@|\^|עמ['׳]|(?<![א-ת])(?:שם|ראו|ראה|השוו)(?![א-ת])|\b(?:ibid|cf|see|pp?)\b)[^()[\]]*[)\]]/iu;
 /** True when a paragraph rests on a source: it has a note, an inline citation or a quotation. */
 export function restsOnSource(paragraph: Paragraph): boolean {
-  return Boolean(paragraph.notes?.length) || isBlockQuotation(paragraph) || INLINE_CITATION.test(paragraph.text) || quotationSpans(paragraph.text).length > 0;
+  return Boolean(paragraph.notes?.length) || isBlockQuotation(paragraph) || INLINE_CITATION.test(paragraph.text) || guardedSpans(paragraph.text).length > 0;
 }
 /** True when an edit would change words inside a quotation. A longer edit that keeps the quotation word for word is allowed. */
 function changesQuotation(paragraph: Paragraph, start: number, end: number, replacement: string): boolean {
   if (isBlockQuotation(paragraph)) return true;
-  return quotationSpans(paragraph.text).some(([from, to]) => start < to && end > from
+  return guardedSpans(paragraph.text).some(([from, to]) => start < to && end > from
     && !(start <= from && end >= to && replacement.includes(paragraph.text.slice(from, to))));
 }
 
