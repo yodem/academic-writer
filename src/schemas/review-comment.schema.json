@@ -904,7 +904,7 @@
               "$ref": "#/$defs/reply"
             }
           },
-          "description": "A reply found in Word. One from a person opens the comment again."
+          "description": "A reply found in Word. One from a person in an open thread is followed by a status event that opens the comment again."
         },
         {
           "type": "object",

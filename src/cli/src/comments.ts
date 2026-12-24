@@ -1,0 +1,787 @@
+// The shared store of reviewer comments: `aw comments add|list|respond|mark|import|status`.
+// One folder per article, `.academic-helper/reviews/<article>/`, with an append-only events.jsonl that only
+// this file writes, under a lock. State is computed from the events and is never saved. Every shape that
+// crosses a file boundary is in src/schemas/review-comment.schema.json.
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import schemaJson from '../../schemas/review-comment.schema.json' with { type: 'json' };
+import thresholds from '../../thresholds.json' with { type: 'json' };
+import { checkSchema, type JsonSchema } from './library/jsonschema.ts';
+import { projectDirOr } from './paths.ts';
+
+export type Reviewer = 'logic' | 'flow' | 'citations' | 'hebrew' | 'grammar' | 'proofread' | 'editor' | 'author';
+export type CommentStatus = 'open' | 'suggested' | 'accepted' | 'rejected' | 'answered' | 'needs-author' | 'declined' | 'resolved' | 'orphaned' | 'doubted';
+export type Paragraph = { p: number; part: string; style: string; heading: number | null; text: string; notes?: string[] };
+export type Place = { part: string; p: number; quote: string; occurrence?: number; file?: string; prefix?: string; suffix?: string; textHash?: string };
+export type Edit = { part: string; p: number; quote: string; occurrence?: number; replacement: string; prefix?: string; suffix?: string };
+export type NewComment = {
+  reviewer: Reviewer; kind: 'problem' | 'keep'; category: string; severity: 'high' | 'medium' | 'low';
+  part: string; p: number; quote: string; occurrence?: number; body: string; replacement?: string; secondQuote?: Place;
+};
+export type Outcome = { id: string; outcome: 'suggest' | 'answer' | 'ask-author' | 'decline'; reply: string; edits?: Edit[]; touchesCitation?: boolean };
+export type Reply = { wordId?: string; paraId?: string | null; author: string; date?: string | null; body: string; own: boolean };
+type Anchor = { part: string; p: number | null; quote: string; prefix: string; suffix: string; occurrence: number; textHash: string; secondQuote?: Place };
+export type StoredComment = Omit<NewComment, 'p' | 'occurrence'> & Anchor & {
+  id: string; author?: string; date?: string | null; wordId?: string; paraId?: string | null; parent: null;
+  revisionIds?: string[]; revisionAuthor?: string; revisionDate?: string; wordResolved?: boolean;
+  status: CommentStatus; outcome?: Outcome; rounds: number; replies: Reply[]; reason?: string;
+};
+export type FileRef = { path: string; sha256: string; round: number };
+type WrittenItem = { id: string; wordId: string | null; paraId: string | null; revisionIds: string[]; replies: { wordId: string; paraId: string | null }[]; resolved: boolean; author: string; date: string };
+type SkippedItem = { id: string; what: 'suggestion' | 'comment' | 'reply' | 'resolved'; reason: string; detail?: string };
+export type ApplyResult = { v: 1; wrote: boolean; out: string | null; sha256: string | null; written: WrittenItem[]; skipped: SkippedItem[]; error?: string };
+type Thread = {
+  id: string | null; wordId: string; paraId: string | null; parent: null; author: string; date: string | null; body: string;
+  part: string; p: number | null; quote: string; occurrence?: number; resolved: boolean;
+  replies: { wordId: string; paraId: string | null; parent: string; author: string; date: string | null; body: string; own: boolean }[];
+};
+type Decision = 'pending' | 'accepted' | 'rejected' | 'mixed' | 'changed';
+export type ReadResult = { v: 1; sha256: string; threads: Thread[]; suggestions: { id: string; state: Decision; edits?: string[] }[]; missing: string[] };
+export type RunState = 'started' | 'finished' | 'failed';
+export type ReviewerRun = { reviewer: Reviewer; chapter?: string; state: RunState; ts: string; reason?: string };
+type EventBody =
+  | { type: 'added'; comment: StoredComment }
+  | { type: 'responded'; outcomes: Outcome[] }
+  | { type: 'marked'; file: FileRef; written: WrittenItem[]; skipped: SkippedItem[] }
+  | { type: 'file'; file: FileRef }
+  | { type: 'status'; comment: string; status: CommentStatus; reason?: string }
+  | { type: 'reply'; comment: string; reply: Reply }
+  | { type: 'anchor'; comment: string; anchor: Anchor | null }
+  | { type: 'reviewer'; reviewer: Reviewer; state: RunState; reason?: string; chapter?: string };
+export type ReviewEvent = { v: 1; id: string; ts: string } & EventBody;
+/** `reviewers` is keyed by reviewer and chapter; the value names both. */
+export type ReviewState = { comments: Map<string, StoredComment>; file: FileRef | null; reviseRounds: number; reviewers: Map<string, ReviewerRun> };
+
+const limits = thresholds.review;
+const schema = schemaJson as unknown as JsonSchema;
+const defs = schemaJson.$defs;
+const categories = defs.categories as unknown as Record<Reviewer, { enum: string[] }>;
+const fail = (reason: string): Error => new Error(`ERROR comments: ${reason}`);
+const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
+/** Problems of a value against one named shape of the schema; empty when it fits. */
+export function shapeProblems(name: keyof typeof defs, value: unknown): string[] {
+  return checkSchema({ $ref: `#/$defs/${name}` }, value, schema);
+}
+function parseShape<T>(name: keyof typeof defs, value: unknown, what: string): T {
+  const problems = shapeProblems(name, value);
+  if (problems.length) throw fail(`${what} does not have the expected shape: ${problems.slice(0, 5).join('; ')}`);
+  return value as T;
+}
+
+// ---------------------------------------------------------------- text and places
+
+const chars = (text: string): string[] => Array.from(text);
+const contextBefore = (text: string, start: number): string => chars(text.slice(0, start)).slice(-limits.contextChars).join('');
+const contextAfter = (text: string, end: number): string => chars(text.slice(end)).slice(0, limits.contextChars).join('');
+const hashText = (text: string): string => sha256(text.normalize('NFC'));
+const slashes = (path: string): string => path.replace(/\\/g, '/').normalize('NFC');
+
+function hitsOf(text: string, quote: string): number[] {
+  const hits: number[] = [];
+  for (let at = quote ? text.indexOf(quote) : -1; at >= 0; at = text.indexOf(quote, at + 1)) hits.push(at);
+  return hits;
+}
+const INVISIBLE = /[\u00ad\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const SPACE = /\s/;
+/** Text without direction marks and with every space plain, and where each kept character came from. */
+function fold(text: string): { text: string; at: number[] } {
+  let out = ''; const at: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (INVISIBLE.test(text[i])) continue;
+    out += SPACE.test(text[i]) ? ' ' : text[i]; at.push(i);
+  }
+  return { text: out, at };
+}
+type Found = { start: number; end: number; quote: string; occurrence: number };
+type Refusal = { code: string; message: string };
+const isRefusal = (value: object): value is Refusal => 'code' in value;
+
+/** The quote in the paragraph. A model drops direction marks and no-break spaces when it copies, so a quote that differs only in those is accepted, and what is kept is the paragraph's own text. */
+function findQuote(text: string, quote: string, occurrence: number | undefined): Found | Refusal {
+  let spans = hitsOf(text, quote).map((start) => ({ start, end: start + quote.length }));
+  if (!spans.length) {
+    const folded = fold(text); const wanted = fold(quote).text;
+    spans = hitsOf(folded.text, wanted).map((start) => ({ start: folded.at[start], end: folded.at[start + wanted.length - 1] + 1 }));
+  }
+  if (!spans.length) return { code: 'quote-not-found', message: 'the quote is not in that paragraph' };
+  if (occurrence === undefined && spans.length > 1) return { code: 'ambiguous-quote', message: `the quote appears ${spans.length} times in that paragraph: add occurrence` };
+  const span = spans[(occurrence ?? 1) - 1];
+  if (!span) return { code: 'quote-not-found', message: `the quote appears ${spans.length} time(s) in that paragraph, not ${occurrence}` };
+  const own = text.slice(span.start, span.end);
+  return { ...span, quote: own, occurrence: hitsOf(text, own).indexOf(span.start) + 1 };
+}
+
+const HEBREW = /[\u05d0-\u05ea]/;
+const LETTER = /[\p{L}\p{N}]/u;
+const PAIRS: Record<string, string> = { '“': '”', '«': '»', '„': '“”', '‘': '’' };
+/** Inner spans of the quotations in a paragraph, without their marks. An abbreviation such as ד"ר is not a quotation, and a mark that is never closed opens none. */
+export function quotationSpans(text: string): [number, number][] {
+  const spans: [number, number][] = [];
+  const straight = (c: string): boolean => c === '"' || c === '״' || c === '”';
+  const closing = (from: number, want: (c: string) => boolean): number => {
+    for (let i = from; i < text.length; i += 1) if (want(text[i]) && !SPACE.test(text[i - 1]) && !LETTER.test(text[i + 1] ?? ' ')) return i;
+    return -1;
+  };
+  for (let i = 0; i < text.length; i += 1) {
+    const pair = PAIRS[text[i]];
+    let end = -1;
+    if (pair) end = closing(i + 2, (c) => pair.includes(c) || (text[i] === '“' && straight(c)));
+    else if (straight(text[i]) && !SPACE.test(text[i + 1] ?? ' ')) {
+      const before = text[i - 1] ?? ' ';
+      if (HEBREW.test(before) && HEBREW.test(text[i + 1])) {
+        // Between two Hebrew letters: an abbreviation when the mark stands before the last letter, or when the
+        // letters before it are not prefixes; else a quotation after a prefix such as ב or וה.
+        const word = /[\u05d0-\u05ea]+$/.exec(text.slice(0, i))?.[0] ?? '';
+        const after = /^[\u05d0-\u05ea]+/.exec(text.slice(i + 1))?.[0] ?? '';
+        if (after.length === 1 || word.length > 3 || !/^[ושהמכלב]+$/.test(word)) continue;
+      } else if (LETTER.test(before)) continue;
+      end = closing(i + 2, straight);
+    }
+    if (end > 0) { spans.push([i + 1, end]); i = end; }
+  }
+  return spans;
+}
+/** True when an edit would change words inside a quotation. A longer edit that keeps the quotation word for word is allowed. */
+function changesQuotation(paragraph: Paragraph, start: number, end: number, replacement: string): boolean {
+  if (/quot|ציטוט/i.test(paragraph.style)) return true;
+  return quotationSpans(paragraph.text).some(([from, to]) => start < to && end > from
+    && !(start <= from && end >= to && replacement.includes(paragraph.text.slice(from, to))));
+}
+
+type Dump = Map<string, Paragraph>;
+/** The text of the article, and of other Word files that a second passage points to. */
+export type Texts = { own: Dump; others: Map<string, Dump> };
+const placeKey = (part: string, p: number): string => `${part}#${p}`;
+const dumpOf = (paragraphs: Paragraph[]): Dump => new Map(paragraphs.map((row) => [placeKey(row.part, row.p), row]));
+export function textsOf(paragraphs: Paragraph[], others: Record<string, Paragraph[]> = {}): Texts {
+  return { own: dumpOf(paragraphs), others: new Map(Object.entries(others).map(([file, rows]) => [slashes(file), dumpOf(rows)])) };
+}
+type Located = { paragraph: Paragraph; found: Found };
+function locate(dump: Dump, place: Pick<Place, 'part' | 'p' | 'quote' | 'occurrence'>): Located | Refusal {
+  const paragraph = dump.get(placeKey(place.part, place.p));
+  if (!paragraph) return { code: 'no-paragraph', message: `there is no paragraph ${place.p} in ${place.part}` };
+  const found = findQuote(paragraph.text, place.quote, place.occurrence);
+  return isRefusal(found) ? found : { paragraph, found };
+}
+type PlacedAnchor = Anchor & { p: number };
+function anchorAt({ paragraph, found }: Located): PlacedAnchor {
+  return {
+    part: paragraph.part, p: paragraph.p, quote: found.quote, prefix: contextBefore(paragraph.text, found.start),
+    suffix: contextAfter(paragraph.text, found.end), occurrence: found.occurrence, textHash: hashText(paragraph.text),
+  };
+}
+function checkEdit(dump: Dump, edit: Edit): Edit | Refusal {
+  const at = locate(dump, edit);
+  if (isRefusal(at)) return at;
+  if (edit.replacement === at.found.quote) return { code: 'no-change', message: 'the replacement is the same as the quote' };
+  if (changesQuotation(at.paragraph, at.found.start, at.found.end, edit.replacement)) return { code: 'inside-quotation', message: 'the replacement changes words inside a quotation: say it in the comment instead' };
+  const { part, p, quote, occurrence, prefix, suffix } = anchorAt(at);
+  return { part, p, quote, occurrence, prefix, suffix, replacement: edit.replacement };
+}
+
+/** Where a passage sits in changed text, by its exact quote and what surrounds it. Never a guess: null when it is not found, or when two places fit equally.
+ * First the same and the neighbouring paragraphs, then the one place in the whole part with the same quote and both surroundings, then a near place where one side changed. */
+function reanchor(was: Pick<Anchor, 'part' | 'quote' | 'prefix' | 'suffix'>, dump: Dump, expected: number): PlacedAnchor | null {
+  type Candidate = { anchor: PlacedAnchor; distance: number; before: boolean; after: boolean };
+  const all: Candidate[] = [];
+  for (const paragraph of dump.values()) {
+    if (paragraph.part !== was.part) continue;
+    const { text } = paragraph;
+    hitsOf(text, was.quote).forEach((start, index) => {
+      const end = start + was.quote.length;
+      // a side shorter than contextChars ends at the paragraph's edge, so it must end there now too
+      const before = text.slice(0, start).endsWith(was.prefix) && (start === was.prefix.length || chars(was.prefix).length === limits.contextChars);
+      const after = text.startsWith(was.suffix, end) && (end + was.suffix.length === text.length || chars(was.suffix).length === limits.contextChars);
+      if (before || after) all.push({ anchor: anchorAt({ paragraph, found: { start, end, quote: was.quote, occurrence: index + 1 } }), distance: Math.abs(paragraph.p - expected), before, after });
+    });
+  }
+  const whole = all.filter((c) => c.before && c.after);
+  const oneSide = all.filter((c) => (c.before && was.prefix !== '') || (c.after && was.suffix !== ''));
+  const near = (list: Candidate[], distance: number): Candidate[] => list.filter((c) => c.distance <= distance);
+  const tiers = [near(whole, 0), near(whole, limits.neighbourParagraphs), whole, near(oneSide, 0), near(oneSide, limits.neighbourParagraphs)];
+  const tier = tiers.find((list) => list.length > 0);
+  return tier?.length === 1 ? tier[0].anchor : null;
+}
+/** Both passages of a comment in changed text; null when either is lost. A second passage in a file whose text was not given stays as it is. */
+function reanchorComment(comment: StoredComment, texts: Texts, expected: number): Anchor | null {
+  const anchor = reanchor(comment, texts.own, expected);
+  const second = comment.secondQuote;
+  if (!anchor || !second) return anchor;
+  const dump = second.file === undefined ? texts.own : texts.others.get(second.file);
+  if (!dump) return { ...anchor, secondQuote: second };
+  const moved = reanchor({ part: second.part, quote: second.quote, prefix: second.prefix ?? '', suffix: second.suffix ?? '' }, dump, second.p);
+  return moved && { ...anchor, secondQuote: { ...moved, ...(second.file === undefined ? {} : { file: second.file }) } };
+}
+
+// ---------------------------------------------------------------- new comments
+
+const plain = (text: string): string => fold(text).text.normalize('NFC').replace(/ +/g, ' ').trim();
+const commentId = (...parts: (string | number | null)[]): string => `c-${sha256(JSON.stringify(parts)).slice(0, 12)}`;
+
+/** One reviewer's comment checked against the text: the stored form, or why it is refused. */
+export function checkComment(value: unknown, texts: Texts): StoredComment | Refusal {
+  const problems = shapeProblems('newComment', value);
+  if (problems.length) return { code: 'bad-shape', message: problems.slice(0, 5).join('; ') };
+  const comment = value as NewComment;
+  if (comment.reviewer === 'author') return { code: 'wrong-reviewer', message: "the author's comments come only from Word (aw comments import)" };
+  if (!categories[comment.reviewer].enum.includes(comment.category)) return { code: 'wrong-category', message: `${comment.category} is not one of ${comment.reviewer}: ${categories[comment.reviewer].enum.join(', ')}` };
+  if (comment.replacement !== undefined && (comment.kind === 'keep' || defs.noReplacement.enum.includes(comment.reviewer))) return { code: 'replacement-not-allowed', message: comment.kind === 'keep' ? 'a keep comment has no replacement' : `${comment.reviewer} comments and never edits` };
+  const at = locate(texts.own, comment);
+  if (isRefusal(at)) return at;
+  const anchor = anchorAt(at);
+  if (comment.replacement !== undefined) {
+    const { part, p, quote, occurrence, replacement } = comment;
+    const edit = checkEdit(texts.own, { part, p, quote, occurrence, replacement });
+    if (isRefusal(edit)) return edit;
+  }
+  let secondQuote: Place | undefined;
+  if (comment.secondQuote) {
+    const file = comment.secondQuote.file === undefined ? undefined : slashes(comment.secondQuote.file);
+    const dump = file === undefined ? texts.own : texts.others.get(file);
+    if (!dump) return { code: 'no-second-text', message: `the second quote is in ${file}: pass its text with --paragraphs-for ${file}=<dump>` };
+    const second = locate(dump, comment.secondQuote);
+    if (isRefusal(second)) return { code: second.code, message: `second quote: ${second.message}` };
+    if (file === undefined && second.paragraph === at.paragraph && second.found.start < at.found.end && second.found.end > at.found.start) return { code: 'second-quote-missing', message: 'the second quote must be another place' };
+    secondQuote = { ...anchorAt(second), ...(file === undefined ? {} : { file }) };
+  } else if (defs.twoQuotes.enum.includes(comment.category)) return { code: 'second-quote-missing', message: `${comment.category} needs both passages: add secondQuote` };
+  return {
+    // occurrence and replacement are part of the id, so the same remark on two places, or two different fixes, both stay
+    id: commentId(comment.reviewer, comment.category, plain(anchor.quote), anchor.occurrence, anchor.textHash, plain(comment.body), comment.replacement ?? null),
+    reviewer: comment.reviewer, kind: comment.kind, category: comment.category, severity: comment.severity, ...anchor, body: comment.body,
+    ...(comment.replacement !== undefined ? { replacement: comment.replacement } : {}), ...(secondQuote ? { secondQuote } : {}),
+    parent: null, status: 'open', rounds: 0, replies: [],
+  };
+}
+
+// ---------------------------------------------------------------- state from events
+
+const AFTER_OUTCOME: Record<Outcome['outcome'], CommentStatus> = { suggest: 'suggested', answer: 'answered', 'ask-author': 'needs-author', decline: 'declined' };
+const replyKey = (reply: Reply): string => JSON.stringify([reply.author, reply.date ?? null, plain(reply.body)]);
+function hasReply(comment: StoredComment, reply: Reply): boolean {
+  return comment.replies.some((known) => (reply.paraId && known.paraId === reply.paraId) || replyKey(known) === replyKey(reply)
+    || (known.own && plain(known.body) === plain(reply.body)));
+}
+
+/** The state after these events. A pure function: the same events, repeated lines included, always give the same state. */
+export function computeState(events: readonly ReviewEvent[]): ReviewState {
+  const state: ReviewState = { comments: new Map(), file: null, reviseRounds: 0, reviewers: new Map() };
+  const beforeOrphan = new Map<string, CommentStatus>();
+  const seen = new Set<string>();
+  for (const event of structuredClone(events) as ReviewEvent[]) {
+    if (seen.has(event.id)) continue;
+    seen.add(event.id);
+    if (event.type === 'added') {
+      if (!state.comments.has(event.comment.id)) state.comments.set(event.comment.id, event.comment);
+    } else if (event.type === 'responded') {
+      state.reviseRounds += 1;
+      for (const outcome of event.outcomes) {
+        const comment = state.comments.get(outcome.id);
+        if (!comment) continue;
+        comment.outcome = outcome; comment.rounds += 1; comment.status = AFTER_OUTCOME[outcome.outcome];
+        delete comment.reason;
+      }
+    } else if (event.type === 'marked') {
+      state.file = event.file;
+      for (const item of event.written) {
+        const comment = state.comments.get(item.id);
+        if (!comment) continue;
+        if (item.wordId !== null) {
+          if (comment.wordId === undefined) { comment.author = item.author; comment.date = item.date; }
+          comment.wordId = item.wordId; comment.paraId = item.paraId; comment.wordResolved = item.resolved;
+        }
+        for (const reply of item.replies) comment.replies.push({ ...reply, author: item.author, date: item.date, body: comment.outcome?.reply ?? '', own: true });
+        if (item.revisionIds.length) {
+          comment.revisionIds = item.revisionIds; comment.revisionAuthor = item.author; comment.revisionDate = item.date;
+          if (comment.status === 'open') comment.status = 'suggested';
+        }
+      }
+      for (const item of event.skipped) {
+        const comment = state.comments.get(item.id);
+        if (!comment || item.what !== 'suggestion' || event.written.some((done) => done.id === item.id && done.revisionIds.length)) continue;
+        if (comment.status !== 'open' && comment.status !== 'suggested') continue;
+        comment.status = item.reason === 'note-edit' ? 'needs-author' : 'open';
+        comment.reason = `suggestion not written: ${item.reason}`;
+      }
+    } else if (event.type === 'file') state.file = event.file;
+    else if (event.type === 'reviewer') {
+      const { reviewer, chapter, state: runState, ts, reason } = event;
+      state.reviewers.set(JSON.stringify([reviewer, chapter ?? null]), { reviewer, ...(chapter === undefined ? {} : { chapter }), state: runState, ts, ...(reason ? { reason } : {}) });
+    } else {
+      const comment = state.comments.get(event.comment);
+      if (!comment) continue;
+      if (event.type === 'status') {
+        comment.status = event.status;
+        if (event.reason) comment.reason = event.reason; else delete comment.reason;
+        // these two follow what the author did to the thread in Word
+        if (event.status === 'resolved') comment.wordResolved = true;
+        if (event.status === 'open') comment.wordResolved = false;
+      } else if (event.type === 'reply') {
+        if (!hasReply(comment, event.reply)) comment.replies.push(event.reply);
+      } else if (event.anchor === null) {
+        if (comment.status !== 'orphaned') { beforeOrphan.set(comment.id, comment.status); comment.status = 'orphaned'; }
+      } else {
+        Object.assign(comment, event.anchor);
+        if (comment.status === 'orphaned') comment.status = beforeOrphan.get(comment.id) ?? 'open';
+      }
+    }
+  }
+  return state;
+}
+/** Comments that revise must give an outcome: open problems, and a keep note once a person wrote back on it. */
+export function pending(state: ReviewState): StoredComment[] {
+  return [...state.comments.values()].filter((c) => c.status === 'open' && (c.kind === 'problem' || c.replies.some((reply) => !reply.own)));
+}
+
+// ---------------------------------------------------------------- the folder, the events file and the lock
+
+const splitName = (file: string): { stem: string; round: number } => {
+  const bare = basename(file).normalize('NFC').replace(/\.(docx|md|markdown)$/i, '');
+  const review = /^(.+)\.review-(\d+)$/.exec(bare);
+  return review ? { stem: review[1], round: Number(review[2]) } : { stem: bare, round: 0 };
+};
+function realFolder(folder: string): string { try { return realpathSync(folder); } catch { return resolve(folder); } }
+function relativeTo(project: string, file: string): string {
+  const full = resolve(project, file);
+  const real = join(realFolder(dirname(full)), basename(full));
+  const inside = relative(realFolder(project), real);
+  return slashes(inside.startsWith('..') || isAbsolute(inside) ? real : inside);
+}
+/** The review folder of an article. The draft, the Word file and every review copy of it (same folder, same name) share one; the hash keeps two articles with one name apart. */
+export function reviewFolder(project: string, article: string): string {
+  const { stem } = splitName(article);
+  if (!stem) throw fail('--article needs a file name');
+  const place = relativeTo(project, join(dirname(article), stem));
+  const name = chars(stem.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '')).slice(0, limits.articleNameChars).join('');
+  return join(project, '.academic-helper', 'reviews', `${name || 'article'}-${sha256(place).slice(0, 8)}`);
+}
+/** `<name>.review-N.docx` beside the article, with the first N above every such file and every recorded round. */
+export function nextReviewFile(project: string, article: string, file: FileRef | null): string {
+  const { stem } = splitName(article);
+  const folder = dirname(resolve(project, article));
+  const names = existsSync(folder) ? readdirSync(folder) : [];
+  const rounds = names.filter((name) => /\.docx$/i.test(name)).map(splitName).filter((name) => name.stem === stem).map((name) => name.round);
+  return join(folder, `${stem}.review-${Math.max(0, file?.round ?? 0, ...rounds) + 1}.docx`);
+}
+
+/** Every event that can be read, and how many lines could not: a command stopped in the middle leaves a cut last line. */
+export function readEvents(folder: string): { events: ReviewEvent[]; unreadable: number } {
+  const file = join(folder, 'events.jsonl');
+  if (!existsSync(file)) return { events: [], unreadable: 0 };
+  const events: ReviewEvent[] = []; let unreadable = 0;
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const value: unknown = JSON.parse(line);
+      if (shapeProblems('event', value).length) unreadable += 1; else events.push(value as ReviewEvent);
+    } catch { unreadable += 1; }
+  }
+  return { events, unreadable };
+}
+function endsCut(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const handle = openSync(file, 'r');
+  try {
+    const { size } = fstatSync(handle);
+    if (!size) return false;
+    const last = Buffer.alloc(1);
+    readSync(handle, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally { closeSync(handle); }
+}
+function asEvents(bodies: EventBody[]): ReviewEvent[] {
+  const ts = new Date().toISOString();
+  return bodies.map((body) => parseShape<ReviewEvent>('event', { v: 1, id: randomUUID(), ts, ...body }, 'an event'));
+}
+
+type Owner = { pid: number; host: string; token: string };
+function lockOwner(lock: string): Owner | undefined {
+  try {
+    const owner = JSON.parse(readFileSync(join(lock, 'owner'), 'utf8')) as Partial<Owner> | null;
+    if (owner && Number.isInteger(owner.pid) && Number(owner.pid) > 0 && typeof owner.host === 'string' && /^[\w-]+$/.test(String(owner.token))) return owner as Owner;
+  } catch { /* no owner to read */ }
+  return undefined;
+}
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+}
+/** Move a lock whose holder is gone out of the way. The new name belongs to that holder and the folder is never empty, so a second taker cannot move a newer lock onto it. */
+function takeOverLock(lock: string): void {
+  try {
+    const owner = lockOwner(lock);
+    const made = statSync(lock).mtimeMs; const age = Date.now() - made;
+    // the lock is never held across an await, so one with this process id was left by an earlier process
+    const gone = age > (owner ? limits.lockStaleMs : limits.lockUnownedStaleMs) || (owner?.host === hostname() && (owner.pid === process.pid || !alive(owner.pid)));
+    if (!gone) return;
+    const aside = `${lock}.stale-${owner?.token ?? Math.trunc(made)}`;
+    if (!owner) writeFileSync(join(lock, 'taken'), '');
+    renameSync(lock, aside);
+  } catch { /* released or taken meanwhile */ }
+}
+/** One writer at a time per article, across processes. A folder is the lock because creating one either works or fails on every system, Windows too. */
+export function withStoreLock<T>(folder: string, work: () => T): T {
+  mkdirSync(folder, { recursive: true });
+  const lock = join(folder, 'events.lock');
+  const token = randomUUID();
+  const deadline = Date.now() + limits.lockWaitMs;
+  // Windows answers EPERM or EACCES for a moment while another process removes the folder
+  const busy = process.platform === 'win32' ? ['EEXIST', 'EPERM', 'EACCES'] : ['EEXIST'];
+  for (;;) {
+    try { mkdirSync(lock); break; } catch (error) {
+      if (!busy.includes(String((error as NodeJS.ErrnoException).code))) throw error;
+      takeOverLock(lock);
+      if (Date.now() > deadline) throw fail(`another command is writing to this review; if none is running, remove ${lock}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  try {
+    // wx: if this process slept so long that its lock was taken over, it must not claim the new one
+    writeFileSync(join(lock, 'owner'), JSON.stringify({ pid: process.pid, host: hostname(), token }), { flag: 'wx' });
+    return work();
+  } finally {
+    // only our own lock; a failure here must not hide what the work returned or threw
+    try { if (lockOwner(lock)?.token === token) rmSync(lock, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for the next taker */ }
+  }
+}
+
+// ---------------------------------------------------------------- what the commands do
+
+export type Store = { project: string; article: string; folder: string };
+export function openStore(project: string, article: string): Store { return { project, article, folder: reviewFolder(project, article) }; }
+export const loadState = (store: Store): ReviewState => computeState(readEvents(store.folder).events);
+type Now = { state: ReviewState; events: ReviewEvent[]; /** the state once these happened too */ after: (bodies: EventBody[]) => ReviewState };
+/** Read, decide and append as one step, so two commands never decide on the same old state. One write, on a line of its own even after a cut line. */
+function update<T>(store: Store, decide: (now: Now) => { events: EventBody[]; result: T }): T {
+  return withStoreLock(store.folder, () => {
+    const { events } = readEvents(store.folder);
+    const { events: bodies, result } = decide({ state: computeState(events), events, after: (more) => computeState([...events, ...asEvents(more)]) });
+    if (bodies.length) {
+      const file = join(store.folder, 'events.jsonl');
+      const lines = asEvents(bodies).map((event) => `${JSON.stringify(event)}\n`).join('');
+      appendFileSync(file, `${endsCut(file) ? '\n' : ''}${lines}`, 'utf8');
+    }
+    return result;
+  });
+}
+
+export type AddResult = { added: string[]; unchanged: string[]; refused: ({ index: number } & Refusal)[] };
+export function addComments(store: Store, values: unknown[], texts: Texts, reviewer?: string): AddResult {
+  return update(store, ({ state }) => {
+    const result: AddResult = { added: [], unchanged: [], refused: [] }; const events: EventBody[] = [];
+    values.forEach((value, index) => {
+      let checked = checkComment(value, texts);
+      if (!isRefusal(checked) && reviewer && checked.reviewer !== reviewer) checked = { code: 'wrong-reviewer', message: `this comment is from ${checked.reviewer}, not ${reviewer}` };
+      if (isRefusal(checked)) result.refused.push({ index, code: checked.code, message: checked.message });
+      else if (state.comments.has(checked.id) || result.added.includes(checked.id)) result.unchanged.push(checked.id);
+      else { result.added.push(checked.id); events.push({ type: 'added', comment: checked }); }
+    });
+    return { events, result };
+  });
+}
+
+const replacements = (outcome: Outcome): string => JSON.stringify((outcome.edits ?? []).map((edit) => edit.replacement));
+const sameOutcome = (a: Outcome | undefined, b: Outcome): boolean => a !== undefined && a.outcome === b.outcome && a.reply === b.reply
+  && Boolean(a.touchesCitation) === Boolean(b.touchesCitation) && replacements(a) === replacements(b);
+
+/** Records one revise round, whole or not at all: exactly one outcome for every open comment. A plan already recorded changes nothing. */
+export function respond(store: Store, plan: { outcomes: Outcome[] }, texts: Texts): { recorded: string[]; unchanged: string[] } {
+  return update(store, ({ state }) => {
+    const problems: string[] = []; const recorded: Outcome[] = []; const unchanged: string[] = [];
+    const answered = new Set<string>();
+    const open = new Set(pending(state).map((comment) => comment.id));
+    for (const outcome of plan.outcomes) {
+      const comment = state.comments.get(outcome.id);
+      if (answered.has(outcome.id)) { problems.push(`${outcome.id}: answered twice`); continue; }
+      answered.add(outcome.id);
+      if (!comment) { problems.push(`${outcome.id}: no such comment`); continue; }
+      if (!open.has(outcome.id)) {
+        if (sameOutcome(comment.outcome, outcome)) unchanged.push(outcome.id);
+        else problems.push(`${outcome.id}: not open (${comment.status === 'open' ? 'a keep note' : comment.status})`);
+        continue;
+      }
+      if ((outcome.outcome === 'suggest') !== Boolean(outcome.edits?.length)) { problems.push(`${outcome.id}: ${outcome.outcome === 'suggest' ? 'a suggestion needs edits' : 'only a suggestion carries edits'}`); continue; }
+      const edits: Edit[] = [];
+      for (const edit of outcome.edits ?? []) {
+        const checked = edit.part === 'body' ? checkEdit(texts.own, edit) : { code: 'note-edit', message: 'text inside a note cannot be a suggestion' };
+        if (isRefusal(checked)) problems.push(`${outcome.id}: ${checked.code}, ${checked.message}`); else edits.push(checked);
+      }
+      recorded.push({ ...outcome, ...(edits.length ? { edits } : {}) });
+    }
+    for (const id of open) if (!answered.has(id)) problems.push(`${id}: open and not answered`);
+    if (problems.length) throw fail(`the plan was not recorded:\n${problems.join('\n')}`);
+    return { events: recorded.length ? [{ type: 'responded', outcomes: recorded }] : [], result: { recorded: recorded.map((o) => o.id), unchanged } };
+  });
+}
+
+function fileRef(store: Store, path: string): FileRef {
+  const full = resolve(store.project, path);
+  if (!existsSync(full)) throw fail(`there is no file ${path}`);
+  if (splitName(full).stem !== splitName(store.article).stem) throw fail(`${basename(full)} is not a file of this article`);
+  return { path: relativeTo(store.project, full), sha256: sha256(readFileSync(full)), round: splitName(full).round };
+}
+const sameFile = (a: FileRef | null, b: FileRef): boolean => a !== null && a.path === b.path && a.sha256 === b.sha256;
+const sameAnchor = (comment: StoredComment, anchor: Anchor): boolean => (['part', 'p', 'quote', 'prefix', 'suffix', 'occurrence', 'textHash'] as const).every((key) => comment[key] === anchor[key])
+  && (['part', 'p', 'occurrence', 'textHash'] as const).every((key) => comment.secondQuote?.[key] === anchor.secondQuote?.[key]);
+/** Finds every live comment again in changed text. `inWord` gives the paragraph where Word itself holds a comment now. */
+function anchorEvents(state: ReviewState, texts: Texts, inWord: Map<string, number> = new Map()): EventBody[] {
+  const events: EventBody[] = [];
+  for (const comment of state.comments.values()) {
+    if (comment.reviewer === 'author' || comment.p === null || !['open', 'answered', 'needs-author', 'doubted', 'orphaned'].includes(comment.status)) continue;
+    const anchor = reanchorComment(comment, texts, inWord.get(comment.id) ?? comment.p);
+    if (!anchor) {
+      // with its own tracked changes in the text the old words are expected to be gone
+      if (comment.status !== 'orphaned' && !comment.revisionIds?.length) events.push({ type: 'anchor', comment: comment.id, anchor: null });
+    } else if (comment.status === 'orphaned' || !sameAnchor(comment, anchor)) events.push({ type: 'anchor', comment: comment.id, anchor });
+  }
+  return events;
+}
+const orphanedBy = (events: EventBody[]): string[] => events.flatMap((event) => event.type === 'anchor' && event.anchor === null ? [event.comment] : []);
+
+/** Records what docx_review.py apply wrote; its output becomes the current file. */
+export function markApplied(store: Store, applied: ApplyResult, texts?: Texts): { file: FileRef; written: number; skipped: number; orphaned: string[] } {
+  if (!applied.wrote || !applied.out) throw fail(`no Word file was written${applied.error ? `: ${applied.error}` : ''}`);
+  const file = fileRef(store, applied.out);
+  if (applied.sha256 !== file.sha256) throw fail(`${basename(file.path)} changed after it was written`);
+  return update(store, ({ state, events: past, after }) => {
+    const unknown = [...applied.written, ...applied.skipped].map((item) => item.id).filter((id) => !state.comments.has(id));
+    if (unknown.length) throw fail(`the result names comments that are not in this review: ${[...new Set(unknown)].join(', ')}`);
+    const before = past.some((event) => event.type === 'marked' && sameFile(event.file, file));
+    const events: EventBody[] = before ? [] : [{ type: 'marked', file, written: applied.written, skipped: applied.skipped }];
+    if (texts && !before) events.push(...anchorEvents(after(events), texts));
+    return { events, result: { file, written: applied.written.length, skipped: applied.skipped.length, orphaned: orphanedBy(events) } };
+  });
+}
+export function markFile(store: Store, path: string, texts?: Texts): { file: FileRef; orphaned: string[] } {
+  const file = fileRef(store, path);
+  return update(store, ({ state }) => {
+    const events: EventBody[] = sameFile(state.file, file) ? [] : [{ type: 'file', file }];
+    if (texts) events.push(...anchorEvents(state, texts));
+    return { events, result: { file, orphaned: orphanedBy(events) } };
+  });
+}
+type Verdict = { id: string; verdict: 'keep' | 'doubt'; reason: string };
+export function markVerdicts(store: Store, verdicts: Verdict[]): { doubted: string[]; kept: string[] } {
+  return update(store, ({ state }) => {
+    const events: EventBody[] = []; const doubted: string[] = []; const kept: string[] = [];
+    const last = new Map(verdicts.map((verdict) => [verdict.id, verdict]));
+    const unknown = [...last.keys()].filter((id) => !state.comments.has(id));
+    if (unknown.length) throw fail(`no such comment: ${unknown.join(', ')}`);
+    for (const { id, verdict, reason } of last.values()) {
+      const status = state.comments.get(id)?.status;
+      (verdict === 'doubt' ? doubted : kept).push(id);
+      if (verdict === 'doubt' && status === 'open') events.push({ type: 'status', comment: id, status: 'doubted', reason });
+      if (verdict === 'keep' && status === 'doubted') events.push({ type: 'status', comment: id, status: 'open' });
+    }
+    return { events, result: { doubted, kept } };
+  });
+}
+export function markReviewer(store: Store, run: Omit<ReviewerRun, 'ts'>): void {
+  update(store, () => ({ events: [{ type: 'reviewer', ...run }], result: undefined }));
+}
+
+/** The author's decision on a suggestion that still waits for one, as a status. */
+function decided(comment: StoredComment, decision: Decision | undefined): { status: CommentStatus; reason?: string } | undefined {
+  if (!decision || decision === 'pending' || !['suggested', 'answered', 'needs-author', 'declined'].includes(comment.status)) return undefined;
+  if (decision === 'accepted' || decision === 'rejected') return { status: decision };
+  return { status: 'resolved', reason: decision === 'mixed' ? 'some of its edits were accepted and some rejected' : 'the author changed the passage by hand' };
+}
+const UNDECIDED: CommentStatus[] = ['open', 'answered', 'needs-author', 'declined', 'doubted', 'orphaned'];
+
+/** Reads back what the author did in Word: new comments, replies, resolved threads, accepted and rejected suggestions. Doing it twice changes nothing. */
+export function importRead(store: Store, read: ReadResult, texts: Texts, path?: string): { added: string[]; replies: number; changed: string[]; orphaned: string[] } {
+  return update(store, ({ state, after }) => {
+    const from = path ?? state.file?.path;
+    if (!from) throw fail('--file is required the first time');
+    const file = fileRef(store, from);
+    if (file.sha256 !== read.sha256) throw fail(`${basename(file.path)} changed after it was read: read it again`);
+    const events: EventBody[] = sameFile(state.file, file) ? [] : [{ type: 'file', file }];
+    const added: string[] = []; const changed: string[] = []; let replies = 0;
+    const setStatus = (id: string, next: { status: CommentStatus; reason?: string }): void => { events.push({ type: 'status', comment: id, ...next }); changed.push(id); };
+    const all = [...state.comments.values()];
+    const decisions = new Map(read.suggestions.map((item) => [item.id, item.state]));
+    const inWord = new Map<string, number>(); const matched = new Set<string>();
+    for (const thread of read.threads) {
+      const free = all.filter((c) => c.reviewer === 'author' && !matched.has(c.id));
+      const known = (thread.id ? state.comments.get(thread.id) : undefined) ?? free.find((c) => thread.paraId !== null && c.paraId === thread.paraId)
+        ?? free.find((c) => c.author === thread.author && (c.date ?? null) === thread.date && plain(c.body) === plain(thread.body) && c.quote === thread.quote);
+      const at = thread.p === null || !thread.quote ? undefined : locate(texts.own, { part: thread.part, p: thread.p, quote: thread.quote, occurrence: thread.occurrence ?? 1 });
+      const text = thread.p === null ? undefined : texts.own.get(placeKey(thread.part, thread.p))?.text;
+      const anchor: Anchor = at && !isRefusal(at) ? anchorAt(at)
+        : { part: thread.part, p: thread.p, quote: thread.quote, prefix: '', suffix: '', occurrence: thread.occurrence ?? 1, textHash: text === undefined ? '' : hashText(text) };
+      const written = thread.replies.filter((reply) => !reply.own).map(({ wordId, paraId, author, date, body }): Reply => ({ wordId, paraId, author, date, body, own: false }));
+      if (!known) {
+        const id = commentId('author', thread.author, thread.date, plain(thread.body), thread.quote, anchor.occurrence, anchor.textHash);
+        if (state.comments.has(id) || added.includes(id)) continue;
+        added.push(id);
+        events.push({ type: 'added', comment: {
+          id, reviewer: 'author', kind: 'problem', category: 'comment', severity: 'medium', ...anchor, body: thread.body, author: thread.author, date: thread.date,
+          wordId: thread.wordId, paraId: thread.paraId, parent: null, wordResolved: thread.resolved, status: thread.resolved ? 'resolved' : 'open', rounds: 0, replies: written,
+        } });
+        continue;
+      }
+      matched.add(known.id);
+      if (thread.p !== null && thread.part === known.part) inWord.set(known.id, thread.p);
+      // Word keeps the place of the author's own comment, whatever happened to the words
+      if (known.reviewer === 'author' && !sameAnchor(known, anchor)) events.push({ type: 'anchor', comment: known.id, anchor });
+      const fresh = written.filter((reply) => !hasReply(known, reply));
+      for (const reply of fresh) events.push({ type: 'reply', comment: known.id, reply });
+      replies += fresh.length;
+      const decision = decisions.get(known.id);
+      const verdict = decided(known, decision);
+      if (!thread.resolved && (fresh.length || known.wordResolved)) setStatus(known.id, { status: 'open', ...(fresh.length ? {} : { reason: 'opened again in Word' }) });
+      else if (verdict) setStatus(known.id, verdict);
+      else if (thread.resolved && (UNDECIDED.includes(known.status) || (known.status === 'suggested' && decision === undefined))) setStatus(known.id, { status: 'resolved', reason: 'resolved in Word' });
+    }
+    // a comment whose thread is gone, or that never had one, can still have a suggestion that was decided
+    for (const comment of all) {
+      if (matched.has(comment.id)) continue;
+      const verdict = decided(comment, decisions.get(comment.id));
+      if (verdict) setStatus(comment.id, verdict);
+      else if (read.missing.includes(comment.id) && UNDECIDED.includes(comment.status)) setStatus(comment.id, { status: 'resolved', reason: 'removed in Word' });
+    }
+    events.push(...anchorEvents(after(events), texts, inWord));
+    return { events, result: { added, replies, changed, orphaned: orphanedBy(events) } };
+  });
+}
+
+/** What the store has written to Word, for docx_review.py read. */
+export function knownForRead(state: ReviewState): unknown[] {
+  return [...state.comments.values()].filter((c) => c.wordId !== undefined || c.revisionIds?.length).map((c) => {
+    const own: Edit[] = c.replacement !== undefined && c.p !== null ? [{ part: c.part, p: c.p, quote: c.quote, occurrence: c.occurrence, prefix: c.prefix, suffix: c.suffix, replacement: c.replacement }] : [];
+    const edits = !c.revisionIds?.length ? [] : c.outcome?.outcome === 'suggest' ? c.outcome.edits ?? [] : own;
+    return {
+      id: c.id, reviewer: c.reviewer, author: c.author ?? '', date: c.date ?? null, wordId: c.wordId ?? null, paraId: c.paraId ?? null, body: c.body,
+      replies: c.replies.flatMap((r) => r.own && r.wordId ? [{ wordId: r.wordId, paraId: r.paraId ?? null }] : []), revisionIds: c.revisionIds ?? [],
+      ...(c.revisionAuthor ? { revisionAuthor: c.revisionAuthor } : {}), ...(c.revisionDate ? { revisionDate: c.revisionDate } : {}), edits,
+    };
+  });
+}
+
+export type Status = {
+  folder: string; file: (FileRef & { exists: boolean; matches: boolean }) | null; nextFile: string; total: number; open: number;
+  byStatus: Record<string, number>; byReviewer: Record<string, Record<string, number>>; orphaned: { id: string; reviewer: Reviewer; part: string; p: number | null }[];
+  reviewers: ReviewerRun[]; unfinished: { reviewer: Reviewer; chapter?: string }[]; reviseRounds: number; unreadableLines: number;
+};
+export function statusOf(store: Store): Status {
+  const { events, unreadable } = readEvents(store.folder);
+  const state = computeState(events);
+  const byStatus: Status['byStatus'] = {}; const byReviewer: Status['byReviewer'] = {};
+  for (const { reviewer, status } of state.comments.values()) {
+    byStatus[status] = (byStatus[status] ?? 0) + 1;
+    const mine = byReviewer[reviewer] ??= { total: 0 };
+    mine.total += 1; mine[status] = (mine[status] ?? 0) + 1;
+  }
+  const current = state.file && resolve(store.project, state.file.path);
+  const exists = current !== null && existsSync(current);
+  const runs = [...state.reviewers.values()];
+  return {
+    folder: relativeTo(store.project, store.folder),
+    file: state.file && { ...state.file, exists, matches: exists && sha256(readFileSync(current)) === state.file.sha256 },
+    nextFile: relativeTo(store.project, nextReviewFile(store.project, store.article, state.file)),
+    total: state.comments.size, open: pending(state).length, byStatus, byReviewer,
+    orphaned: [...state.comments.values()].filter((c) => c.status === 'orphaned').map(({ id, reviewer, part, p }) => ({ id, reviewer, part, p })),
+    reviewers: runs, unfinished: runs.filter((run) => run.state !== 'finished').map(({ reviewer, chapter }) => ({ reviewer, ...(chapter === undefined ? {} : { chapter }) })),
+    reviseRounds: state.reviseRounds, unreadableLines: unreadable,
+  };
+}
+
+// ---------------------------------------------------------------- command line
+
+function readText(path: string): string {
+  try { return readFileSync(path, 'utf8').replace(/^\uFEFF/, ''); } catch { throw fail(`cannot read ${path}`); }
+}
+function readJson(path: string): unknown {
+  try { return JSON.parse(readText(path)); } catch (error) { throw error instanceof SyntaxError ? fail(`${path} is not valid JSON`) : error; }
+}
+/** The dump of docx_review.py, one object per line; a JSON array is read too. */
+export function readParagraphs(path: string): Paragraph[] {
+  const text = readText(path);
+  let rows: unknown;
+  try { rows = text.trimStart().startsWith('[') ? JSON.parse(text) : text.split('\n').filter((line) => line.trim()).map((line): unknown => JSON.parse(line)); } catch { throw fail(`${path} is not a paragraph dump`); }
+  if (!Array.isArray(rows) || !rows.length) throw fail(`${path} has no paragraphs`);
+  return rows.map((row) => parseShape<Paragraph>('paragraph', row, `a line of ${basename(path)}`));
+}
+
+const USAGE = `expected aw comments <command> --article <file.docx or file.md>, one of:
+  add      --comments <json> --paragraphs <dump> [--paragraphs-for <file>=<dump> ...] [--reviewer <name>]
+  list     [--open] [--known] [--status a,b] [--reviewer <name>]
+  respond  --plan <json> --paragraphs <dump>
+  mark     --result <json> [--paragraphs <dump>]
+  mark     --file <docx> [--paragraphs <dump>]
+  mark     --verdicts <json>
+  mark     --reviewer <name> --state started|finished|failed [--chapter <id>] [--reason <text>]
+  import   --read <json> --paragraphs <dump> [--file <docx>]
+  status`;
+
+/** Exit codes: 0 done, 2 refused or a bad call, 4 some comments were refused and the rest were added. */
+export function runCommentsCli(args: string[], project: string = projectDirOr()): number {
+  try {
+    const value = (name: string): string | undefined => {
+      const i = args.indexOf(name);
+      if (i < 0) return undefined;
+      const got = args[i + 1];
+      if (!got || got.startsWith('--')) throw fail(`${name} needs a value\n${USAGE}`);
+      return got;
+    };
+    const need = (name: string): string => { const got = value(name); if (!got) throw fail(`${name} is required\n${USAGE}`); return got; };
+    const print = (result: unknown): void => { process.stdout.write(`${JSON.stringify(result, null, 2)}\n`); };
+    const command = args[0] ?? '';
+    if (!['add', 'list', 'respond', 'mark', 'import', 'status'].includes(command)) throw fail(USAGE);
+    const store = openStore(project, need('--article'));
+    const reviewer = value('--reviewer') as Reviewer | undefined;
+    if (reviewer !== undefined && !defs.reviewer.enum.includes(reviewer)) throw fail(`--reviewer must be one of ${defs.reviewer.enum.join(', ')}`);
+    const readTexts = (path: string): Texts => {
+      const others: Record<string, Paragraph[]> = {};
+      args.forEach((arg, i) => {
+        if (arg !== '--paragraphs-for') return;
+        const pair = args[i + 1] ?? ''; const cut = pair.lastIndexOf('=');
+        if (cut < 1 || cut === pair.length - 1) throw fail('--paragraphs-for needs <file>=<dump>');
+        others[pair.slice(0, cut)] = readParagraphs(pair.slice(cut + 1));
+      });
+      return textsOf(readParagraphs(path), others);
+    };
+    const maybeTexts = (): Texts | undefined => { const path = value('--paragraphs'); return path ? readTexts(path) : undefined; };
+    if (command === 'add') {
+      const comments = readJson(need('--comments'));
+      if (!Array.isArray(comments)) throw fail('--comments must be a JSON array');
+      const result = addComments(store, comments, readTexts(need('--paragraphs')), reviewer);
+      print(result);
+      return result.refused.length ? 4 : 0;
+    }
+    if (command === 'list') {
+      const state = loadState(store);
+      if (args.includes('--known')) { print(knownForRead(state)); return 0; }
+      const wanted = value('--status')?.split(',').map((name) => name.trim());
+      if (wanted?.some((name) => !defs.status.enum.includes(name))) throw fail(`--status must be from ${defs.status.enum.join(', ')}`);
+      print((args.includes('--open') ? pending(state) : [...state.comments.values()]).filter((c) => (!wanted || wanted.includes(c.status)) && (!reviewer || c.reviewer === reviewer)));
+      return 0;
+    }
+    if (command === 'respond') {
+      print(respond(store, parseShape('responderPlan', readJson(need('--plan')), 'the plan'), readTexts(need('--paragraphs'))));
+      return 0;
+    }
+    if (command === 'mark') {
+      if (value('--result')) print(markApplied(store, parseShape('applyResult', readJson(need('--result')), 'the result'), maybeTexts()));
+      else if (value('--file')) print(markFile(store, need('--file'), maybeTexts()));
+      else if (value('--verdicts')) print(markVerdicts(store, parseShape<{ verdicts: Verdict[] }>('checkerVerdicts', readJson(need('--verdicts')), 'the verdicts').verdicts));
+      else {
+        const state = need('--state'); const chapter = value('--chapter'); const reason = value('--reason');
+        if (state !== 'started' && state !== 'finished' && state !== 'failed') throw fail('--state must be started, finished or failed');
+        const run = { reviewer: need('--reviewer') as Reviewer, state, ...(chapter ? { chapter } : {}), ...(reason ? { reason } : {}) } as const;
+        markReviewer(store, run);
+        print(run);
+      }
+      return 0;
+    }
+    if (command === 'import') {
+      print(importRead(store, parseShape('readResult', readJson(need('--read')), 'the read result'), readTexts(need('--paragraphs')), value('--file')));
+      return 0;
+    }
+    print(statusOf(store));
+    return 0;
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : 'ERROR comments: unknown failure'}\n`);
+    return 2;
+  }
+}
