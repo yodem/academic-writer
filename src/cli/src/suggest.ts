@@ -228,6 +228,7 @@ function write(store: Store, open: Open, batch: Batch): Written {
   const file = join(store.folder, 'apply.json');
   writeJson(file, input);
   const out = nextReviewFile(store.project, resolve(store.project, store.article), state.file);
+  inProject(store.project, dirname(out), 'suggest');
   const run = python('docx_review.py', ['apply', open.word, file, out]);
   let result: ApplyResult | undefined;
   try { result = JSON.parse(run.stdout) as ApplyResult; } catch { result = undefined; }

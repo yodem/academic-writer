@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadState, openStore } from '../src/comments.ts';
+import { loadState, markFile, openStore } from '../src/comments.ts';
 import { generateDocx } from '../src/docx.ts';
 import { setPathArguments } from '../src/paths.ts';
 import { dumpArticle } from '../src/review-run.ts';
@@ -187,6 +187,18 @@ test('a Word file that leads outside the project is never opened', { skip: proce
   assert.throws(() => finish(store, 'w1'), /not inside the project folder/u);
   assert.deepEqual(readFileSync(outside), before);
   assert.equal(existsSync(join(at.root, 'old.md')), false);
+});
+
+test('nothing is written when the folder of the article leads outside the project', { skip: process.platform === 'win32' && 'links need rights on Windows' }, () => {
+  const at = project();
+  docx(at);
+  const outside = mkdtempSync(join(tmpdir(), 'aw-outside-'));
+  symlinkSync(outside, join(at.root, 'away'));
+  // the review recorded the Word file that is inside the project; the article is named in the linked folder
+  const store = openStore(at.root, join(at.root, 'away', 'shir.md'));
+  markFile(store, at.word);
+  assert.throws(() => finish(store, 'w1', [{ quote: 'עוד נשוב', replacement: 'עוד נחזור', reason: 'מילה' }]), /not inside the project folder/u);
+  assert.deepEqual(readdirSync(outside), []);
 });
 
 test('a Word name that is used is never taken again', () => {
