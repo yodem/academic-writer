@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadState, markReviewer, openStore, statusOf, type Store } from '../src/comments.ts';
@@ -200,6 +200,35 @@ test('Gemini lanes are collected by code, and a doubt lands on the comment at it
   assert.deepEqual(checkerInput(store), { needed: false }); // Gemini's comments had their second reader already
   const built = build(store) as Built;
   assert.match(xml(join(root, built.word), 'word/comments.xml'), /Logic \(Gemini\)/u);
+});
+
+test('a change the author already rejected is set aside on both routes and in the code checks, and only the report shows it', { skip }, async () => {
+  const { root, store } = project();
+  mkdirSync(store.folder, { recursive: true });
+  const refuse = (quote: string, replacement: string, p: number): void => appendFileSync(join(store.folder, 'events.jsonl'), `${JSON.stringify({ v: 1, id: `e-${quote}`, ts: new Date().toISOString(), type: 'rejected', comment: 'c-000000000001', edits: [{ part: 'body', p, quote, replacement }] })}\n`, 'utf8');
+  // rejected in other paragraphs, long ago: the place and the text around it have changed since
+  refuse('עוד נשוב לכך', 'נשוב לכך', 90);
+  refuse('של של', 'של', 91);
+  const plan = prepare(store, { round: 'language', geminiOnly: false }) as Plan;
+  assert.equal(plan.checks, 0, 'the doubled word was rejected before');
+  const rows = dumpOf(plan, root);
+  answerAll(plan, rows, { hebrew: fence([note('hebrew', rows, 'עוד נשוב לכך', 'concision', { replacement: 'נשוב לכך', body: 'אפשר לקצר כאן' }), note('hebrew', rows, 'עוד נשוב לכך', 'concision', { replacement: 'ועוד נשוב לכך', body: 'נוסח אחר' })]) });
+  assert.equal((collect(store) as { reviewers: Record<string, { added: number }> }).reviewers['hebrew']!.added, 1);
+  judge(store);
+  const built = build(store) as Built;
+  const comments = xml(join(root, built.word), 'word/comments.xml');
+  assert.ok(comments.includes('נוסח אחר') && !comments.includes('אפשר לקצר כאן'));
+  const section = readFileSync(built.report, 'utf8').split('## Rejected before')[1]!.split('\n## ')[0]!;
+  assert.match(section, /אפשר לקצר כאן/u);
+  assert.match(section, /של של/u);
+
+  prepare(store, { only: 'hebrew', geminiOnly: true });
+  __setTransport(async (request) => ({
+    text: JSON.stringify(request.step === 'review.check' ? { verdicts: [{ n: 0, verdict: 'doubt', reason: 'לא' }] } : { comments: [{ part: 'body', p: paragraphWith(rows, 'עוד נשוב לכך').p, quote: 'עוד נשוב לכך', replacement: 'נשוב לכך', kind: 'problem', category: 'wording', severity: 'low', body: 'קיצור מתבקש' }] }),
+    finishReason: 'STOP', usage: { in: 100, out: 10 },
+  }));
+  assert.deepEqual((await gemini(store)).reviewers['hebrew'], { state: 'finished', added: 0, doubted: 0, refused: 0 });
+  assert.match(readFileSync((build(store) as Built).report, 'utf8').split('## Rejected before')[1]!, /קיצור מתבקש/u);
 });
 
 test('an article that is open in Word is left alone', { skip }, async () => {

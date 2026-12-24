@@ -495,8 +495,9 @@ function update<T>(store: Store, decide: (now: Now) => { events: EventBody[]; re
   });
 }
 
-export type AddResult = { added: string[]; unchanged: string[]; refused: ({ index: number } & Refusal)[] };
-export function addComments(store: Store, values: unknown[], texts: Texts, reviewer?: string): AddResult {
+export type AddResult = { added: string[]; unchanged: string[]; refused: ({ index: number } & Refusal)[]; rejectedBefore?: StoredComment[] };
+/** With `skipRejected`, a new comment that offers a change the author already rejected is not added: it comes back in `rejectedBefore`. */
+export function addComments(store: Store, values: unknown[], texts: Texts, reviewer?: string, options: { skipRejected?: boolean } = {}): AddResult {
   return update(store, ({ state }) => {
     const result: AddResult = { added: [], unchanged: [], refused: [] }; const events: EventBody[] = [];
     values.forEach((value, index) => {
@@ -504,6 +505,7 @@ export function addComments(store: Store, values: unknown[], texts: Texts, revie
       if (!isRefusal(checked) && reviewer && checked.reviewer !== reviewer) checked = { code: 'wrong-reviewer', message: `this comment is from ${checked.reviewer}, not ${reviewer}` };
       if (isRefusal(checked)) result.refused.push({ index, code: checked.code, message: checked.message });
       else if (state.comments.has(checked.id) || result.added.includes(checked.id)) result.unchanged.push(checked.id);
+      else if (options.skipRejected && ownEdit(checked).some((edit) => wasRejected(state, (checked as StoredComment).id, edit))) (result.rejectedBefore ??= []).push(checked);
       else { result.added.push(checked.id); events.push({ type: 'added', comment: checked }); }
     });
     return { events, result };

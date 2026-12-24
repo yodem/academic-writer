@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { emit, startRunOnce } from './activity.ts';
-import { addComments, checkComment, importRead, knownForRead, loadState, markApplied, markReviewer, markVerdicts, nextReviewFile, openStore, readEvents as readStoreEvents, shapeProblems, splitName, textsOf, type ApplyResult, type NewComment, type ReadResult, type ReviewState, type Reviewer, type Store, type StoredComment } from './comments.ts';
+import { addComments, checkComment, importRead, knownForRead, loadState, markApplied, markReviewer, markVerdicts, nextReviewFile, openStore, readEvents as readStoreEvents, shapeProblems, splitName, textsOf, wasRejected, type AddResult, type ApplyResult, type NewComment, type ReadResult, type ReviewState, type Reviewer, type Store, type StoredComment, type Texts } from './comments.ts';
 import { dataDir, projectDir } from './paths.ts';
 import { pluginRoot } from './pi.ts';
 import { allowedEnv } from './library/backends.ts';
@@ -42,6 +42,8 @@ type Round = {
   /** Comment ids kept over runs: not yet judged by the checker, written by Gemini, found by the code checks. */
   unchecked: string[]; gemini: string[]; checks: string[];
   refused: Record<string, number>; chat: string[];
+  /** Suggestions that repeat a change the author already rejected: only in the report. */
+  rejectedBefore?: StoredComment[];
 };
 
 const fail = (reason: string): Error => new Error(`ERROR review: ${reason}`);
@@ -58,6 +60,16 @@ function needRound(store: Store): Round {
   const round = loadRound(store);
   if (!round) throw fail('nothing was prepared for this article: run "aw review prepare" first');
   return round;
+}
+
+/** Puts a reviewer's comments in the store, except a change the author already rejected, which the round keeps for the report. */
+function addReviewed(store: Store, round: Round, values: unknown[], texts: Texts, reviewer?: string): AddResult {
+  const result = addComments(store, values, texts, reviewer, { skipRejected: true });
+  keepRejected(round, result.rejectedBefore ?? []);
+  return result;
+}
+function keepRejected(round: Round, comments: StoredComment[]): void {
+  if (comments.length) round.rejectedBefore = [...new Map([...(round.rejectedBefore ?? []), ...comments].map((c) => [c.id, c])).values()];
 }
 
 // ---------------------------------------------------------------- the Word file
@@ -245,6 +257,7 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
   const round: Round = {
     v: 1, run, round: choice.round, geminiOnly: asked.geminiOnly, word: shown, dump, reviewers: {}, notRun: choice.notRun,
     unchecked: carried(before?.unchecked, (c) => c.status === 'open'), gemini: carried(before?.gemini), checks: carried(before?.checks), refused: {}, chat: [],
+    ...(before?.rejectedBefore?.length ? { rejectedBefore: before.rejectedBefore } : {}),
   };
   startRunOnce(run, 'review', store.project);
   emit(run, 'review', 'step_start', { step: 'prepare' }, store.project);
@@ -301,7 +314,7 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
   const language = choice.members.filter((member) => member === 'hebrew' || member === 'proofread') as string[];
   if (language.length) {
     const found = runChecks(paragraphs).filter((comment) => language.includes(comment.reviewer));
-    const added = addComments(store, found, textsOf(paragraphs)).added;
+    const { added } = addReviewed(store, round, found, textsOf(paragraphs));
     plan.checks = added.length;
     round.checks.push(...added);
     if (!asked.geminiOnly) round.unchecked.push(...added);
@@ -420,7 +433,7 @@ export function collect(store: Store, options: { retry?: boolean } = {}): object
         continue;
       }
       answered += 1;
-      const added = addComments(store, values, texts, name === 'scorecard' ? undefined : name);
+      const added = addReviewed(store, round, values, texts, name === 'scorecard' ? undefined : name);
       result.added += added.added.length;
       result.refused += added.refused.length;
       round.unchecked.push(...added.added);
@@ -459,8 +472,9 @@ export async function gemini(store: Store): Promise<{ reviewers: Record<string, 
       const result = await runLane({ lane: name as Lane, paragraphs, runId: round.run });
       // a doubt names a comment by its place in the list; the store knows it by the id of the same comment
       const ids = result.comments.map((comment) => { const checked = checkComment(comment, texts); return 'id' in checked ? checked.id : undefined; });
-      const added = addComments(store, result.comments, texts, name);
-      const doubts = result.doubts.flatMap((doubt) => { const id = ids[doubt.index]; return id ? [{ id, verdict: 'doubt' as const, reason: doubt.reason }] : []; });
+      const added = addReviewed(store, round, result.comments, texts, name);
+      const inStore = new Set([...added.added, ...added.unchanged]);
+      const doubts = result.doubts.flatMap((doubt) => { const id = ids[doubt.index]; return id && inStore.has(id) ? [{ id, verdict: 'doubt' as const, reason: doubt.reason }] : []; });
       if (doubts.length) markVerdicts(store, doubts);
       round.gemini.push(...added.added);
       const refused = added.refused.length + Object.values(result.refused).reduce((sum, n) => sum + n, 0);
@@ -595,6 +609,7 @@ function report(store: Store, round: Round, counts: Record<string, Counts>, stat
     + block('Doubted by the second reader (not in Word)', all.filter((c) => c.status === 'doubted').map((c) => `${line(c)}\n  Why doubted: ${c.reason ?? ''}`))
     + block('Small points beyond the limit for a section (not in Word)', held.map(line))
     + block('Not checked yet by the second reader (not in Word)', notJudged.map(line))
+    + block('Rejected before: you already said no to this change (not in Word)', (round.rejectedBefore ?? []).map(line))
     + block('Could not be written into Word', skipped.map((item) => { const c = state.comments.get(item.id); return `- ${item.what} (${item.reason}${item.detail ? `: ${item.detail}` : ''})${c ? `\n  ${line(c).slice(2)}` : ''}`; }))
     + block('Comments whose words are no longer in the text', all.filter((c) => c.status === 'orphaned').map(line))
     + block('Notes that quote no passage', round.chat.map((text) => `- ${text}`)));
@@ -620,7 +635,11 @@ export function build(store: Store): object {
   emit(round.run, 'review', 'step_start', { step: 'word' }, store.project);
   const { paragraphs } = sync(store, word);
   const state = loadState(store);
-  const { take, held, waiting: notJudged } = selectForWord(state, paragraphs, new Set(round.unchecked));
+  const { take: chosen, held, waiting: notJudged } = selectForWord(state, paragraphs, new Set(round.unchecked));
+  // one that waited here while the author rejected the same change elsewhere
+  const again = chosen.filter((c) => c.replacement !== undefined && wasRejected(state, c.id, { part: c.part, p: c.p ?? 0, quote: c.quote, replacement: c.replacement }));
+  const take = chosen.filter((c) => !again.includes(c));
+  keepRejected(round, again);
   let current = word; let wrote = false; let skipped: Skipped[] = [];
   if (take.length) {
     const input = applyInput(take, round);
