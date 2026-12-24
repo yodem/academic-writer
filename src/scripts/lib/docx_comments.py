@@ -21,6 +21,7 @@ import posixpath
 import re
 import tempfile
 import zipfile
+import zlib
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 from xml.parsers import expat
 
@@ -71,6 +72,7 @@ MAX_ID = 2 ** 31 - 1
 # safety limits on what a file unpacks to, far above any real book
 MAX_XML_BYTES = 100 * 1024 * 1024  # one XML part
 MAX_TOTAL_BYTES = 500 * 1024 * 1024  # all parts, pictures included
+CHUNK = 64 * 1024
 
 
 class Refused(Exception):
@@ -133,6 +135,40 @@ def parse(data: bytes, name: str) -> Any:
         raise _damaged(name)
 
 
+def sha256_of(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, 'rb') as fh:
+        for block in iter(lambda: fh.read(CHUNK), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def unpack(zf: zipfile.ZipFile) -> Dict[str, bytes]:
+    """Every member of the zip, counted as it comes out: the sizes the file states are not trusted."""
+    infos = zf.infolist()
+    if any(i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for i in infos):
+        raise Refused('The Word file is packed in a way Word never uses, so it was not opened.')
+    out: Dict[str, bytes] = {}
+    total = 0
+    for info in infos:
+        limit = MAX_XML_BYTES if info.filename.lower().endswith(('.xml', '.rels')) else MAX_TOTAL_BYTES
+        # zipfile cuts a member at its stated size; raised here, so what is really inside is seen and counted
+        unbounded = copy.copy(info)
+        unbounded.file_size = 1 << 62
+        blocks, size = [], 0
+        with zf.open(unbounded) as fh:
+            for block in iter(lambda: fh.read(CHUNK), b''):
+                size += len(block)
+                total += len(block)
+                if size > limit or total > MAX_TOTAL_BYTES:
+                    raise Refused(TOO_LARGE)
+                blocks.append(block)
+        if size != info.file_size:
+            raise _damaged(info.filename)
+        out[info.filename] = b''.join(blocks)
+    return out
+
+
 def serialize(root: Any) -> bytes:
     return etree.tostring(root.getroottree(), xml_declaration=True, encoding='UTF-8', standalone=True)
 
@@ -144,17 +180,12 @@ class Package:
         try:
             with zipfile.ZipFile(path) as zf:
                 self.infos = zf.infolist()
-                # zipfile never unpacks more than the size stated here
-                if sum(i.file_size for i in self.infos) > MAX_TOTAL_BYTES:
-                    raise Refused(TOO_LARGE)
-                if any(i.file_size > MAX_XML_BYTES for i in self.infos if i.filename.lower().endswith(('.xml', '.rels'))):
-                    raise Refused(TOO_LARGE)
-                self.data = {i.filename: zf.read(i) for i in self.infos}
+                self.data = unpack(zf)
         except FileNotFoundError:
             raise Refused('The Word file was not found: {}'.format(path))
         except PermissionError:
             raise Refused('The Word file cannot be read. If it is open in Word, close it and try again.', 3)
-        except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError):
+        except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError, EOFError):
             raise Refused('This is not a Word file that can be read (.docx, without a password).')
         if len(self.data) != len(self.infos):
             raise Refused('The Word file looks damaged: it holds the same part twice.')
@@ -274,8 +305,7 @@ def write_new(path: str, write: Callable[[Any], None], check: Callable[[str], No
             with os.fdopen(fd, 'wb') as fh:
                 write(fh)
             check(tmp)
-            with open(tmp, 'rb') as fh:
-                digest = hashlib.sha256(fh.read()).hexdigest()
+            digest = sha256_of(tmp)
             refuse_open(path)
             try:  # claim the name first, so a file that appeared meanwhile is never written over
                 claim = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
