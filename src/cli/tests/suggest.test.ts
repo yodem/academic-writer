@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadState, openStore } from '../src/comments.ts';
@@ -173,6 +173,20 @@ test('a failed audit keeps the new wording out, and a new paragraph is a comment
   assert.equal(stopped.suggestions, 0);
   assert.doesNotMatch(texts(join(at.root, stopped.word), 'accept').join('\n'), /השלישי/u);
   assert.match(part(join(at.root, stopped.word), 'word/comments.xml'), /the page does not say this/u);
+});
+
+test('a Word file that leads outside the project is never opened', { skip: process.platform === 'win32' && 'links need rights on Windows' }, () => {
+  const at = project();
+  docx(at);
+  const store = openStore(at.root, at.word);
+  const outside = join(mkdtempSync(join(tmpdir(), 'aw-outside-')), 'shir.docx');
+  renameSync(at.word, outside);
+  symlinkSync(outside, at.word);
+  const before = readFileSync(outside);
+  assert.throws(() => extractText(store, join(at.root, 'old.md')), /not inside the project folder/u);
+  assert.throws(() => finish(store, 'w1'), /not inside the project folder/u);
+  assert.deepEqual(readFileSync(outside), before);
+  assert.equal(existsSync(join(at.root, 'old.md')), false);
 });
 
 test('a Word name that is used is never taken again', () => {

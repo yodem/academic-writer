@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { addComments, importRead, knownForRead, loadState, markApplied, nextReviewFile, openStore, reviewFolder, shapeProblems, splitName, textsOf, type ApplyResult, type NewComment, type Paragraph, type ReadResult, type Store, type StoredComment } from './comments.ts';
 import { allowedEnv } from './library/backends.ts';
-import { projectDir } from './paths.ts';
+import { inProject, projectDir } from './paths.ts';
 import { pluginRoot } from './pi.ts';
 import { pythonEnv, pythonInvocation } from './python.ts';
 import { dumpArticle, parseAnswer, wordOwnerFile } from './review-run.ts';
@@ -162,6 +162,7 @@ type Open = { word: string; paragraphs: Paragraph[]; marks: Map<number, number[]
 function openWord(store: Store): Open {
   const word = wordFileOf(store);
   if (!word) throw fail(`there is no Word file for ${basename(store.article)}`);
+  inProject(store.project, word, 'suggest');
   if (wordOwnerFile(word)) throw fail(`the file "${basename(word)}" is open in Word. Save it, close it and run this again.`);
   const paragraphs = dumpArticle(word);
   const state = loadState(store);
