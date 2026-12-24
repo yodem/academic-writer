@@ -4,10 +4,10 @@
 // the agents and asks the author. classify | apply route what the author said about their style, terms or the plugin.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { callGemini } from './gemini.ts';
 import { Budget } from './ledger.ts';
-import { dataDir, projectDir } from './paths.ts';
+import { dataDir, inProject, isInside, projectDir, realPath } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
@@ -57,8 +57,7 @@ function applyTextEdit(item: ReviseItem): string | undefined {
   const { file, before, after } = item.proposal;
   if (typeof file !== 'string' || typeof before !== 'string' || typeof after !== 'string' || !before) return 'it does not say which file to change, or what to change into what';
   const target = resolve(projectDir(), file);
-  const inside = relative(projectDir(), target);
-  if (inside.startsWith('..') || isAbsolute(inside)) return 'the file is outside this project';
+  if (!isInside(realPath(projectDir()), target)) return 'the file is outside this project';
   const body = readFileSync(target, 'utf8');
   if (!body.includes(before)) throw new Error(`ERROR revise.apply: anchor not found for ${item.id}`);
   if (body.indexOf(before) !== body.lastIndexOf(before)) return 'the words to change appear more than once in the file';
@@ -200,7 +199,7 @@ function otherChapter(store: Store, file: string, quotes: string[]): Paragraph[]
   for (const stem of stems) {
     const word = [loadState(openStore(store.project, join(folder, `${stem}.docx`))).file?.path, join(folder, `${stem}.docx`)].flatMap((path) => path === undefined ? [] : [resolve(store.project, path)]).find((path) => existsSync(path));
     if (!word) continue;
-    const rows = dumpArticle(word);
+    const rows = dumpArticle(inProject(store.project, word, 'revise'));
     if (quotes.every((quote) => rows.some((row) => row.text.includes(quote)))) return rows;
     if (stem === splitName(file).stem) named = rows;
   }
@@ -236,6 +235,7 @@ const said = (c: StoredComment): boolean => c.reviewer === 'author' || c.replies
 export function prepareRevision(store: Store, options: { run?: string; take?: 'current' | 'given' } = {}): object {
   const word = wordFile(store, options.take);
   if (typeof word !== 'string') return word;
+  inProject(store.project, word, 'revise');
   refuseOpen(word, 'revise');
   if (options.take === 'given' && fileRef(store, word).path !== loadState(store).file?.path) returnTo(store, word);
   const before = loadState(store);
@@ -505,6 +505,7 @@ function writeWord(store: Store, word: string, outcomes: Outcome[], state: Revie
   if (problems.length) throw fail(`the list of changes is not in the expected form: ${problems.slice(0, 3).join('; ')}`);
   writeJson(file, input);
   const out = nextReviewFile(store.project, resolve(store.project, store.article), state.file);
+  inProject(store.project, dirname(out), 'revise');
   const run = python('docx_review.py', ['apply', word, file, out]);
   let result: ApplyResult | undefined;
   try { result = JSON.parse(run.stdout) as ApplyResult; } catch { result = undefined; }
@@ -572,6 +573,7 @@ export function buildRevision(store: Store, options: { leaveOut?: string[]; conf
   const word = resolve(store.project, revision.word);
   if (!chosen.length) return { wrote: false, word: revision.word, counts: counts([]), message: summary(store, revision, [], revision.word, [], false) };
   if (!existsSync(word)) throw fail(`there is no file ${revision.word}`);
+  inProject(store.project, word, 'revise');
   refuseOpen(word, 'revise');
   if (fileRef(store, word).sha256 !== revision.sha256) throw fail(`${revision.word} was changed after it was read. Run "aw revise prepare" again, so that nothing you wrote is missed.`);
 

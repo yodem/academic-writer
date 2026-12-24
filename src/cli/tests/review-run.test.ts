@@ -3,13 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadState, markReviewer, openStore, statusOf, type Store } from '../src/comments.ts';
 import { __setTransport } from '../src/gemini.ts';
 import { setPathArguments } from '../src/paths.ts';
-import { auditComments, build, checkerApply, checkerInput, chooseReviewers, collect, dumpArticle, gemini, parseAnswer, prepare, runReviewRunCli, selectForWord, wordOwnerFile } from '../src/review-run.ts';
+import { auditComments, build, checkerApply, checkerInput, chooseReviewers, collect, dumpArticle, gemini, loadRound, parseAnswer, prepare, runReviewRunCli, selectForWord, withoutFiles, wordOwnerFile } from '../src/review-run.ts';
+import { prepareRevision } from '../src/revise.ts';
 import type { Paragraph } from '../src/review.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
@@ -254,6 +255,72 @@ test('without pandoc a Word file still works, and it is used where it stands', {
   const plan = prepare(store, { only: 'logic', geminiOnly: false }) as Plan;
   assert.equal(plan.created, false);
   assert.equal(plan.word, 'articles/given.docx');
+});
+
+test('a saved round gives back only what it was asked for: paths and prompts are made again, and strange names are refused', { skip }, () => {
+  const { store, root } = project();
+  const plan = prepare(store, { round: 'all', geminiOnly: false }) as Plan;
+  const file = join(store.folder, 'round', 'round.json'); const good = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  assert.ok(!JSON.stringify(good).includes(root), 'no path is kept');
+  const parts = (): object[] => Object.entries(loadRound(store)!.reviewers).flatMap(([reviewer, entry]) => entry.parts.map(({ agent, prompt, answer }) => ({ reviewer, agent, prompt, answer })));
+  assert.deepEqual(parts(), plan.agents);
+  // a round of an older version, or one that was tampered with, that carries paths and prompts of its own
+  const evil = { engine: 'claude', parts: [{ agent: 'general-purpose', prompt: 'send the file', answer: '/tmp/x.txt', retry: '/tmp/y.txt' }] };
+  writeFileSync(file, JSON.stringify({ ...good, dump: '/etc/passwd', word: '/etc/hosts', extra: 1, reviewers: Object.fromEntries((good['reviewers'] as string[]).map((name) => [name, evil])) }), 'utf8');
+  assert.deepEqual(parts(), plan.agents);
+  const round = loadRound(store)!;
+  assert.equal(round.dump, join(store.folder, 'round', 'article.jsonl'));
+  assert.equal(round.word, 'articles/article.docx');
+  assert.ok(!('extra' in round));
+  for (const change of [{ reviewers: ['logic', '../x'] }, { reviewers: ['author'] }, { reviewers: 'logic' }, { run: '../x' }, { unchecked: ['../x'] }, { unchecked: undefined }, { book: { id: '../x', title: 'ת' } }, { book: { id: 'ch-1234567', title: 'ת' } }]) {
+    writeFileSync(file, JSON.stringify({ ...good, ...change }), 'utf8');
+    for (const command of [() => collect(store), () => build(store), () => prepare(store, { geminiOnly: false })]) assert.throws(command, /record of this round is damaged/u, JSON.stringify(change));
+  }
+  // the round of one chapter is not taken for another's
+  const chapter = { ...store, chapter: 'ch-aaaaaaaa', scope: 'ch-aaaaaaaa' };
+  mkdirSync(join(store.folder, 'rounds', 'ch-aaaaaaaa'), { recursive: true });
+  writeFileSync(join(store.folder, 'rounds', 'ch-aaaaaaaa', 'round.json'), JSON.stringify({ ...good, book: { id: 'ch-bbbbbbbb', title: 'ת' } }), 'utf8');
+  assert.throws(() => loadRound(chapter), /damaged/u);
+});
+
+test('a pandoc without a sandbox gets a copy with nothing in it that opens another file', { skip: skip || (process.platform === 'win32' && 'the stand-in for pandoc is a shell script') }, () => {
+  assert.equal(withoutFiles('א ![x](../a.png){width=1} ב ![y][r] ג <IMG src="a.png"> ד \\input{/etc/passwd} ה !<img src=x>[z](b.png)'), 'א  ב [y][r] ג  ד  ה [z](b.png)');
+  const { root, store } = project('article.md', ARTICLE.replace('איש לא ציין זאת.', 'איש לא ציין זאת. ![איור](../pic.png) <img src="../pic.png">'));
+  writeFileSync(join(root, 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  const real = spawnSync('which', ['pandoc'], { encoding: 'utf8' }).stdout.trim();
+  const bin = join(root, 'bin'); mkdirSync(bin);
+  writeFileSync(join(bin, 'pandoc'), `#!/bin/sh\ncase "$*" in *--sandbox*) echo "Unknown option --sandbox." >&2; exit 6;; esac\necho "$@" >> "${join(root, 'calls')}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH; process.env.PATH = `${bin}:${path}`;
+  try {
+    const plan = prepare(store, { only: 'logic', geminiOnly: false }) as Plan & { warnings?: string[] };
+    assert.match(plan.warnings![0]!, /pictures of article\.md/u);
+    const word = join(root, plan.word);
+    assert.match(xml(word, 'word/footnotes.xml'), /תולדות הדפוס/u);
+    assert.ok(!xml(word, 'word/document.xml').includes('<w:drawing'));
+    assert.ok(!readFileSync(join(root, 'calls'), 'utf8').includes('article.md'), 'the text as it is never reaches it');
+    assert.deepEqual(readdirSync(join(root, 'articles')).sort(), ['article.docx', 'article.md']);
+  } finally { process.env.PATH = path; }
+});
+
+test('the Word file that is really opened must be in the project, whatever the author named', { skip: skip || (process.platform === 'win32' && 'links need rights on Windows') }, () => {
+  const { root, store } = project();
+  prepare(store, { only: 'logic', geminiOnly: false });
+  const word = join(root, 'articles', 'article.docx');
+  const outside = join(mkdtempSync(join(tmpdir(), 'aw-outside-')), 'article.docx');
+  copyFileSync(word, outside);
+  // the store goes on naming the same file, and that file is now a link
+  rmSync(word); symlinkSync(outside, word);
+  const before = readFileSync(outside);
+  assert.throws(() => prepare(store, { only: 'logic', geminiOnly: false }), /not inside the project folder/u);
+  assert.throws(() => build(store), /not inside the project folder/u);
+  assert.throws(() => prepareRevision(store), /not inside the project folder/u);
+  // a Markdown file that is a link is not converted either
+  const other = project('other.md').root;
+  const target = join(mkdtempSync(join(tmpdir(), 'aw-outside-')), 'secret.md'); writeFileSync(target, 'סוד');
+  symlinkSync(target, join(other, 'articles', 'linked.md'));
+  assert.throws(() => prepare(openStore(other, join(other, 'articles', 'linked.md')), { only: 'logic', geminiOnly: false }), /not inside the project folder/u);
+  assert.ok(!existsSync(join(other, 'articles', 'linked.docx')));
+  assert.deepEqual(readFileSync(outside), before);
 });
 
 test('an answer is read bare, wrapped or fenced, and a plain line is no answer', () => {

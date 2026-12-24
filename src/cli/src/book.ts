@@ -281,7 +281,7 @@ function nextChapter(work: Work, run: Run): object | undefined {
   const notRun: Choice['notRun'] = setOf(run.round).flatMap((member) => { const why = unavailable(member, at.project, run.geminiOnly); return why ? [{ reviewer: member, why }] : []; });
   const plan = prepare(work.storeOf(chapter), {
     geminiOnly: run.geminiOnly,
-    book: { run: run.id, choice: { round: run.round, members, notRun, why: '' }, part: { id: chapter.id, title: chapter.title, sectionWords: settings.bookSectionWords }, rows: at.kind === 'file' ? onlyHere(chapter) : (all) => all },
+    book: { run: run.id, choice: { round: run.round, members, notRun, why: '' }, part: { id: chapter.id, title: chapter.title }, rows: at.kind === 'file' ? onlyHere(chapter) : (all) => all },
   });
   for (const member of members) chapter.read[member] = keepText(at.dir, chapter.rows);
   run.current = { step: 'chapter', ids: [chapter.id], collected: false, checks: 0 };
@@ -496,7 +496,7 @@ function collectComparison(work: Work, run: Run, retrying: boolean): object {
     added += result.added.length;
     const store = { ...chapter.store, scope: COMPARISON }; const before = loadRound(store);
     saveRound(store, {
-      v: 1, run: run.id, book: { id: COMPARISON, title: COMPARISON, sectionWords: settings.bookSectionWords }, round: null, geminiOnly: false, word: shown(at.project, chapter.word), dump: '', reviewers: {}, notRun: [],
+      v: 1, run: run.id, book: { id: COMPARISON, title: COMPARISON }, round: null, geminiOnly: false, word: shown(at.project, chapter.word), dump: '', reviewers: {}, notRun: [],
       unchecked: [...new Set([...(before?.unchecked ?? []), ...result.added])], gemini: [], checks: [], refused: {}, chat: [],
     });
     addToBuild(run, at.kind === 'file' ? COMPARISON : chapter.id);

@@ -5,12 +5,12 @@
 // and never to activity events, and never printed except where the author asked for them (the scorecard).
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { emit, startRunOnce } from './activity.ts';
 import { addComments, checkComment, importRead, knownForRead, loadState, markApplied, markReviewer, markVerdicts, nextReviewFile, openStore, readEvents as readStoreEvents, shapeProblems, splitName, textsOf, wasRejected, type AddResult, type ApplyResult, type NewComment, type ReadResult, type ReviewState, type Reviewer, type Store, type StoredComment, type Texts } from './comments.ts';
-import { dataDir, projectDir } from './paths.ts';
+import { dataDir, inProject, isInside, projectDir, realPath } from './paths.ts';
 import { pluginRoot } from './pi.ts';
 import { allowedEnv } from './library/backends.ts';
 import { pythonEnv, pythonInvocation } from './python.ts';
@@ -33,8 +33,8 @@ const SCORE_COMMENT: Record<string, { reviewer: Reviewer; category: string }> = 
   academic_conventions: { reviewer: 'editor', category: 'transition' },
 };
 
-/** One chapter as a round of its own: its id and title, and how long the language sections are. */
-type BookPart = { id: string; title: string; sectionWords: number };
+/** One chapter as a round of its own, or the comparison of the chapters. */
+type BookPart = { id: string; title: string };
 export type Part = { agent: string; prompt: string; answer: string; retry: string; indexes?: number[] };
 export type Entry = { engine: 'claude' | 'gemini'; parts: Part[] };
 /** `round/round.json` in the review folder: what this run asked for, and what is still waiting for the second reader. */
@@ -50,24 +50,13 @@ export type Round = {
 
 const fail = (reason: string): Error => new Error(`ERROR review: ${reason}`);
 export const readText = (path: string): string => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
-/** Where a path really leads: links followed, for the part of it that exists. Undefined when it goes through a link to nothing. */
-function realPath(path: string): string | undefined {
-  try { return realpathSync(path); } catch {
-    if (lstatSync(path, { throwIfNoEntry: false })) return undefined;
-    const above = dirname(path);
-    const real = above === path ? above : realPath(above);
-    return real === undefined ? undefined : join(real, basename(path));
-  }
-}
 /** The path itself, once it is certain that it lies in one article's review folder. Everything that is written or deleted here passes through this, so neither
  * a bad name in a saved file nor a link can lead it anywhere else. */
 export function inReview(path: string): string {
   const full = resolve(path);
   const parts = /^(.*)([\\/]\.academic-helper[\\/]reviews[\\/][^\\/]+)(?:[\\/]|$)/su.exec(full);
-  const project = parts && realPath(parts[1] || '/');
-  const folder = project && join(project, parts[2]!);
-  const real = realPath(full);
-  if (!folder || !real || (real !== folder && !real.startsWith(folder + sep))) throw fail(`${path} is not inside the review folder of an article, or a link there leads outside, so nothing was written or deleted`);
+  const project = parts ? realPath(parts[1] || '/') : undefined;
+  if (!parts || !project || !isInside(join(project, parts[2]!), full)) throw fail(`${path} is not inside the review folder of an article, or a link there leads outside, so nothing was written or deleted`);
   return full;
 }
 export const writeText = (path: string, text: string): void => { const file = inReview(path); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text, 'utf8'); };
@@ -84,13 +73,44 @@ function allRounds(store: Store): Round[] {
   const { scope: _scope, chapter: _chapter, ...whole } = store;
   return [whole, ...names.map((scope) => ({ ...whole, scope }))].flatMap((one) => loadRound(one) ?? []);
 }
-export const saveRound = (store: Store, round: Round): void => writeJson(roundFile(store), round);
+/** What is kept of a round. Prompts and paths are not: they are made again from the review folder when the round is read. */
+export function saveRound(store: Store, round: Round): void {
+  const { v, run, book, round: name, geminiOnly, reviewers, notRun, unchecked, gemini, checks, refused, chat, rejectedBefore } = round;
+  writeJson(roundFile(store), { v, run, ...(book ? { book } : {}), round: name, geminiOnly, reviewers: Object.keys(reviewers), notRun, unchecked, gemini, checks, refused, chat, ...(rejectedBefore ? { rejectedBefore } : {}) });
+}
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** A saved round as this program would have made it: names from the closed lists and comment ids are taken from it, everything else is made anew or dropped. Undefined when it is not one of ours. */
+function readRound(store: Store, raw: unknown): Round | undefined {
+  if (!isRecord(raw) || typeof raw.run !== 'string' || !RUN_ID.test(raw.run) || typeof raw.geminiOnly !== 'boolean' || ![null, 'substance', 'language', 'all'].includes(raw.round as string | null)) return undefined;
+  const names: unknown[] = Array.isArray(raw.reviewers) ? raw.reviewers : isRecord(raw.reviewers) ? Object.keys(raw.reviewers) : [null];
+  const isMember = (name: unknown): name is Member => (ALL as readonly unknown[]).includes(name);
+  if (!names.every(isMember)) return undefined;
+  const { book } = raw;
+  const scope = store.scope;
+  if (book === undefined ? scope !== undefined : !isRecord(book) || typeof book.title !== 'string' || typeof book.id !== 'string' || !/^(?:ch-[0-9a-f]{8}|comparison)$/u.test(book.id) || (scope !== undefined && book.id !== scope)) return undefined;
+  const ids = (value: unknown): string[] | undefined => Array.isArray(value) && value.every((id) => typeof id === 'string' && /^c-[0-9a-f]{12}$/u.test(id)) ? value as string[] : undefined;
+  const [unchecked, gemini, checks] = [ids(raw.unchecked), ids(raw.gemini), ids(raw.checks)];
+  if (!unchecked || !gemini || !checks) return undefined; // without these a comment nobody judged could go into Word
+  const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+  const rejected = list(raw.rejectedBefore).filter((c): c is StoredComment => !shapeProblems('comment', c).length);
+  const round: Round = {
+    v: 1, run: raw.run, ...(isRecord(book) ? { book: { id: String(book.id), title: String(book.title) } } : {}), round: raw.round as RoundName | null, geminiOnly: raw.geminiOnly,
+    word: loadState(store).file?.path ?? '', dump: join(roundFolder(store), 'article.jsonl'), reviewers: {},
+    notRun: list(raw.notRun).flatMap((item) => isRecord(item) && isMember(item.reviewer) && typeof item.why === 'string' ? [{ reviewer: item.reviewer, why: item.why }] : []),
+    unchecked, gemini, checks, refused: Object.fromEntries(Object.entries(isRecord(raw.refused) ? raw.refused : {}).filter((entry): entry is [string, number] => isMember(entry[0]) && typeof entry[1] === 'number')),
+    chat: list(raw.chat).filter((line): line is string => typeof line === 'string'), ...(rejected.length ? { rejectedBefore: rejected } : {}),
+  };
+  const article = names.length && !round.geminiOnly && existsSync(round.dump) ? dumpFile(round.dump) : [];
+  for (const name of names) round.reviewers[name] = { engine: round.geminiOnly ? 'gemini' : 'claude', parts: round.geminiOnly ? [] : partsOf(store, round, name, article) };
+  return round;
+}
 export function loadRound(store: Store): Round | undefined {
   if (!existsSync(roundFile(store))) return undefined;
-  let round: Round;
-  try { round = JSON.parse(readText(roundFile(store))) as Round; } catch { return undefined; } // cut off while it was written
-  // the id becomes the name of a folder
-  return RUN_ID.test(round.run) ? round : undefined;
+  let raw: unknown;
+  try { raw = JSON.parse(readText(roundFile(store))); } catch { return undefined; } // cut off while it was written
+  const round = readRound(store, raw);
+  if (!round) throw fail(`the record of this round is damaged or was changed by hand: ${roundFile(store)}. Move that file away and prepare the review again. The comments and the Word files stay as they are.`);
+  return round;
 }
 function needRound(store: Store): Round {
   const round = loadRound(store);
@@ -140,25 +160,43 @@ export const dumpLines = (paragraphs: object[]): string => paragraphs.map((item)
 
 export const hebrewShare = (text: string): boolean => (text.match(/[א-ת]/gu)?.length ?? 0) >= (text.match(/[A-Za-z]/gu)?.length ?? 0);
 
+/** Markdown with nothing in it that makes a converter open another file. An exclamation mark before a bracket is what makes a picture, so without it none is left. */
+export function withoutFiles(markdown: string): string {
+  return markdown.replace(/!\[[^\]]*\]\([^()\n]*\)(?:\{[^}\n]*\})?/gu, '')
+    .replace(/<\/?(?:img|picture|source|object|embed|iframe|audio|video|svg|image|link|script)\b[^>]*>/giu, '').replace(/\\(?:input|include|includegraphics|import|subimport|lstinputlisting|verbatiminput)\b\*?(?:\[[^\]]*\])?(?:\{[^}]*\})*/gu, '')
+    .replace(/!+(?=\[)/gu, ''); // last, because taking something out can bring the two together
+}
 /** A Word file built from Markdown: right to left for Hebrew, footnotes and straight quotation marks kept, never over a file. */
 function fromMarkdown(markdown: string, out: string): { warning?: string } {
-  const temp = join(dirname(out), `.aw-${randomBytes(6).toString('hex')}.docx`);
+  const temp = join(dirname(out), `.aw-${randomBytes(6).toString('hex')}.docx`); const copy = temp.replace(/docx$/u, 'md');
   const rtl = hebrewShare(readText(markdown)) ? ['-M', 'dir=rtl', '-M', 'lang=he'] : [];
   // whole paths, because a name that starts with "-" would be read as an option; the sandbox keeps the Markdown from pulling in other files
-  const convert = (sandbox: string[]): ReturnType<typeof spawnSync> => spawnSync('pandoc', [...sandbox, '-f', 'markdown-smart', '-t', 'docx', '-o', resolve(temp), ...rtl, resolve(markdown)], { cwd: dirname(markdown), encoding: 'utf8', windowsHide: true });
+  const convert = (sandbox: string[], from = markdown, format = 'markdown-smart'): ReturnType<typeof spawnSync> => spawnSync('pandoc', [...sandbox, '-f', format, '-t', 'docx', '-o', resolve(temp), ...rtl, resolve(from)], { cwd: dirname(markdown), encoding: 'utf8', windowsHide: true });
   let result = convert(['--sandbox']);
-  if (result.status !== 0 && /option.*--sandbox/iu.test(String(result.stderr))) result = convert([]); // before pandoc 2.15
+  let pictures = /Could not fetch resource/u.test(String(result.stderr));
+  if (result.status !== 0 && /option.*--sandbox/iu.test(String(result.stderr))) {
+    // before pandoc 2.15 there is no sandbox: what could pull in another file is taken out of a copy first
+    const text = readText(markdown); const safe = withoutFiles(text);
+    writeFileSync(copy, safe, { encoding: 'utf8', flag: 'wx' });
+    result = convert([], copy, 'markdown-smart-raw_html-raw_tex-raw_attribute');
+    pictures = safe !== text;
+  }
   try {
     if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOENT') throw fail('pandoc is not installed. It is a free converter, needed to make the Word file from Markdown (https://pandoc.org/installing.html). Or give the Word file itself.');
     if (result.error || result.status !== 0) throw fail(`pandoc could not make the Word file: ${(result.error?.message ?? String(result.stderr)).trim()}`);
     if (existsSync(out)) throw fail(`there is already a file named ${basename(out)}`);
     renameSync(temp, out);
-    return /Could not fetch resource/u.test(String(result.stderr)) ? { warning: `The pictures of ${basename(markdown)} are not in the Word file that was made from it. Put them in by hand in Word.` } : {};
-  } finally { rmSync(temp, { force: true }); }
+    return pictures ? { warning: `The pictures of ${basename(markdown)} are not in the Word file that was made from it. Put them in by hand in Word.` } : {};
+  } finally { rmSync(temp, { force: true }); rmSync(copy, { force: true }); }
 }
 
-/** The article's current Word file: the one the review recorded, else the Word file itself, else one made from the Markdown. */
+/** The article's current Word file: the one the review recorded, else the Word file itself, else one made from the Markdown. Always one that is really in the project. */
 export function currentWord(store: Store): { path: string; created: boolean; warning?: string } {
+  const word = findWord(store);
+  inProject(store.project, word.path);
+  return word;
+}
+function findWord(store: Store): { path: string; created: boolean; warning?: string } {
   const article = resolve(store.project, store.article);
   const recorded = loadState(store).file;
   if (recorded) {
@@ -175,12 +213,14 @@ export function currentWord(store: Store): { path: string; created: boolean; war
   const beside = join(dirname(article), `${splitName(article).stem}.docx`);
   if (existsSync(beside)) return { path: beside, created: false };
   if (!existsSync(article)) throw fail(`there is no file ${store.article}`);
+  inProject(store.project, article);
   return { path: beside, created: true, ...fromMarkdown(article, beside) };
 }
 
 /** Brings the store up to date with the Word file: what the author did there, and where every comment sits now. */
 export function sync(store: Store, word: string, folder = roundFolder(store), command = 'review'): { paragraphs: Paragraph[]; read: ReadResult } {
   refuseOpen(word, command);
+  inProject(store.project, word, command);
   const paragraphs = dumpArticle(word);
   const known = join(folder, 'known.json');
   writeJson(known, knownForRead(loadState(store)));
@@ -276,6 +316,28 @@ function scorePrompt(dump: string, project: string): string {
 }
 
 export const retryOf = (answer: string): string => answer.replace(/\.txt$/u, '.retry.txt');
+const sectionWords = (round: Round): number => round.book ? thresholds.review.bookSectionWords : thresholds.review.sectionWords;
+function auditBatches(article: Paragraph[]): Paragraph[][] {
+  const rows = auditable(article); const size = thresholds.review.auditParagraphs;
+  return Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => rows.slice(i * size, (i + 1) * size));
+}
+/** The agents of one reviewer: what each reads, by the names of the files `prepare` wrote, and where its answer goes. The same text always gives the same agents. */
+function partsOf(store: Store, round: Round, member: Member, article: Paragraph[]): Part[] {
+  const folder = roundFolder(store); const dump = join(folder, 'article.jsonl');
+  const agent = `academic-writer:${member}-reviewer`;
+  const part = (name: string, who: string, prompt: string): Part => { const answer = join(folder, 'answers', `${name}.txt`); return { agent: who, prompt, answer, retry: retryOf(answer) }; };
+  if (member === 'logic' || member === 'flow') return article.some((item) => item.text.trim()) ? [part(member, agent, `The article: ${dump}`)] : [];
+  if (member === 'scorecard') return [part(member, 'general-purpose', scorePrompt(dump, store.project))];
+  if (member === 'citations') return auditBatches(article).map((batch, index) => {
+    const n = pad(index + 1);
+    return { ...part(`citations-${n}`, 'academic-writer:auditor', auditPrompt(store.project, round.run, `review-${round.book ? `${round.book.id}-` : ''}${n}`, join(folder, `audit-${n}.txt`))), indexes: batch.map((item) => item.p) };
+  });
+  return sectionsOf(article, sectionWords(round)).map((_, index) => {
+    const n = pad(index + 1); const rules = join(folder, 'style-rules.md'); const words = join(folder, `unknown-${n}.txt`);
+    return part(`${member}-${n}`, agent, [`The section to review: ${join(folder, `section-${n}.jsonl`)}`, ...(existsSync(rules) ? [`The author's style rules: ${rules}`] : []),
+      ...(member === 'proofread' && existsSync(words) ? [`The unknown words: ${words}`] : [])].join('\n'));
+  });
+}
 
 /** What a book asks of one chapter: who reads it, under which run, and which of the file's paragraphs are the chapter. */
 export type ChapterRound = { run: string; choice: Choice; part: BookPart; rows: (article: Paragraph[]) => Paragraph[] };
@@ -310,51 +372,24 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
   startRunOnce(run, flowOf(round), store.project);
   emit(run, flowOf(round), 'step_start', { step: 'prepare' }, store.project);
 
-  const answer = (name: string): string => join(folder, 'answers', `${name}.txt`);
-  const part = (name: string, agent: string, prompt: string): Part => ({ agent, prompt, answer: answer(name), retry: retryOf(answer(name)) });
   const filled = paragraphs.filter((item) => item.text.trim());
-  const sections = sectionsOf(paragraphs, book?.part.sectionWords);
+  const sections = sectionsOf(paragraphs, sectionWords(round));
   const rulesSource = join(dataDir(), 'voice', 'rules.md');
   const rules = join(folder, 'style-rules.md');
   if (existsSync(rulesSource)) writeText(rules, readText(rulesSource));
   const unknown = choice.members.includes('proofread') && !asked.geminiOnly && hebrewShare(filled.map((item) => item.text).join('\n')) ? unknownWords(paragraphs) : [];
-  const sectionFiles = sections.map((section, index) => {
+  sections.forEach((section, index) => {
     const own = new Set(section.targets);
-    const file = join(folder, `section-${pad(index + 1)}.jsonl`);
-    writeText(file, dumpLines(section.shown.map((item) => own.has(item) ? item : { ...item, context: true })));
-    return file;
+    writeText(join(folder, `section-${pad(index + 1)}.jsonl`), dumpLines(section.shown.map((item) => own.has(item) ? item : { ...item, context: true })));
+    const here = new Set(section.targets.map((item) => `${item.part}\n${item.p}`));
+    const words = [...new Set(unknown.filter((item) => here.has(`${item.part}\n${item.p}`)).map((item) => item.word))];
+    if (words.length) writeText(join(folder, `unknown-${pad(index + 1)}.txt`), `${words.join('\n')}\n`);
   });
 
   for (const member of choice.members) {
-    const entry: Entry = { engine: asked.geminiOnly ? 'gemini' : 'claude', parts: [] };
-    const agent = `academic-writer:${member}-reviewer`;
+    if (member === 'citations' && !asked.geminiOnly) auditBatches(paragraphs).forEach((batch, index) => writeText(join(folder, `audit-${pad(index + 1)}.txt`), auditBatch(batch, paragraphs)));
     if (asked.geminiOnly) plan.gemini.push(member);
-    else if (member === 'logic' || member === 'flow') entry.parts = filled.length ? [part(member, agent, `The article: ${dump}`)] : [];
-    else if (member === 'hebrew' || member === 'grammar' || member === 'proofread') {
-      entry.parts = sections.map((section, index) => {
-        const lines = [`The section to review: ${sectionFiles[index]!}`];
-        if (existsSync(rules)) lines.push(`The author's style rules: ${rules}`);
-        const here = new Set(section.targets.map((item) => `${item.part}\n${item.p}`));
-        const words = [...new Set(unknown.filter((item) => here.has(`${item.part}\n${item.p}`)).map((item) => item.word))];
-        if (member === 'proofread' && words.length) {
-          const file = join(folder, `unknown-${pad(index + 1)}.txt`);
-          writeText(file, `${words.join('\n')}\n`);
-          lines.push(`The unknown words: ${file}`);
-        }
-        return part(`${member}-${pad(index + 1)}`, agent, lines.join('\n'));
-      });
-    } else if (member === 'citations') {
-      const rows = auditable(paragraphs);
-      const size = thresholds.review.auditParagraphs;
-      for (let at = 0; at < rows.length; at += size) {
-        const batch = rows.slice(at, at + size);
-        const unit = `review-${book ? `${book.part.id}-` : ''}${pad(at / size + 1)}`;
-        const file = join(folder, `audit-${pad(at / size + 1)}.txt`);
-        writeText(file, auditBatch(batch, paragraphs));
-        entry.parts.push({ ...part(`citations-${pad(at / size + 1)}`, 'academic-writer:auditor', auditPrompt(store.project, run, unit, file)), indexes: batch.map((item) => item.p) });
-      }
-    } else entry.parts = [part('scorecard', 'general-purpose', scorePrompt(dump, store.project))];
-    round.reviewers[member] = entry;
+    round.reviewers[member] = { engine: asked.geminiOnly ? 'gemini' : 'claude', parts: asked.geminiOnly ? [] : partsOf(store, round, member, paragraphs) };
     markReviewer(store, { reviewer: stateName(member), ...ofChapter(store), state: 'started' });
   }
 
@@ -367,7 +402,7 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
     round.checks.push(...added);
     if (!asked.geminiOnly) round.unchecked.push(...added);
   }
-  writeJson(roundFile(store), round);
+  saveRound(store, round);
   emit(run, flowOf(round), 'step_end', { step: 'prepare' }, store.project);
   emit(run, flowOf(round), 'step_start', { step: 'review' }, store.project);
   for (const [member, entry] of Object.entries(round.reviewers)) for (const item of entry.parts) plan.agents.push({ reviewer: member, agent: item.agent, prompt: item.prompt, answer: item.answer });
@@ -382,8 +417,6 @@ export function parseAnswer(text: string): unknown {
   const fenced = /```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?```/u.exec(text);
   try { return JSON.parse((fenced?.[1] ?? text).trim()) as unknown; } catch { return undefined; }
 }
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const firstSentence = (text: string): string => (/^[\s\S]*?[.!?…׃](?=\s|$)/u.exec(text)?.[0] ?? text).trim();
 /** The issues of an auditor's feedback: it numbers them 1. 2. 3. */
 export function issuesOf(feedback: string): string[] {
@@ -502,7 +535,7 @@ export function collect(store: Store, options: { retry?: boolean } = {}): Collec
     if (result.refused) round.refused[name] = (options.retry ? 0 : round.refused[name] ?? 0) + result.refused;
   }
   round.chat = [...new Set(round.chat)];
-  writeJson(roundFile(store), round);
+  saveRound(store, round);
   if (!options.retry) emit(round.run, flowOf(round), 'step_end', { step: 'review' }, store.project);
   const failed = Object.entries(reviewers).filter(([, item]) => item.state === 'failed').map(([name]) => name);
   return { reviewers, failed, retry, ...(scorecard ? { scorecard: { scores: scorecard.scores, total: scorecard.total, max: scorecard.max, grade: scorecard.grade, passed: scorecard.passed, notInWord: scorecard.chat } } : {}) };
@@ -520,7 +553,7 @@ export async function gemini(store: Store): Promise<{ reviewers: Record<string, 
   for (const [name, entry] of Object.entries(round.reviewers) as [Member, Entry][]) {
     if (entry.engine !== 'gemini') continue;
     try {
-      const result = await runLane({ lane: name as Lane, paragraphs, runId: round.run, ...(round.book ? { sectionWords: round.book.sectionWords } : {}) });
+      const result = await runLane({ lane: name as Lane, paragraphs, runId: round.run, sectionWords: sectionWords(round) });
       // a doubt names a comment by its place in the list; the store knows it by the id of the same comment
       const ids = result.comments.map((comment) => { const checked = checkComment(comment, texts); return 'id' in checked ? checked.id : undefined; });
       const added = addReviewed(store, round, result.comments, texts, name);
@@ -539,7 +572,7 @@ export async function gemini(store: Store): Promise<{ reviewers: Record<string, 
     }
     const done = reviewers[name]!;
     markReviewer(store, { reviewer: name as Reviewer, ...ofChapter(store), state: done.state === 'failed' ? 'failed' : 'finished', ...(done.reason ? { reason: done.reason.slice(0, 200) } : {}) });
-    writeJson(roundFile(store), round);
+    saveRound(store, round);
   }
   emit(round.run, flowOf(round), 'step_end', { step: 'review' }, store.project);
   return { reviewers, incomplete };
@@ -589,7 +622,7 @@ export function checkerApply(store: Store): { kept: number; doubted: number } {
   const { asked, verdicts } = readVerdicts(join(roundFolder(store), 'checker-comments.json'), checkerAnswer(store));
   const result = markVerdicts(store, verdicts);
   round.unchecked = round.unchecked.filter((id) => !asked.includes(id));
-  writeJson(roundFile(store), round);
+  saveRound(store, round);
   emit(round.run, flowOf(round), 'step_end', { step: 'check' }, store.project);
   return { kept: result.kept.length, doubted: result.doubted.length };
 }
@@ -727,6 +760,7 @@ export function build(store: Store, parts: Store[] = [store]): Built {
     const file = join(roundFolder(store), 'apply.json');
     writeJson(file, input);
     const out = nextReviewFile(store.project, resolve(store.project, store.article), state.file);
+    inProject(store.project, dirname(out));
     const run = python('docx_review.py', ['apply', word, file, out]);
     let result: ApplyResult | undefined;
     try { result = JSON.parse(run.stdout) as ApplyResult; } catch { result = undefined; }

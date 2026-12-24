@@ -3,11 +3,12 @@
 // and notes. What was saved about the book is in `book/book.json`, in the review folder of the file or of the folder.
 // Chapter texts and titles are the author's data: they stay in that folder and never go to activity events.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { basename, join, relative, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { changesOffered, hashText, loadState, markFile, openStore, reviewFolder, splitName, type Store } from './comments.ts';
 import { LANGUAGE, RUN_ID, SUBSTANCE, currentWord, dumpArticle, dumpFile, dumpLines, hebrewShare, inReview, readText, refuseOpen, writeJson, writeText, type RoundName } from './review-run.ts';
+import { inProject } from './paths.ts';
 import type { Paragraph } from './review.ts';
 
 const settings = thresholds.review;
@@ -33,8 +34,7 @@ export type Look = { chapters: Chapter[]; /** Words before the first chapter tha
 export function bookAt(project: string, given: string): BookAt {
   const path = resolve(project, given);
   if (!existsSync(path)) throw fail(`there is no file or folder ${given}`);
-  const inside = relative(realpathSync(project), realpathSync(path));
-  if (inside.startsWith('..') || isAbsolute(inside)) throw fail(`the book must be inside the project folder, and ${given} is not. Copy it there and give that copy.`);
+  inProject(project, path, 'book');
   const kind = statSync(path).isDirectory() ? 'folder' : 'file';
   if (kind === 'file' && !/\.(docx|md|markdown)$/iu.test(path)) throw fail('--book must be a Word file (.docx), a .md file, or a folder with one file for each chapter');
   const folder = kind === 'file' ? openStore(project, path).folder : reviewFolder(project, `${path}.book`);

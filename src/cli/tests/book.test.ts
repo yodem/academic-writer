@@ -391,6 +391,8 @@ test('a link that leads out of the review folder is refused before anything is d
   assert.throws(() => bookAt(b.root, elsewhere), /inside the project folder/u);
   symlinkSync(elsewhere, join(b.root, 'linked'));
   assert.throws(() => bookAt(b.root, 'linked'), /inside the project folder/u);
+  renameSync(join(b.root, 'book.docx'), join(elsewhere, 'book.docx')); symlinkSync(join(elsewhere, 'book.docx'), join(b.root, 'book.docx'));
+  assert.throws(() => list(b), /inside the project folder/u, 'the Word file that is opened, not only the name that was given');
 });
 
 test('Gemini reads a whole book under one dollar limit, stops at it, and says how to go on', { skip }, async () => {
