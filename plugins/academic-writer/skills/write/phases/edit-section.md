@@ -20,7 +20,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/home.py"
   --article <article> --out .academic-helper/runs/<run-id>/edit-old.md --section "<the section's heading>"
 ```
 
-`"word"` names a file: use `edit-old.md`, unchanged, as `<section-file>` (with no heading in the Word file, use `--range <from>-<to>` instead of `--section`). `"word"` is null: write the section to `<section-file>` yourself. Exit 3 means the Word file is open: ask the author to save and close it. Then run:
+`"word"` names a file: use `edit-old.md`, unchanged, as `<section-file>` (with no heading in the Word file, use `--range <from>-<to>` instead of `--section`). `"word"` is null: write the section to `<section-file>` yourself. `"choose": true`: the file the author named is not the latest one of the review. Ask with AskUserQuestion which one holds, naming both ("The latest file of the review" / "The file I named"), and run the same command again with `--take current` or `--take given`. Never choose for them; when `currentIsThere` is false the latest file has to be put back in its place before it can be used. Exit 3 means the Word file is open: ask the author to save and close it. Then run:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" edit \
