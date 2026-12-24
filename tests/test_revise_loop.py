@@ -376,6 +376,21 @@ def test_a_suggestion_near_a_note_is_written_only_with_a_pass_for_its_own_text(a
     assert article.revise("build")["counts"]["suggest"] == 1
 
 
+def test_a_saved_round_keeps_no_path_or_prompt_and_takes_none_from_the_file(article):
+    article.review_copy()
+    plan = article.revise("prepare")
+    state = next((article.folder / ".academic-helper" / "reviews").glob("*/revise/revise.json"))
+    saved = json.loads(state.read_text(encoding="utf-8"))
+    assert str(article.folder) not in json.dumps(saved) and "prompt" not in json.dumps(saved)
+    assert plan["run"] == saved["run"]
+    # a path of its own in the file is not followed, and a name that is no name of ours is refused
+    state.write_text(json.dumps({**saved, "word": "/etc/hosts", "dump": "/etc/passwd"}), encoding="utf-8")
+    assert article.revise("check")["ready"] is False
+    state.write_text(json.dumps({**saved, "answers": ["../../x"]}), encoding="utf-8")
+    refused = article.aw("revise", "check", "--article", "a.md")
+    assert refused.returncode != 0 and "damaged" in refused.stderr
+
+
 def test_two_suggestions_in_one_paragraph_need_a_pass_for_the_text_they_give_together(article):
     article.review_copy()
     got = article.revise("prepare")

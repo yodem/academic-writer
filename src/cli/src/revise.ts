@@ -4,7 +4,7 @@
 // the agents and asks the author. classify | apply route what the author said about their style, terms or the plugin.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { callGemini } from './gemini.ts';
 import { Budget } from './ledger.ts';
 import { dataDir, inProject, isInside, projectDir, realPath } from './paths.ts';
@@ -131,11 +131,45 @@ const fail = (reason: string): Error => new Error(`ERROR revise: ${reason}`);
 const folderOf = (store: Store): string => join(store.folder, 'revise');
 const fileOf = (store: Store): string => join(folderOf(store), 'revise.json');
 const answerFile = (store: Store, name: string): string => join(folderOf(store), 'answers', `${name}.txt`);
+/** A run name of revise is made by the program or given with `--run`. */
+const REVISE_RUN = /^(?!\.)[\w.-]{1,80}$/u;
+const RESPONDER_ANSWER = /^responder(?:-(?:\d\d|last))?$/u;
+const AUDIT_ANSWER = /^audit-\d+-\d\d$/u;
+/** The auditor of one batch: every path and the prompt follow from the name of the batch. */
+function auditorFor(store: Store, run: string, name: string): Who {
+  return { agent: 'academic-writer:auditor', prompt: auditPrompt(store.project, run, `revise-${name}`, join(folderOf(store), `${name}.txt`)), answer: answerFile(store, name) };
+}
+/** A saved round as this program would have made it: names and comment ids are checked, and every path and prompt is made again from the review folder. */
+function readRevision(store: Store, raw: unknown): Revision | undefined {
+  if (!isRecord(raw) || raw.v !== 1 || typeof raw.run !== 'string' || !REVISE_RUN.test(raw.run) || typeof raw.sha256 !== 'string') return undefined;
+  const ids = (value: unknown): value is string[] => Array.isArray(value) && value.every((id) => typeof id === 'string' && /^c-[0-9a-f]{12}$/u.test(id));
+  if (![raw.asked, raw.atLimit, raw.unchecked, raw.leftOut, raw.asking, raw.later].every(ids)) return undefined;
+  if (![raw.outcomes, raw.problems, raw.passed, raw.settled].every(Array.isArray)) return undefined;
+  const { answers, audits, done } = raw;
+  if (!Array.isArray(answers) || !answers.every((name) => typeof name === 'string' && RESPONDER_ANSWER.test(name))) return undefined;
+  if (!Array.isArray(audits) || !audits.every((audit) => isRecord(audit) && typeof audit.name === 'string' && AUDIT_ANSWER.test(audit.name) && Array.isArray(audit.entries))) return undefined;
+  if (done !== undefined && !(isRecord(done) && typeof done.word === 'string' && isInside(realPath(store.project), resolve(store.project, done.word)))) return undefined;
+  const run = raw.run;
+  return {
+    ...(raw as unknown as Revision), word: loadState(store).file?.path ?? '', dump: join(folderOf(store), 'article.jsonl'),
+    answers: (answers as string[]).map((name) => answerFile(store, name)),
+    audits: (audits as { name: string; entries: Audited[] }[]).map(({ name, entries }) => ({ ...auditorFor(store, run, name), entries })),
+  };
+}
 function need(store: Store): Revision {
   if (!existsSync(fileOf(store))) throw fail('nothing was prepared for this article: run "aw revise prepare" first');
-  return JSON.parse(readText(fileOf(store))) as Revision;
+  let raw: unknown;
+  try { raw = JSON.parse(readText(fileOf(store))); } catch { raw = undefined; }
+  const revision = readRevision(store, raw);
+  if (!revision) throw fail(`the record of this round is damaged or was changed by hand: ${fileOf(store)}. Run "aw revise prepare" again. The comments and the Word files stay as they are.`);
+  return revision;
 }
-const save = (store: Store, revision: Revision): void => writeJson(fileOf(store), revision);
+/** What is kept of a round: no path and no prompt. */
+function save(store: Store, revision: Revision): void {
+  const { word: _word, dump: _dump, answers, audits, ...kept } = revision;
+  const named = (path: string): string => basename(path, '.txt');
+  writeJson(fileOf(store), { ...kept, answers: answers.map(named), audits: audits.map(({ answer, entries }) => ({ name: named(answer), entries })) });
+}
 const shown = (store: Store, path: string): string => relative(store.project, path).replace(/\\/gu, '/');
 
 type Choice = { choose: true; current: string; currentIsThere: boolean; given: string; why: string };
@@ -400,7 +434,7 @@ function prepareAudit(store: Store, revision: Revision, outcomes: Outcome[], par
     const file = join(folderOf(store), `${name}.txt`);
     const batch = rows.slice(at, at + size);
     writeText(file, auditBatch(batch.map(({ row, n }) => ({ ...row, p: n })), paragraphs));
-    revision.audits.push({ agent: 'academic-writer:auditor', prompt: auditPrompt(store.project, revision.run, `revise-${name}`, file), answer: answerFile(store, name), entries: batch.map(({ row, ids, n }) => ({ n, key: keyOf(row), ids, text: row.text })) });
+    revision.audits.push({ ...auditorFor(store, revision.run, name), entries: batch.map(({ row, ids, n }) => ({ n, key: keyOf(row), ids, text: row.text })) });
   }
   revision.audited = !revision.audits.length;
 }
