@@ -167,7 +167,7 @@ def test_from_a_reviewed_word_file_to_the_next_one_and_once_more(article):
     # one quote that is not in the text, one change the author already rejected with more words quoted around it, one left out
     article.answer(responder["answer"], {"outcomes": [
         suggest(ids["gap"], "נוסף השלב החסר", (0, "ולכן כל שירתו", "ולכן, לדבריו, שירתו"), cites=True),
-        suggest(ids["source"], "הושמטה השנה", (1, "בשנת 1890 בעיר", "בעיר"), cites=True),
+        suggest(ids["source"], "הושמטה השנה", (1, "בשנת 1890 בעיר", "בעיר")),  # not flagged, but the paragraph has a note
         suggest(soften["id"], "הטענה צומצמה", (0, "את כל שיריו", "את רוב שיריו")),
         suggest(reference["id"], "קוצר", (2, "הספר בשמחה גדולה,", "הספר בשמחה,"))]})
     check = article.revise("check")
@@ -188,7 +188,7 @@ def test_from_a_reviewed_word_file_to_the_next_one_and_once_more(article):
         assert private not in batch + auditor["prompt"]
     numbers = {re.search(r"PARAGRAPH_INDEX: (\d+)", block).group(0): block for block in batch.split("\n\n") if "PARAGRAPH_INDEX" in block}
     verdicts = [{"paragraphIndex": int(key.split()[1]), **({"verdict": "FAIL", "feedback": '1. "ראה אור בעיר הנמל" — page mismatch: not on the page. Rewrite instructions: x.', "taggedText": None}
-                 if "הנמל" in block else {"verdict": "PASS", "feedback": "ok", "taggedText": "x"})} for key, block in numbers.items()]
+                 if "הנמל" in block else {"verdict": "PASS", "feedback": "ok", "taggedText": block.split("<PARAGRAPH_TEXT>")[1].split("</PARAGRAPH_TEXT>")[0]})} for key, block in numbers.items()]
     article.answer(auditor["answer"], {"results": verdicts[:1]})
     assert article.revise("audit")["again"][0]["answer"] == auditor["answer"]  # a paragraph without a verdict is no pass
     article.answer(auditor["answer"], {"results": verdicts})
@@ -238,7 +238,9 @@ def test_from_a_reviewed_word_file_to_the_next_one_and_once_more(article):
     assert ("את כל שיריו", "את רוב שיריו") in [(r["quote"], r["replacement"]) for r in prompt_file(third["responder"]["prompt"], "Earlier rejections")]
     article.answer(third["responder"]["answer"], {"outcomes": [
         says(ids["flow"], "decline", "הסיכום נחוץ."), suggest(reference["id"], "נוסף", (2, "זאת.", "זאת (כהן, עמ' 7)."))]})
-    assert [g["group"] for g in article.revise("check")["groups"]] == ["wording", "declined"]
+    [auditor] = article.revise("check")["audit"]  # the change itself brings a reference
+    article.answer(auditor["answer"], {"results": [{"paragraphIndex": 1, "verdict": "PASS", "feedback": "", "taggedText": TEXTS[2].replace("זאת.", "זאת (כהן, עמ' 7).")}]})
+    assert [g["group"] for g in article.revise("audit")["groups"]] == ["wording", "declined"]
     last = article.revise("build")
     assert last["word"] == "a.review-3.docx" and threads(article.folder / last["word"])["להוסיף מראה מקום"]["resolved"] is True
     record = (article.folder / ".academic-helper" / "runs" / "revise-1" / "activity.jsonl").read_text(encoding="utf-8")
@@ -336,8 +338,64 @@ def test_every_command_the_phase_names_is_accepted(article):
     assert named == {"prepare", "check", "audit", "build"}
     for command in named:  # a known command asks for the article, an unknown one lists the commands
         assert "--article is required" in article.aw("revise", command).stderr
-    for flag in ("--take current", "--take given", "--retry", "--final", "--leave-out"):
+    for flag in ("--take current", "--take given", "--retry", "--final", "--leave-out", "--confirm-unchecked"):
         assert flag in text
+
+
+def one_suggestion(article):
+    """A round with one suggestion in the paragraph with a note, which the responder says touches no citation."""
+    article.review_copy()
+    got = article.revise("prepare")
+    article.answer(got["responder"]["answer"], {"outcomes": [
+        suggest(article.ids["source"], "קוצר", (1, "ראה אור", "יצא לאור")), says(article.ids["gap"], "answer", "כך."), says(article.ids["flow"], "answer", "כך.")]})
+    return article.revise("check")
+
+
+PROPOSED = TEXTS[1].replace("ראה אור", "יצא לאור")
+
+
+def test_a_suggestion_near_a_note_is_written_only_with_a_pass_for_its_own_text(article):
+    [auditor] = one_suggestion(article)["audit"]
+    refused = lambda: article.aw("revise", "build", "--article", "a.md")  # noqa: E731
+    assert refused().returncode == 2  # no verdict at all
+    # a PASS that was given for the text as it was, and one that is for no paragraph of this batch
+    for row in ({"paragraphIndex": 1, "verdict": "PASS", "feedback": "", "taggedText": TEXTS[1]}, {"paragraphIndex": 2, "verdict": "PASS", "feedback": "", "taggedText": PROPOSED}):
+        article.answer(auditor["answer"], {"results": [row]})
+        assert article.revise("audit")["again"]
+        assert refused().returncode == 2
+    article.answer(auditor["answer"], {"results": [{"paragraphIndex": 1, "verdict": "PASS", "feedback": "", "taggedText": PROPOSED + " [NEEDS REVIEW: year]"}]})
+    assert [g["group"] for g in article.revise("audit")["groups"]] == ["argument", "answers"]
+    # the recorded verdict is for this text only: with another edit it no longer counts
+    state = next((article.folder / ".academic-helper" / "reviews").glob("*/revise/revise.json"))
+    good = state.read_text(encoding="utf-8")
+    state.write_text(good.replace("יצא לאור", "הופיע"), encoding="utf-8")
+    done = refused()
+    assert done.returncode == 2 and "check against the sources is missing" in done.stderr
+    assert not (article.folder / "a.review-2.docx").exists()
+    state.write_text(good, encoding="utf-8")
+    assert article.revise("build")["counts"]["suggest"] == 1
+
+
+@pytest.mark.parametrize("verdict", [None, "PARTIAL"])
+def test_without_a_full_verdict_the_suggestion_becomes_a_question(article, verdict):
+    [auditor] = one_suggestion(article)["audit"]
+    if verdict:
+        article.answer(auditor["answer"], {"results": [{"paragraphIndex": 1, "verdict": verdict, "feedback": "library unavailable", "taggedText": None}]})
+    article.revise("audit", "--final")
+    built = article.revise("build")
+    assert built["counts"]["suggest"] == 0 and built["counts"]["ask-author"] == 1
+
+
+def test_without_a_source_list_the_author_is_asked_about_the_suggestion(article):
+    (article.folder / ".academic-helper" / "sources.json").unlink()
+    check = one_suggestion(article)
+    assert check["ready"] and check["audit"] == []
+    group = check["groups"][0]
+    assert group["group"] == "unchecked" and "not checked against its source" in group["items"][0]["note"]
+    done = article.aw("revise", "build", "--article", "a.md")
+    assert done.returncode == 2 and article.ids["source"] in done.stderr and not (article.folder / "a.review-2.docx").exists()
+    built = article.revise("build", "--confirm-unchecked", article.ids["source"])
+    assert built["counts"]["suggest"] == 1 and "without a check against the source: 1" in built["message"]
 
 
 def test_classify_takes_what_the_plain_reader_prints(article):

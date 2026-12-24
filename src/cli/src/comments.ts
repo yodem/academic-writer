@@ -150,10 +150,17 @@ export function quotationSpans(text: string): [number, number][] {
   }
   return spans;
 }
+/** BlockText is the style pandoc gives a block quotation. */
+const isBlockQuotation = (paragraph: Paragraph): boolean => /quot|ציטוט|^BlockText$/i.test(paragraph.style);
+/** Brackets with a number, a comma, a page or a citation word in them: (לוי, 1990), (בראשית א, ג), [שם], [@levi]. Wide on purpose: it only decides that something is checked. */
+const INLINE_CITATION = /[([][^()[\]]*(?:\d|,|@|\^|עמ['׳]|(?<![א-ת])(?:שם|ראו|ראה|השוו)(?![א-ת])|\b(?:ibid|cf|see|pp?)\b)[^()[\]]*[)\]]/iu;
+/** True when a paragraph rests on a source: it has a note, an inline citation or a quotation. */
+export function restsOnSource(paragraph: Paragraph): boolean {
+  return Boolean(paragraph.notes?.length) || isBlockQuotation(paragraph) || INLINE_CITATION.test(paragraph.text) || quotationSpans(paragraph.text).length > 0;
+}
 /** True when an edit would change words inside a quotation. A longer edit that keeps the quotation word for word is allowed. */
 function changesQuotation(paragraph: Paragraph, start: number, end: number, replacement: string): boolean {
-  // BlockText is the style pandoc gives a block quotation
-  if (/quot|ציטוט|^BlockText$/i.test(paragraph.style)) return true;
+  if (isBlockQuotation(paragraph)) return true;
   return quotationSpans(paragraph.text).some(([from, to]) => start < to && end > from
     && !(start <= from && end >= to && replacement.includes(paragraph.text.slice(from, to))));
 }
@@ -595,6 +602,13 @@ export function checkPlan(state: ReviewState, answer: unknown, asked: string[], 
     good.push(checked);
   }
   return { good, bad };
+}
+/** A suggestion that is checked against the sources before it is written: when a paragraph it edits rests on one, before the change or after it. The model's own flag can only add a check. */
+export function needsAudit(outcome: Outcome, texts: Texts): boolean {
+  if (outcome.outcome !== 'suggest') return false;
+  const after = proposedParagraphs(outcome.edits ?? [], texts);
+  const before = after.flatMap((row) => texts.own.get(placeKey(row.part, row.p)) ?? []);
+  return outcome.touchesCitation === true || [...before, ...after].some(restsOnSource);
 }
 /** The paragraphs these edits touch, as they would read with them. */
 export function proposedParagraphs(edits: Edit[], texts: Texts): Paragraph[] {

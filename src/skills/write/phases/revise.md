@@ -37,13 +37,17 @@ Without a file name from the author, list them with `ls articles/*.docx 2>/dev/n
 
 1. **Responder.** Start `responder.agent` as `subagent_type`, with `responder.prompt` exactly as given: file paths only, never article or comment text. The agent cannot write files: save its final answer with the Write tool to `responder.answer`, **exactly as returned**, also when it is one line saying it could not read a file.
 2. **Check.** Run `revise check`. When it prints `retry`, start that agent once in the same way, save the answer to its `answer` path, and run `revise check --retry`. There is no second retry: what still cannot be used becomes a question to the author.
-3. **Sources.** When `audit` is not empty, start each of its entries, all in parallel, at most six at once, in the same way: the prompt exactly as given, the answer saved exactly as returned to `answer`. You may add the four resolved paths to the prompt; never the comment or the reply, because the auditor can run commands and search the web. Then run `revise audit`. When it prints `again`, start those entries once more and run `revise audit --final`. A suggestion that did not pass is not written; its comment becomes a question.
+3. **Sources.** The code decides which suggestions are checked against the sources: every one in a paragraph with a note, a citation or a quotation. When `audit` is not empty, start each of its entries, all in parallel, at most six at once, in the same way: the prompt exactly as given, the answer saved exactly as returned to `answer`. You may add the four resolved paths to the prompt; never the comment or the reply, because the auditor can run commands and search the web. Then run `revise audit`. When it prints `again`, start those entries once more and run `revise audit --final`. A suggestion that did not pass is not written; its comment becomes a question.
 
 ## 3. Confirm with the author
 
 The last command printed `groups`. Show them in plain words in the author's language, questions first: for a suggestion, the words before and after and the reason; for the rest, what the comment was about and the reply. A long group may be shown as a count with a few examples, and the whole list on request.
 
-Ask with AskUserQuestion about each group that is there: suggestions on wording, suggestions on the argument, answers, questions to you, comments not followed. The options are "Write all of them", "Leave out some" (ask which), "Leave out the whole group". What is left out stays open and comes up again next time. An answer the author gives you here to one of the questions is not written into the article now: ask them to put it as a reply under the comment in Word, where the next round reads it.
+Ask with AskUserQuestion about each group that is there: suggestions on wording, suggestions on the argument, answers, questions to you, comments not followed. The options are "Write all of them", "Leave out some" (ask which), "Leave out the whole group". What is left out stays open and comes up again next time.
+
+The group `unchecked` is there when the article has no source list. Ask about these suggestions apart from the others, and say the `note` in plain words: the source of this change was not checked. Pass the ids the author agreed to with `--confirm-unchecked` in step 4, and the others with `--leave-out`; never confirm one they were not asked about.
+
+An answer the author gives you here to one of the questions is not written into the article now: ask them to put it as a reply under the comment in Word, where the next round reads it.
 
 ### What the author said
 
@@ -60,7 +64,7 @@ A voice signal goes to the shared `voice/pairs.jsonl`, and `styleWords` or `term
 
 ## 4. Write the Word file and report
 
-Run `revise build`, with `--leave-out` and the ids or group names (`wording`, `argument`, `answers`, `questions`, `declined`) the author left out, separated by commas. It writes the next Word file beside the last one, never over a file: suggestions as tracked changes, a reply under every comment, and a resolved mark on every comment that got a suggestion, the author's own included. When it says the file was changed after it was read, start again from step 1.
+Run `revise build`, with `--leave-out` and the ids or group names (`unchecked`, `wording`, `argument`, `answers`, `questions`, `declined`) the author left out, separated by commas. It writes the next Word file beside the last one, never over a file: suggestions as tracked changes, a reply under every comment, and a resolved mark on every comment that got a suggestion, the author's own included. When it says the file was changed after it was read, start again from step 1. Never make the Word file any other way: `aw docx` builds it from the draft, without the comments and without what the author did in Word.
 
 When there is a plan file from "What the author said", save it now. The command prints what was `applied`, and under `notMade` what was not and why:
 

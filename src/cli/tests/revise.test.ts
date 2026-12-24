@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyPlan, classify, __setDataDir, __confirm } from '../src/revise.js';
-import { checkPlan, computeState, textsOf, type Paragraph, type ReviewEvent, type StoredComment } from '../src/comments.js';
+import { checkPlan, computeState, needsAudit, restsOnSource, textsOf, type Paragraph, type ReviewEvent, type StoredComment } from '../src/comments.js';
 import { __setTransport } from '../src/gemini.js';
 import { setPathArguments } from '../src/paths.js';
 import { mkdtempSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -87,4 +87,16 @@ test("the responder's plan: one outcome each, exact quotes, no overlap, no rejec
   // a rejected change stays rejected after the text around it changed
   const moved = textsOf([{ ...rows[1], text: 'במקום אחר לגמרי זורם הנהר הרחב.' }]);
   assert.deepEqual(checkPlan(state, { outcomes: [plan(4, [5, 'הנהר הרחב', 'הנהר'])] }, [id(4)], moved).bad.map((b) => b.code), ['rejected-before']);
+});
+
+test('code decides what is checked against the sources, and the flag of the model can only add to it', () => {
+  const row = (text: string, over: Partial<Paragraph> = {}): Paragraph => ({ p: 0, part: 'body', style: '', heading: null, text, ...over });
+  for (const cited of [row('הבית נבנה.', { notes: ['footnote:1'] }), row('הבית נבנה (לוי, תולדות, עמ\' 4).'), row('כך נאמר (בראשית א, ג) במפורש.'), row('כך גם אצל לוי [שם].'), row('The house was built (Levy 1990).'), row('הוא כתב "הבית נבנה אז" ותו לא.'), row('ובאו כולם', { style: 'Quote' })]) assert.ok(restsOnSource(cited), cited.text);
+  for (const free of [row('הבית נבנה (כך נראה) בחיפזון.'), row('הבית של ד"ר לוי נבנה.')]) assert.ok(!restsOnSource(free), free.text);
+  const outcome = (replacement: string, touchesCitation: boolean): Parameters<typeof needsAudit>[0] => ({ id: 'c-000000000001', outcome: 'suggest', reply: 'x', touchesCitation, edits: [{ part: 'body', p: 0, quote: 'נבנה', replacement }] });
+  const plain = textsOf([row('הבית נבנה בחיפזון.')]);
+  assert.equal(needsAudit(outcome('הוקם', false), plain), false);
+  assert.equal(needsAudit(outcome('הוקם', true), plain), true);
+  assert.equal(needsAudit(outcome('הוקם (לוי 1990)', false), plain), true); // the change itself brings a citation
+  assert.equal(needsAudit(outcome('הוקם', false), textsOf([row('הבית נבנה.', { notes: ['footnote:1'] })])), true);
 });

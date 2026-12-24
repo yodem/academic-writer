@@ -3,7 +3,7 @@
 // store, write what the responder and the auditor read, check their answers and write the next Word file. The phase only starts
 // the agents and asks the author. classify | apply route what the author said about their style, terms or the plugin.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { callGemini } from './gemini.ts';
 import { Budget } from './ledger.ts';
@@ -11,8 +11,8 @@ import { dataDir, projectDir } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
-import { checkPlan, fileRef, loadState, nextReviewFile, openStore, pending, proposedParagraphs, recordRevision, returnTo, shapeProblems, splitName, textsOf, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts } from './comments.ts';
-import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, parseAnswer, python, quotedIn, readText, refuseOpen, sync, writeJson, writeText } from './review-run.ts';
+import { checkPlan, fileRef, loadState, needsAudit, nextReviewFile, openStore, pending, proposedParagraphs, recordRevision, returnTo, shapeProblems, splitName, textsOf, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts } from './comments.ts';
+import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, parseAnswer, python, quotedIn, readText, refuseOpen, sourcesFile, sync, writeJson, writeText } from './review-run.ts';
 import type { Paragraph } from './review.ts';
 
 export type ReviseCategory = 'text_edit' | 'argument' | 'voice_signal' | 'plugin_defect';
@@ -112,11 +112,14 @@ async function applyItems(plan: RevisePlan): Promise<Applied> {
 
 type Who = { agent: string; prompt: string; answer: string };
 /** Paragraphs as they would read with a suggestion, sent to the auditor under a number of their own. */
-type Audited = { n: number; ids: string[]; text: string };
+type Audited = { n: number; key: string; ids: string[]; text: string };
 /** `revise/revise.json` in the review folder: one round, from the reading of the Word file to the new one. */
 type Revision = {
   v: 1; run: string; word: string; sha256: string; dump: string; asked: string[]; atLimit: string[]; outcomes: Outcome[]; problems: Problem[];
-  checked: boolean; audits: (Who & { entries: Audited[] })[]; audited: boolean; done?: { word: string; counts: Record<string, number>; message: string };
+  checked: boolean; audits: (Who & { entries: Audited[] })[]; audited: boolean;
+  /** Keys of the proposed paragraphs that passed the auditor, and the suggestions that need the check while the article has no source list. */
+  passed: string[]; unchecked: string[];
+  done?: { word: string; counts: Record<string, number>; message: string };
 };
 
 const fail = (reason: string): Error => new Error(`ERROR revise: ${reason}`);
@@ -197,7 +200,7 @@ export function prepareRevision(store: Store, options: { run?: string; take?: 'c
   if (existsSync(voice)) writeText(rules, readText(voice));
   if (state.rejected.length) writeJson(rejections, state.rejected.map(({ part, p, quote, replacement }) => ({ part, p, quote, replacement })));
   const revision: Revision = {
-    v: 1, run, word: shown(store, word), sha256: read.sha256, dump, asked: asked.map((c) => c.id), atLimit: atLimit.map((c) => c.id), outcomes: [], problems: [], checked: !asked.length, audits: [], audited: false,
+    v: 1, run, word: shown(store, word), sha256: read.sha256, dump, asked: asked.map((c) => c.id), atLimit: atLimit.map((c) => c.id), outcomes: [], problems: [], checked: !asked.length, audits: [], audited: false, passed: [], unchecked: [],
   };
   save(store, revision);
   if (!asked.length) emit(run, 'revise', 'step_end', { step: 'read' }, store.project);
@@ -277,34 +280,43 @@ export function checkAnswer(store: Store, options: { retry?: boolean } = {}): ob
   return ready(store, revision);
 }
 
+/** One proposed paragraph, by its place and its exact text: a verdict counts for this text and no other. */
+const keyOf = (row: Paragraph): string => createHash('sha256').update(JSON.stringify([row.part, row.p, row.text])).digest('hex');
 /** Every paragraph that a suggestion near a citation would change goes to the auditor, as it would read. The comment and the reply never go. */
 function prepareAudit(store: Store, revision: Revision, paragraphs: Paragraph[], texts: Texts): void {
   const entries = new Map<string, { row: Paragraph; ids: string[] }>();
-  for (const outcome of revision.outcomes) {
-    if (outcome.outcome !== 'suggest' || !outcome.touchesCitation) continue;
+  const toCheck = revision.outcomes.filter((outcome) => needsAudit(outcome, texts));
+  if (!sourcesFile(store.project)) {
+    // nothing to check against: the author is asked about each of these by name
+    Object.assign(revision, { unchecked: toCheck.map((outcome) => outcome.id), audited: true });
+    return;
+  }
+  for (const outcome of toCheck) {
     for (const row of proposedParagraphs(outcome.edits ?? [], texts)) {
-      const key = JSON.stringify([row.part, row.p, row.text]);
+      const key = keyOf(row);
       const entry = entries.get(key) ?? { row, ids: [] };
       entry.ids.push(outcome.id);
       entries.set(key, entry);
     }
   }
-  const rows = [...entries.values()].map((entry, i) => ({ ...entry, n: i + 1 }));
+  const rows = [...entries].map(([key, entry], i) => ({ ...entry, key, n: i + 1 }));
   const size = thresholds.review.auditParagraphs;
   for (let at = 0; at < rows.length; at += size) {
     const name = `audit-${String(at / size + 1).padStart(2, '0')}`;
     const file = join(folderOf(store), `${name}.txt`);
     const batch = rows.slice(at, at + size);
     writeText(file, auditBatch(batch.map(({ row, n }) => ({ ...row, p: n })), paragraphs));
-    revision.audits.push({ agent: 'academic-writer:auditor', prompt: auditPrompt(store.project, revision.run, `revise-${name}`, file), answer: answerFile(store, name), entries: batch.map(({ row, ids, n }) => ({ n, ids, text: row.text })) });
+    revision.audits.push({ agent: 'academic-writer:auditor', prompt: auditPrompt(store.project, revision.run, `revise-${name}`, file), answer: answerFile(store, name), entries: batch.map(({ row, key, ids, n }) => ({ n, key, ids, text: row.text })) });
   }
   revision.audited = !revision.audits.length;
 }
 
-const GROUPS = ['wording', 'argument', 'answers', 'questions', 'declined'] as const;
+const GROUPS = ['unchecked', 'wording', 'argument', 'answers', 'questions', 'declined'] as const;
 type GroupName = typeof GROUPS[number];
-const TITLES: Record<GroupName, string> = { wording: 'Suggestions on wording', argument: 'Suggestions on the argument', answers: 'Answers, with no change in the text', questions: 'Questions to you', declined: 'Comments not followed, with the reason' };
-function groupOf(outcome: Outcome, comment: StoredComment | undefined): GroupName {
+const TITLES: Record<GroupName, string> = { unchecked: 'Suggestions whose source was not checked', wording: 'Suggestions on wording', argument: 'Suggestions on the argument', answers: 'Answers, with no change in the text', questions: 'Questions to you', declined: 'Comments not followed, with the reason' };
+const NOT_CHECKED = 'This article has no source list, so this change was not checked against its source.';
+function groupOf(outcome: Outcome, comment: StoredComment | undefined, revision: Revision): GroupName {
+  if (outcome.outcome === 'suggest' && revision.unchecked.includes(outcome.id)) return 'unchecked';
   if (outcome.outcome === 'answer') return 'answers';
   if (outcome.outcome === 'ask-author') return 'questions';
   if (outcome.outcome === 'decline') return 'declined';
@@ -315,11 +327,12 @@ function groupOf(outcome: Outcome, comment: StoredComment | undefined): GroupNam
 function ready(store: Store, revision: Revision): object {
   if (!revision.audited) return { ready: false, audit: revision.audits.map(({ agent, prompt, answer }) => ({ agent, prompt, answer })) };
   const { comments } = loadState(store);
-  const groups = GROUPS.map((name) => ({ group: name, title: TITLES[name], items: revision.outcomes.filter((outcome) => groupOf(outcome, comments.get(outcome.id)) === name).map((outcome) => {
+  const groups = GROUPS.map((name) => ({ group: name, title: TITLES[name], items: revision.outcomes.filter((outcome) => groupOf(outcome, comments.get(outcome.id), revision) === name).map((outcome) => {
     const c = comments.get(outcome.id);
     return {
       id: outcome.id, from: c?.reviewer === 'author' ? c.author || 'you' : DISPLAY[c?.reviewer ?? ''] ?? c?.reviewer, about: c?.quote ?? '', comment: c?.body ?? '',
       ...(outcome.edits ? { changes: outcome.edits.map(({ quote, replacement }) => ({ from: quote, to: replacement })) } : {}), reply: outcome.reply,
+      ...(name === 'unchecked' ? { note: NOT_CHECKED } : {}),
     };
   }) })).filter((group) => group.items.length).map((group) => ({ ...group, count: group.items.length }));
   return { ready: true, audit: [], groups };
@@ -345,6 +358,10 @@ function refusedByAuditor(id: string, feedback: string, checked: boolean, text: 
     ? `עלתה כאן הצעה לשינוי, אבל בבדיקת המקורות התברר ש${finding}${where}. לכן ההצעה לא נרשמה. מה המקור לדברים, או מה נכון לכתוב כאן?`
     : `A change came up here, but the check of the sources showed that ${finding}${where}. So the suggestion was not written. What is the source, or what should stand here?`);
 }
+const letters = (text: string): string => text.replace(/\[NEEDS REVIEW[^\]]*\]/gu, '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '');
+/** An auditor's row that answers for this paragraph. A PASS brings the paragraph back, so one that was given for another text does not count. */
+const answers = (row: Record<string, unknown>, { n, text }: Audited): boolean => row.paragraphIndex === n
+  && (row.verdict === 'FAIL' || row.verdict === 'PARTIAL' || (row.verdict === 'PASS' && letters(String(row.taggedText ?? '')).includes(letters(text))));
 /** Reads the auditor's verdicts. A suggestion is kept only when every paragraph it changes passed; without a verdict it did not pass. */
 export function auditAnswer(store: Store, options: { final?: boolean } = {}): object {
   const revision = need(store);
@@ -354,15 +371,15 @@ export function auditAnswer(store: Store, options: { final?: boolean } = {}): ob
   for (const { agent, prompt, answer, entries } of revision.audits) {
     const got = existsSync(answer) ? parseAnswer(readText(answer)) : undefined;
     const rows = isRecord(got) && Array.isArray(got.results) ? got.results.filter(isRecord) : [];
-    const found = entries.map(({ n }) => rows.filter((row) => row.paragraphIndex === n && ['PASS', 'FAIL', 'PARTIAL'].includes(String(row.verdict))));
+    const found = entries.map((entry) => rows.filter((row) => answers(row, entry)));
     if (rows.length !== entries.length || found.some((list) => list.length !== 1)) again.push({ agent, prompt, answer });
     else found.forEach(([row], i) => verdicts.set(entries[i].n, { verdict: String(row.verdict), feedback: String(row.feedback ?? '') }));
   }
   if (again.length && !options.final) return { ready: false, again };
   const hebrew = inHebrew(dumpFile(revision.dump));
-  for (const { entries } of revision.audits) for (const { n, ids, text } of entries) {
+  for (const { entries } of revision.audits) for (const { n, key, ids, text } of entries) {
     const row = verdicts.get(n);
-    if (row?.verdict === 'PASS') continue;
+    if (row?.verdict === 'PASS') { revision.passed.push(key); continue; }
     const refused = refusedByAuditor('', row?.feedback ?? '', row?.verdict === 'FAIL', text, hebrew);
     revision.outcomes = revision.outcomes.map((outcome) => outcome.outcome === 'suggest' && ids.includes(outcome.id) ? { ...refused, id: outcome.id } : outcome);
   }
@@ -422,18 +439,30 @@ function summary(store: Store, revision: Revision, chosen: Outcome[], word: stri
   block(`Already went through ${thresholds.review.reviseRounds} rounds, so they are yours to settle`, revision.atLimit.map((id) => `${about(comments.get(id))}: ${comments.get(id)?.body ?? ''}`));
   const unplaced = new Set(skipped.filter((item) => item.what === 'reply').map((item) => item.id));
   block('Replies that could not be placed under their comment in Word', chosen.filter((outcome) => unplaced.has(outcome.id)).map((outcome) => `${about(comments.get(outcome.id))}: ${outcome.reply}`));
+  const unchecked = of('suggest').filter((outcome) => revision.unchecked.includes(outcome.id)).length;
+  if (unchecked) lines.push(`Written at your word without a check against the source: ${unchecked}`);
   lines.push(`Word file: ${word}${wrote ? '' : ' (nothing new to write, so no new file was made)'}`);
   if (wrote) lines.push('Next: open the new file in Word, accept or reject each suggestion, reply to the questions under their comments, save and close it, then run /academic-writer:write revise again.');
   return lines.join('\n');
 }
 
-export function buildRevision(store: Store, options: { leaveOut?: string[] } = {}): object {
+/** Nothing that rests on a source is written without a PASS for exactly the text it proposes, or, when the article has no source list, without the author's word on it. Decided here again from the text, whatever was recorded before. */
+function refuseUnaudited(revision: Revision, chosen: Outcome[], texts: Texts, confirmed: string[]): void {
+  const passed = new Set(revision.passed);
+  const left = chosen.filter((outcome) => needsAudit(outcome, texts) && !proposedParagraphs(outcome.edits ?? [], texts).every((row) => passed.has(keyOf(row))));
+  const unasked = left.filter((outcome) => revision.unchecked.includes(outcome.id) && !confirmed.includes(outcome.id) && !confirmed.includes('all'));
+  if (unasked.length) throw fail(`the source of ${unasked.length} suggestion(s) was not checked, because the article has no source list. Ask the author about each, then name those they agreed to with --confirm-unchecked and the others with --leave-out: ${unasked.map((o) => o.id).join(', ')}`);
+  const refused = left.filter((outcome) => !revision.unchecked.includes(outcome.id));
+  if (refused.length) throw fail(`the check against the sources is missing for ${refused.length} suggestion(s), so nothing was written: ${refused.map((o) => o.id).join(', ')}. Run "aw revise prepare" again, or leave them out.`);
+}
+
+export function buildRevision(store: Store, options: { leaveOut?: string[]; confirmUnchecked?: string[] } = {}): object {
   const revision = need(store);
   if (revision.done) return { wrote: false, ...revision.done };
   if (!revision.checked || (revision.asked.length && !revision.audited)) throw fail('the answers are not checked yet: finish "aw revise check" and "aw revise audit" first');
   const state = loadState(store);
   const names = options.leaveOut ?? [];
-  const group = (outcome: Outcome): string => groupOf(outcome, state.comments.get(outcome.id));
+  const group = (outcome: Outcome): string => groupOf(outcome, state.comments.get(outcome.id), revision);
   const unknown = names.filter((name) => !(GROUPS as readonly string[]).includes(name) && !revision.outcomes.some((outcome) => outcome.id === name));
   if (unknown.length) throw fail(`--leave-out names something that is not in this round: ${unknown.join(', ')}`);
   const chosen = revision.outcomes.filter((outcome) => !names.includes(outcome.id) && !names.includes(group(outcome)));
@@ -444,8 +473,9 @@ export function buildRevision(store: Store, options: { leaveOut?: string[] } = {
   refuseOpen(word, 'revise');
   if (fileRef(store, word).sha256 !== revision.sha256) throw fail(`${revision.word} was changed after it was read. Run "aw revise prepare" again, so that nothing you wrote is missed.`);
 
-  emit(revision.run, 'revise', 'step_start', { step: 'update-draft' }, store.project);
   const paragraphs = dumpFile(revision.dump);
+  refuseUnaudited(revision, chosen, textsOf(paragraphs), options.confirmUnchecked ?? []);
+  emit(revision.run, 'revise', 'step_start', { step: 'update-draft' }, store.project);
   const { outcomes, result } = writeWord(store, word, chosen, state, inHebrew(paragraphs));
   recordRevision(store, outcomes, textsOf(paragraphs), result, result.wrote && result.out ? textsOf(dumpArticle(result.out)) : undefined);
   const now = result.wrote && result.out ? shown(store, result.out) : revision.word;
@@ -463,7 +493,7 @@ const USAGE = `expected aw revise <command> --article <file.docx or file.md>, on
   prepare  [--run <id>] [--take current|given]
   check    [--retry]
   audit    [--final]
-  build    [--leave-out <comment id or group>,...]`;
+  build    [--leave-out <comment id or group>,...] [--confirm-unchecked <comment id>,...|all]`;
 
 /** Exit codes: 0 done, 2 refused or a bad call, 3 the file is open in Word. */
 export function runReviseCli(args: string[]): number {
@@ -474,6 +504,7 @@ export function runReviseCli(args: string[]): number {
     if (!next || next.startsWith('--')) throw fail(`${name} needs a value\n${USAGE}`);
     return next;
   };
+  const list = (name: string): string[] => (value(name) ?? '').split(',').map((item) => item.trim()).filter(Boolean);
   try {
     const command = args[0] ?? '';
     if (!REVISE_COMMANDS.includes(command)) throw fail(USAGE);
@@ -487,7 +518,7 @@ export function runReviseCli(args: string[]): number {
     const result = command === 'prepare' ? prepareRevision(store, { ...(run ? { run } : {}), ...(take ? { take } : {}) })
       : command === 'check' ? checkAnswer(store, { retry: args.includes('--retry') })
         : command === 'audit' ? auditAnswer(store, { final: args.includes('--final') })
-          : buildRevision(store, { leaveOut: (value('--leave-out') ?? '').split(',').map((name) => name.trim()).filter(Boolean) });
+          : buildRevision(store, { leaveOut: list('--leave-out'), confirmUnchecked: list('--confirm-unchecked') });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return 0;
   } catch (error) {
