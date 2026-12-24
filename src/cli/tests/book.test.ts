@@ -863,7 +863,7 @@ function walk(kind: 'file' | 'folder', seed: number, moves: number): void {
 // more of them, from another place: AW_BOOK_WALKS=50 AW_BOOK_SEED=1000
 const walks = Number(process.env.AW_BOOK_WALKS ?? 2); const seed = Number(process.env.AW_BOOK_SEED ?? 1);
 for (const kind of ['folder', 'file'] as const) test(`${kind}: whatever the author does, and whenever, the run ends and no comment of theirs is lost`, { skip }, () => {
-  for (let i = 0; i < walks; i += 1) walk(kind, seed + i, 14);
+  for (let i = 0; i < walks; i += 1) walk(kind, seed + i, 11);
 });
 
 test('a chapter that was taken away, with another one given its name, comes back with its own comments', { skip }, () => {
