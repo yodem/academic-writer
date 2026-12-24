@@ -28,6 +28,7 @@ FLOW_STEPS: Dict[str, List[str]] = {
     "edit": ["edit"],
     "edit-section": ["edit"],
     "review": ["prepare", "review", "check", "word"],
+    "book": ["prepare", "review", "check", "notes", "compare", "word"],
 }
 # `outline` is finished by the skill before the first `aw` event of a write run.
 IMPLICIT_DONE = {"outline"}

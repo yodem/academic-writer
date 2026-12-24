@@ -5,7 +5,7 @@
 // and never to activity events, and never printed except where the author asked for them (the scorecard).
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { emit, startRunOnce } from './activity.ts';
@@ -16,11 +16,11 @@ import { allowedEnv } from './library/backends.ts';
 import { pythonEnv, pythonInvocation } from './python.ts';
 import { runChecks, runLane, sectionsOf, unknownWords, type Lane, type Paragraph } from './review.ts';
 
-const SUBSTANCE = ['logic', 'flow', 'citations', 'scorecard'] as const;
-const LANGUAGE = ['hebrew', 'grammar', 'proofread'] as const;
+export const SUBSTANCE = ['logic', 'flow', 'citations', 'scorecard'] as const;
+export const LANGUAGE = ['hebrew', 'grammar', 'proofread'] as const;
 export type Member = typeof SUBSTANCE[number] | typeof LANGUAGE[number];
 const ALL: readonly Member[] = [...SUBSTANCE, ...LANGUAGE];
-type RoundName = 'substance' | 'language' | 'all';
+export type RoundName = 'substance' | 'language' | 'all';
 export const DISPLAY: Record<string, string> = { logic: 'Logic', flow: 'Flow', citations: 'Citations', scorecard: 'Scorecard', hebrew: 'Hebrew', grammar: 'Grammar', proofread: 'Proofreader', editor: 'Editor' };
 /** The store has no `scorecard` reviewer: its run is recorded as the editor's. Its comments go to the reviewer each dimension belongs to. */
 const stateName = (member: Member): Reviewer => member === 'scorecard' ? 'editor' : member;
@@ -33,11 +33,13 @@ const SCORE_COMMENT: Record<string, { reviewer: Reviewer; category: string }> = 
   academic_conventions: { reviewer: 'editor', category: 'transition' },
 };
 
-type Part = { agent: string; prompt: string; answer: string; retry: string; indexes?: number[] };
-type Entry = { engine: 'claude' | 'gemini'; parts: Part[] };
+/** One chapter as a round of its own: its id and title, and how long the language sections are. */
+type BookPart = { id: string; title: string; sectionWords: number };
+export type Part = { agent: string; prompt: string; answer: string; retry: string; indexes?: number[] };
+export type Entry = { engine: 'claude' | 'gemini'; parts: Part[] };
 /** `round/round.json` in the review folder: what this run asked for, and what is still waiting for the second reader. */
-type Round = {
-  v: 1; run: string; round: RoundName | null; geminiOnly: boolean; word: string; dump: string;
+export type Round = {
+  v: 1; run: string; /** This round is one chapter of a book, which closes the run and builds a one-file book once. */ book?: BookPart; round: RoundName | null; geminiOnly: boolean; word: string; dump: string;
   reviewers: Partial<Record<Member, Entry>>; notRun: { reviewer: string; why: string }[];
   /** Comment ids kept over runs: not yet judged by the checker, written by Gemini, found by the code checks. */
   unchecked: string[]; gemini: string[]; checks: string[];
@@ -50,9 +52,19 @@ const fail = (reason: string): Error => new Error(`ERROR review: ${reason}`);
 export const readText = (path: string): string => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
 export const writeJson = (path: string, value: unknown): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8'); };
 export const writeText = (path: string, text: string): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text, 'utf8'); };
-const roundFolder = (store: Store): string => join(store.folder, 'round');
+/** Where a round keeps its files. The chapters of a book in one Word file share the store and have a folder each. */
+export const roundFolder = (store: Store): string => store.scope ? join(store.folder, 'rounds', store.scope) : join(store.folder, 'round');
 const roundFile = (store: Store): string => join(roundFolder(store), 'round.json');
-function loadRound(store: Store): Round | undefined {
+const flowOf = (round: Round): 'review' | 'book' => round.book ? 'book' : 'review';
+/** Every round this store has, so that a build knows each comment that nobody judged and who wrote it. */
+function allRounds(store: Store): Round[] {
+  const scopes = join(store.folder, 'rounds');
+  const names = existsSync(scopes) ? readdirSync(scopes) : [];
+  const { scope: _scope, chapter: _chapter, ...whole } = store;
+  return [whole, ...names.map((scope) => ({ ...whole, scope }))].flatMap((one) => loadRound(one) ?? []);
+}
+export const saveRound = (store: Store, round: Round): void => writeJson(roundFile(store), round);
+export function loadRound(store: Store): Round | undefined {
   if (!existsSync(roundFile(store))) return undefined;
   try { return JSON.parse(readText(roundFile(store))) as Round; } catch { return undefined; }
 }
@@ -118,7 +130,7 @@ function fromMarkdown(markdown: string, out: string): void {
 }
 
 /** The article's current Word file: the one the review recorded, else the Word file itself, else one made from the Markdown. */
-function currentWord(store: Store): { path: string; created: boolean } {
+export function currentWord(store: Store): { path: string; created: boolean } {
   const article = resolve(store.project, store.article);
   const recorded = loadState(store).file;
   if (recorded) {
@@ -155,15 +167,15 @@ export function sync(store: Store, word: string, folder = roundFolder(store), co
 // ---------------------------------------------------------------- which reviewers
 
 export const sourcesFile = (project: string): string | undefined => ['sources.json', 'evidence.json'].map((name) => join(project, '.academic-helper', name)).find((path) => existsSync(path));
-function unavailable(member: Member, project: string, geminiOnly: boolean): string | undefined {
+export function unavailable(member: Member, project: string, geminiOnly: boolean): string | undefined {
   if (geminiOnly && member === 'citations') return 'the citation check has no Gemini version';
   if (geminiOnly && member === 'scorecard') return 'the scorecard has no Gemini version';
   if (member === 'citations' && !sourcesFile(project)) return 'no sources are set up for this article (.academic-helper/sources.json)';
   return undefined;
 }
-const finished = (state: ReviewState, member: Member): boolean => [...state.reviewers.values()].some((run) => run.chapter === undefined && run.reviewer === stateName(member) && run.state === 'finished');
+export const finished = (state: ReviewState, member: Member, chapter?: string): boolean => [...state.reviewers.values()].some((run) => run.chapter === chapter && run.reviewer === stateName(member) && run.state === 'finished');
 /** Argument comments that are in Word and still wait for the author or for revise. */
-const waiting = (state: ReviewState): number => [...state.comments.values()].filter((c) => ['logic', 'flow', 'citations'].includes(c.reviewer)
+export const waiting = (state: ReviewState): number => [...state.comments.values()].filter((c) => ['logic', 'flow', 'citations'].includes(c.reviewer)
   && c.kind === 'problem' && c.wordId !== undefined && ['open', 'suggested', 'needs-author'].includes(c.status)).length;
 
 export type Choice = { round: RoundName | null; members: Member[]; notRun: { reviewer: string; why: string }[]; why: string };
@@ -197,10 +209,10 @@ export function chooseReviewers(state: ReviewState, project: string, asked: { ro
 // ---------------------------------------------------------------- prepare
 
 const pad = (n: number): string => String(n).padStart(2, '0');
-const newRun = (): string => `review-${new Date().toISOString().replace(/[-:]/gu, '').replace('T', '-').slice(0, 15)}-${randomBytes(2).toString('hex')}`;
+export const newRun = (): string => `review-${new Date().toISOString().replace(/[-:]/gu, '').replace('T', '-').slice(0, 15)}-${randomBytes(2).toString('hex')}`;
 
 /** The paragraphs with a claim to check: body prose that is not a heading, the title, a quotation or the bibliography. */
-function auditable(paragraphs: Paragraph[]): Paragraph[] {
+export function auditable(paragraphs: Paragraph[]): Paragraph[] {
   return sectionsOf(paragraphs).flatMap((section) => section.targets).filter((item) => item.part === 'body' && item.heading === null && !/^title$/iu.test(item.style));
 }
 export function auditBatch(rows: Paragraph[], article: Paragraph[]): string {
@@ -235,37 +247,45 @@ function scorePrompt(dump: string, project: string): string {
   ].join('\n');
 }
 
-const retryOf = (answer: string): string => answer.replace(/\.txt$/u, '.retry.txt');
+export const retryOf = (answer: string): string => answer.replace(/\.txt$/u, '.retry.txt');
 
-export function prepare(store: Store, asked: { round?: RoundName; only?: Member; geminiOnly: boolean }): object {
+/** What a book asks of one chapter: who reads it, under which run, and which of the file's paragraphs are the chapter. */
+export type ChapterRound = { run: string; choice: Choice; part: BookPart; rows: (article: Paragraph[]) => Paragraph[] };
+export type ReviewPlan = {
+  run: string; round: RoundName | null; why: string; word: string; created: boolean; agents: { reviewer: string; agent: string; prompt: string; answer: string }[];
+  gemini: string[]; notRun: Choice['notRun']; checks: number; more: string; warnings?: string[];
+};
+export function prepare(store: Store, asked: { round?: RoundName; only?: Member; geminiOnly: boolean; book?: ChapterRound }): ReviewPlan {
   const folder = roundFolder(store);
   const before = loadRound(store);
   const word = currentWord(store);
-  const { paragraphs, read } = sync(store, word.path);
+  const synced = sync(store, word.path);
+  const { read } = synced; const { book } = asked;
+  const paragraphs = book ? book.rows(synced.paragraphs) : synced.paragraphs;
   const state = loadState(store);
-  const choice = chooseReviewers(state, store.project, asked);
+  const choice = book?.choice ?? chooseReviewers(state, store.project, asked);
   const shown = relative(store.project, word.path).replace(/\\/gu, '/');
-  const plan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [] as object[], gemini: [] as string[], notRun: choice.notRun, checks: 0, more: '', ...(read.warnings?.length ? { warnings: read.warnings } : {}) };
+  const plan: ReviewPlan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [], gemini: [], notRun: choice.notRun, checks: 0, more: '', ...(read.warnings?.length ? { warnings: read.warnings } : {}) };
   if (!choice.members.length) return plan;
 
   rmSync(folder, { recursive: true, force: true });
-  const run = asked.geminiOnly && before?.geminiOnly && Object.entries(before.reviewers).some(([member]) => !finished(state, member as Member)) ? before.run : newRun();
+  const run = book ? book.run : asked.geminiOnly && before?.geminiOnly && Object.entries(before.reviewers).some(([member]) => !finished(state, member as Member)) ? before.run : newRun();
   plan.run = run;
   const dump = join(folder, 'article.jsonl');
   writeText(dump, dumpLines(paragraphs));
   const carried = (ids: string[] | undefined, keep: (c: StoredComment) => boolean = () => true): string[] => (ids ?? []).filter((id) => { const c = state.comments.get(id); return c !== undefined && keep(c); });
   const round: Round = {
-    v: 1, run, round: choice.round, geminiOnly: asked.geminiOnly, word: shown, dump, reviewers: {}, notRun: choice.notRun,
+    v: 1, run, ...(book ? { book: book.part } : {}), round: choice.round, geminiOnly: asked.geminiOnly, word: shown, dump, reviewers: {}, notRun: choice.notRun,
     unchecked: carried(before?.unchecked, (c) => c.status === 'open'), gemini: carried(before?.gemini), checks: carried(before?.checks), refused: {}, chat: [],
     ...(before?.rejectedBefore?.length ? { rejectedBefore: before.rejectedBefore } : {}),
   };
-  startRunOnce(run, 'review', store.project);
-  emit(run, 'review', 'step_start', { step: 'prepare' }, store.project);
+  startRunOnce(run, flowOf(round), store.project);
+  emit(run, flowOf(round), 'step_start', { step: 'prepare' }, store.project);
 
   const answer = (name: string): string => join(folder, 'answers', `${name}.txt`);
   const part = (name: string, agent: string, prompt: string): Part => ({ agent, prompt, answer: answer(name), retry: retryOf(answer(name)) });
   const filled = paragraphs.filter((item) => item.text.trim());
-  const sections = sectionsOf(paragraphs);
+  const sections = sectionsOf(paragraphs, book?.part.sectionWords);
   const rulesSource = join(dataDir(), 'voice', 'rules.md');
   const rules = join(folder, 'style-rules.md');
   if (existsSync(rulesSource)) writeText(rules, readText(rulesSource));
@@ -300,14 +320,14 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
       const size = thresholds.review.auditParagraphs;
       for (let at = 0; at < rows.length; at += size) {
         const batch = rows.slice(at, at + size);
-        const unit = `review-${pad(at / size + 1)}`;
+        const unit = `review-${book ? `${book.part.id}-` : ''}${pad(at / size + 1)}`;
         const file = join(folder, `audit-${pad(at / size + 1)}.txt`);
         writeText(file, auditBatch(batch, paragraphs));
         entry.parts.push({ ...part(`citations-${pad(at / size + 1)}`, 'academic-writer:auditor', auditPrompt(store.project, run, unit, file)), indexes: batch.map((item) => item.p) });
       }
     } else entry.parts = [part('scorecard', 'general-purpose', scorePrompt(dump, store.project))];
     round.reviewers[member] = entry;
-    markReviewer(store, { reviewer: stateName(member), state: 'started' });
+    markReviewer(store, { reviewer: stateName(member), ...ofChapter(store), state: 'started' });
   }
 
   // what code finds by itself goes in with the language reviewers it belongs to; it costs nothing
@@ -320,8 +340,8 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
     if (!asked.geminiOnly) round.unchecked.push(...added);
   }
   writeJson(roundFile(store), round);
-  emit(run, 'review', 'step_end', { step: 'prepare' }, store.project);
-  emit(run, 'review', 'step_start', { step: 'review' }, store.project);
+  emit(run, flowOf(round), 'step_end', { step: 'prepare' }, store.project);
+  emit(run, flowOf(round), 'step_start', { step: 'review' }, store.project);
   for (const [member, entry] of Object.entries(round.reviewers)) for (const item of entry.parts) plan.agents.push({ reviewer: member, agent: item.agent, prompt: item.prompt, answer: item.answer });
   plan.more = asked.geminiOnly ? 'Run "aw review gemini" for this article, then "aw review build".' : 'Spawn the agents, at most six at a time, save each answer exactly as returned to its "answer" path, then run "aw review collect".';
   return plan;
@@ -402,12 +422,15 @@ export function scorecardComments(answer: unknown, paragraphs: Paragraph[]): Sco
   return { scores, total, max: card.scoring.totalMax, grade: [...card.scoring.grades].sort((a, b) => b.min - a.min).find((row) => total >= row.min)?.label ?? '', passed: total >= thresholds.selfReview.passThreshold, comments, chat };
 }
 
-export function collect(store: Store, options: { retry?: boolean } = {}): object {
+const ofChapter = (store: Store): { chapter?: string } => store.chapter === undefined ? {} : { chapter: store.chapter };
+type Retry = { reviewer: string; agent: string; prompt: string; answer: string };
+export type Collected = { reviewers: Record<string, { state: string; added: number; refused: number; reason?: string }>; failed: string[]; retry: Retry[]; scorecard?: object };
+export function collect(store: Store, options: { retry?: boolean } = {}): Collected {
   const round = needRound(store);
   const paragraphs = dumpFile(round.dump);
   const texts = textsOf(paragraphs);
   const reviewers: Record<string, { state: string; added: number; refused: number; reason?: string }> = {};
-  const retry: { reviewer: string; agent: string; prompt: string; answer: string }[] = [];
+  const retry: Retry[] = [];
   let scorecard: Omit<Scorecard, 'comments'> | undefined;
   for (const [name, entry] of Object.entries(round.reviewers) as [Member, Entry][]) {
     if (entry.engine !== 'claude') continue;
@@ -446,13 +469,13 @@ export function collect(store: Store, options: { retry?: boolean } = {}): object
     if (options.retry) { if (answered) reviewers[name] = result; }
     else {
       reviewers[name] = result;
-      markReviewer(store, { reviewer: stateName(name), state: result.state === 'failed' ? 'failed' : 'finished', ...(result.reason ? { reason: result.reason } : {}) });
+      markReviewer(store, { reviewer: stateName(name), ...ofChapter(store), state: result.state === 'failed' ? 'failed' : 'finished', ...(result.reason ? { reason: result.reason } : {}) });
     }
     if (result.refused) round.refused[name] = (options.retry ? 0 : round.refused[name] ?? 0) + result.refused;
   }
   round.chat = [...new Set(round.chat)];
   writeJson(roundFile(store), round);
-  if (!options.retry) emit(round.run, 'review', 'step_end', { step: 'review' }, store.project);
+  if (!options.retry) emit(round.run, flowOf(round), 'step_end', { step: 'review' }, store.project);
   const failed = Object.entries(reviewers).filter(([, item]) => item.state === 'failed').map(([name]) => name);
   return { reviewers, failed, retry, ...(scorecard ? { scorecard: { scores: scorecard.scores, total: scorecard.total, max: scorecard.max, grade: scorecard.grade, passed: scorecard.passed, notInWord: scorecard.chat } } : {}) };
 }
@@ -469,7 +492,7 @@ export async function gemini(store: Store): Promise<{ reviewers: Record<string, 
   for (const [name, entry] of Object.entries(round.reviewers) as [Member, Entry][]) {
     if (entry.engine !== 'gemini') continue;
     try {
-      const result = await runLane({ lane: name as Lane, paragraphs, runId: round.run });
+      const result = await runLane({ lane: name as Lane, paragraphs, runId: round.run, ...(round.book ? { sectionWords: round.book.sectionWords } : {}) });
       // a doubt names a comment by its place in the list; the store knows it by the id of the same comment
       const ids = result.comments.map((comment) => { const checked = checkComment(comment, texts); return 'id' in checked ? checked.id : undefined; });
       const added = addReviewed(store, round, result.comments, texts, name);
@@ -487,10 +510,10 @@ export async function gemini(store: Store): Promise<{ reviewers: Record<string, 
       reviewers[name] = { state: 'failed', added: 0, doubted: 0, refused: 0, reason: message.includes('CAP_REACHED') ? 'the dollar limit was reached' : message };
     }
     const done = reviewers[name]!;
-    markReviewer(store, { reviewer: name as Reviewer, state: done.state === 'failed' ? 'failed' : 'finished', ...(done.reason ? { reason: done.reason.slice(0, 200) } : {}) });
+    markReviewer(store, { reviewer: name as Reviewer, ...ofChapter(store), state: done.state === 'failed' ? 'failed' : 'finished', ...(done.reason ? { reason: done.reason.slice(0, 200) } : {}) });
     writeJson(roundFile(store), round);
   }
-  emit(round.run, 'review', 'step_end', { step: 'review' }, store.project);
+  emit(round.run, flowOf(round), 'step_end', { step: 'review' }, store.project);
   return { reviewers, incomplete };
 }
 
@@ -498,37 +521,48 @@ export async function gemini(store: Store): Promise<{ reviewers: Record<string, 
 
 const checkerAnswer = (store: Store): string => join(roundFolder(store), 'answers', 'checker.txt');
 
-export function checkerInput(store: Store): object {
+export type CheckerPlan = { needed: false } | { needed: true; comments: number; agent: string; prompt: string; answer: string };
+/** The comments as the second reader gets them; `place` may give a place another number, when several files are read as one. */
+export function forChecker(c: StoredComment, place: <T extends { part: string; p: number | null; file?: string }>(at: T) => { part: string; p: number | null } = ({ part, p }) => ({ part, p })): object {
+  const { id, reviewer, kind, category, severity, quote, occurrence, body, replacement, secondQuote } = c;
+  return {
+    id, reviewer, kind, category, severity, ...place({ part: c.part, p: c.p }), quote, occurrence, body, ...(replacement === undefined ? {} : { replacement }),
+    ...(secondQuote ? { secondQuote: { ...place(secondQuote), quote: secondQuote.quote } } : {}),
+  };
+}
+export function checkerInput(store: Store): CheckerPlan {
   const round = needRound(store);
   const state = loadState(store);
   const comments = round.unchecked.flatMap((id) => { const c = state.comments.get(id); return c && c.status === 'open' ? [c] : []; });
   if (!comments.length) return { needed: false };
   const file = join(roundFolder(store), 'checker-comments.json');
-  writeJson(file, comments.map(({ id, reviewer, kind, category, severity, part, p, quote, occurrence, body, replacement, secondQuote }) => ({
-    id, reviewer, kind, category, severity, part, p, quote, occurrence, body, ...(replacement === undefined ? {} : { replacement }),
-    ...(secondQuote ? { secondQuote: { part: secondQuote.part, p: secondQuote.p, quote: secondQuote.quote } } : {}),
-  })));
+  writeJson(file, comments.map((c) => forChecker(c)));
   rmSync(checkerAnswer(store), { force: true });
-  emit(round.run, 'review', 'step_start', { step: 'check' }, store.project);
+  emit(round.run, flowOf(round), 'step_start', { step: 'check' }, store.project);
   return { needed: true, comments: comments.length, agent: 'academic-writer:comment-checker', prompt: `The article: ${round.dump}\nThe comments: ${file}`, answer: checkerAnswer(store) };
 }
 
-export function checkerApply(store: Store): object {
-  const round = needRound(store);
-  const file = join(roundFolder(store), 'checker-comments.json');
+type Verdicts = { asked: string[]; verdicts: { id: string; verdict: 'keep' | 'doubt'; reason: string }[] };
+/** The second reader's verdicts, one for every comment it was given, or an error and nothing is marked. */
+export function readVerdicts(file: string, answerPath: string): Verdicts {
   if (!existsSync(file)) throw fail('the second reader has nothing to apply: run "aw review checker" first');
   const asked = (JSON.parse(readText(file)) as { id: string }[]).map((item) => item.id);
-  if (!existsSync(checkerAnswer(store))) throw fail(`no answer of the second reader was saved to ${checkerAnswer(store)}`);
-  const answer = parseAnswer(readText(checkerAnswer(store)));
+  if (!existsSync(answerPath)) throw fail(`no answer of the second reader was saved to ${answerPath}`);
+  const answer = parseAnswer(readText(answerPath));
   const problems = answer === undefined ? ['not JSON'] : shapeProblems('checkerVerdicts', answer);
   if (problems.length) throw fail(`the second reader's answer is not a list of verdicts (${problems.slice(0, 3).join('; ')}). Nothing was marked.`);
   const { verdicts } = answer as { verdicts: { id: string; verdict: 'keep' | 'doubt'; reason: string }[] };
   const missing = asked.filter((id) => !verdicts.some((row) => row.id === id));
   if (missing.length) throw fail(`the second reader gave no verdict for ${missing.length} comment(s): ${missing.slice(0, 10).join(', ')}. Nothing was marked; ask it again.`);
-  const result = markVerdicts(store, verdicts.filter((row) => asked.includes(row.id)));
+  return { asked, verdicts: verdicts.filter((row) => asked.includes(row.id)) };
+}
+export function checkerApply(store: Store): { kept: number; doubted: number } {
+  const round = needRound(store);
+  const { asked, verdicts } = readVerdicts(join(roundFolder(store), 'checker-comments.json'), checkerAnswer(store));
+  const result = markVerdicts(store, verdicts);
   round.unchecked = round.unchecked.filter((id) => !asked.includes(id));
   writeJson(roundFile(store), round);
-  emit(round.run, 'review', 'step_end', { step: 'check' }, store.project);
+  emit(round.run, flowOf(round), 'step_end', { step: 'check' }, store.project);
   return { kept: result.kept.length, doubted: result.doubted.length };
 }
 
@@ -567,7 +601,7 @@ function applyInput(take: StoredComment[], round: Round): object {
   return {
     v: 1,
     suggestions: take.filter((c) => c.replacement !== undefined).map((c) => ({ ...spot(c), replacement: c.replacement })),
-    comments: take.map((c) => ({ ...spot(c), body: c.body, ...(c.secondQuote && c.secondQuote.file === undefined ? { secondQuote: { part: c.secondQuote.part, p: c.secondQuote.p, quote: c.secondQuote.quote } } : {}) })),
+    comments: take.map((c) => ({ ...spot(c), body: c.body, ...(c.secondQuote ? { secondQuote: { part: c.secondQuote.part, p: c.secondQuote.p, quote: c.secondQuote.quote } } : {}) })),
     replies: [], resolved: [],
   };
 }
@@ -590,12 +624,12 @@ function countsBy(state: ReviewState, held: StoredComment[], notJudged: StoredCo
   return counts;
 }
 
-function didNotRun(state: ReviewState, round: Round): { reviewer: string; why: string }[] {
+function didNotRun(state: ReviewState, round: Round, chapter?: string): { reviewer: string; why: string }[] {
   const failed = (Object.keys(round.reviewers) as Member[]).flatMap((member) => {
-    const run = [...state.reviewers.values()].find((item) => item.chapter === undefined && item.reviewer === stateName(member));
-    return run && run.state !== 'finished' ? [{ reviewer: member as string, why: run.reason ?? 'it did not finish' }] : [];
+    const run = [...state.reviewers.values()].find((item) => item.chapter === chapter && item.reviewer === stateName(member));
+    return run && run.state !== 'finished' ? [{ reviewer: member as string, why: `${chapter === undefined ? '' : `chapter "${round.book?.title ?? ''}": `}${run.reason ?? 'it did not finish'}` }] : [];
   });
-  return [...failed, ...round.notRun];
+  return failed;
 }
 
 function report(store: Store, round: Round, counts: Record<string, Counts>, state: ReviewState, held: StoredComment[], notJudged: StoredComment[], skipped: Skipped[], missing: { reviewer: string; why: string }[]): string {
@@ -629,10 +663,27 @@ function summary(word: string, wrote: boolean, counts: Record<string, Counts>, m
   return lines.join('\n');
 }
 
-export function build(store: Store): object {
-  const round = needRound(store);
+/** Several rounds as one: the chapters of a one-file book go into Word together. What each comment is comes from every round the store has. */
+function merged(store: Store, rounds: Round[]): Round {
+  const every = allRounds(store);
+  const ids = (name: 'unchecked' | 'gemini' | 'checks'): string[] => [...new Set(every.flatMap((round) => round[name]))];
+  const refused: Record<string, number> = {};
+  for (const round of rounds) for (const [name, n] of Object.entries(round.refused)) refused[name] = (refused[name] ?? 0) + n;
+  const rejectedBefore = [...new Map(rounds.flatMap((round) => round.rejectedBefore ?? []).map((c) => [c.id, c])).values()];
+  return {
+    ...rounds[0]!, reviewers: Object.assign({}, ...rounds.map((round) => round.reviewers)) as Round['reviewers'], refused, chat: [...new Set(rounds.flatMap((round) => round.chat))],
+    notRun: [...new Map(rounds.flatMap((round) => round.notRun).map((item) => [item.reviewer, item])).values()],
+    unchecked: ids('unchecked'), gemini: ids('gemini'), checks: ids('checks'), ...(rejectedBefore.length ? { rejectedBefore } : {}),
+  };
+}
+
+export type Built = { wrote: boolean; word: string; counts: Record<string, Counts>; skipped: number; notRun: { reviewer: string; why: string }[]; report: string; message: string };
+/** Writes the next Word file. `parts` are the chapters that go into it together, when the store is a whole book. */
+export function build(store: Store, parts: Store[] = [store]): Built {
+  const rounds = parts.map(needRound);
+  const round = merged(store, rounds);
   const word = currentWord(store).path;
-  emit(round.run, 'review', 'step_start', { step: 'word' }, store.project);
+  emit(round.run, flowOf(round), 'step_start', { step: 'word' }, store.project);
   const { paragraphs } = sync(store, word);
   const state = loadState(store);
   const { take: chosen, held, waiting: notJudged } = selectForWord(state, paragraphs, new Set(round.unchecked));
@@ -660,13 +711,13 @@ export function build(store: Store): object {
   const all = [...new Map([...earlier, ...skipped].map((item) => [JSON.stringify(item), item])).values()];
   const after = loadState(store);
   const counts = countsBy(after, held, notJudged, all, round);
-  const missing = didNotRun(after, round);
+  const missing = [...rounds.flatMap((one, i) => didNotRun(after, one, parts[i]!.chapter)), ...round.notRun];
   const reportFile = report(store, round, counts, after, held, notJudged, all, missing);
   const shown = relative(store.project, current).replace(/\\/gu, '/');
-  round.word = shown;
-  writeJson(roundFile(store), round);
-  emit(round.run, 'review', 'step_end', { step: 'word' }, store.project);
-  emit(round.run, 'review', 'run_end', { exit: 'OK' }, store.project);
+  rounds.forEach((one, i) => saveRound(parts[i]!, { ...one, word: shown, ...(again.length ? { rejectedBefore: round.rejectedBefore ?? [] } : {}) }));
+  emit(round.run, flowOf(round), 'step_end', { step: 'word' }, store.project);
+  // a book ends its own run, after its last chapter
+  if (!round.book) emit(round.run, 'review', 'run_end', { exit: 'OK' }, store.project);
   return { wrote, word: shown, counts, skipped: all.length, notRun: missing, report: reportFile, message: summary(shown, wrote, counts, missing, reportFile) };
 }
 

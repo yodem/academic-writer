@@ -82,7 +82,7 @@ function parseShape<T>(name: keyof typeof defs, value: unknown, what: string): T
 const chars = (text: string): string[] => Array.from(text);
 const contextBefore = (text: string, start: number): string => chars(text.slice(0, start)).slice(-limits.contextChars).join('');
 const contextAfter = (text: string, end: number): string => chars(text.slice(end)).slice(0, limits.contextChars).join('');
-const hashText = (text: string): string => sha256(text.normalize('NFC'));
+export const hashText = (text: string): string => sha256(text.normalize('NFC'));
 const slashes = (path: string): string => path.replace(/\\/g, '/').normalize('NFC');
 
 function hitsOf(text: string, quote: string): number[] {
@@ -102,8 +102,8 @@ function fold(text: string): { text: string; at: number[] } {
   return { text: out, at };
 }
 type Found = { start: number; end: number; quote: string; occurrence: number };
-type Refusal = { code: string; message: string };
-const isRefusal = (value: object): value is Refusal => 'code' in value;
+export type Refusal = { code: string; message: string };
+export const isRefusal = (value: object): value is Refusal => 'code' in value;
 
 /** The quote in the paragraph. A model drops direction marks and no-break spaces when it copies, so a quote that differs only in those is accepted, and what is kept is the paragraph's own text. */
 function findQuote(text: string, quote: string, occurrence: number | undefined): Found | Refusal {
@@ -174,7 +174,7 @@ export function textsOf(paragraphs: Paragraph[], others: Record<string, Paragrap
   return { own: dumpOf(paragraphs), others: new Map(Object.entries(others).map(([file, rows]) => [slashes(file), dumpOf(rows)])) };
 }
 type Located = { paragraph: Paragraph; found: Found };
-function locate(dump: Dump, place: Pick<Place, 'part' | 'p' | 'quote' | 'occurrence'>): Located | Refusal {
+export function locate(dump: Dump, place: Pick<Place, 'part' | 'p' | 'quote' | 'occurrence'>): Located | Refusal {
   const paragraph = dump.get(placeKey(place.part, place.p));
   if (!paragraph) return { code: 'no-paragraph', message: `there is no paragraph ${place.p} in ${place.part}` };
   const found = findQuote(paragraph.text, place.quote, place.occurrence);
@@ -477,7 +477,8 @@ export function withStoreLock<T>(folder: string, work: () => T): T {
 
 // ---------------------------------------------------------------- what the commands do
 
-export type Store = { project: string; article: string; folder: string };
+/** `chapter` and `scope` are set for one chapter of a book in one Word file: its reviewers are recorded by chapter, and its round has a folder of its own. */
+export type Store = { project: string; article: string; folder: string; chapter?: string; scope?: string };
 export function openStore(project: string, article: string): Store { return { project, article, folder: reviewFolder(project, article) }; }
 export const loadState = (store: Store): ReviewState => computeState(readEvents(store.folder).events);
 type Now = { state: ReviewState; events: ReviewEvent[]; /** the state once these happened too */ after: (bodies: EventBody[]) => ReviewState };
@@ -637,6 +638,11 @@ export function proposedParagraphs(edits: Edit[], texts: Texts): Paragraph[] {
     const text = spans.filter((span) => span.place === place).sort((a, b) => b.start - a.start).reduce((now, span) => now.slice(0, span.start) + span.replacement + now.slice(span.end), paragraph.text);
     return { ...paragraph, text };
   });
+}
+
+/** Every change the plugin ever offered in this article, by a reviewer or by revise, whatever became of it. */
+export function changesOffered(store: Store): Pick<Edit, 'quote' | 'replacement'>[] {
+  return readEvents(store.folder).events.flatMap((event) => event.type === 'added' ? ownEdit(event.comment) : event.type === 'responded' ? event.outcomes.flatMap((outcome) => outcome.edits ?? []) : []);
 }
 
 export function fileRef(store: Store, path: string): FileRef {

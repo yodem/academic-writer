@@ -381,8 +381,8 @@ Return only JSON of this shape: {"verdicts":[{"n":number,"reason":string,"verdic
 
 /** `shown` is what the reviewer reads: the targets, the block quotations between them and the neighbours. */
 type Section = { targets: Paragraph[]; shown: Paragraph[] };
-/** Runs of whole paragraphs of about `sectionWords` words, each with its neighbours. */
-export function sectionsOf(paragraphs: Paragraph[]): Section[] {
+/** Runs of whole paragraphs of about `sectionWords` words (longer ones for a book), each with its neighbours. */
+export function sectionsOf(paragraphs: Paragraph[], sectionWords: number = settings.sectionWords): Section[] {
   const skip = notProse(paragraphs);
   const filled = paragraphs.filter((item) => item.text.trim());
   const groups: Paragraph[][] = [];
@@ -390,7 +390,7 @@ export function sectionsOf(paragraphs: Paragraph[]): Section[] {
   for (const item of filled) {
     if (skip.has(keyOf(item.part, item.p))) continue;
     const size = item.text.split(/\s+/u).length;
-    if (!groups.length || words + size > settings.sectionWords) { groups.push([]); words = 0; }
+    if (!groups.length || words + size > sectionWords) { groups.push([]); words = 0; }
     groups.at(-1)!.push(item);
     words += size;
   }
@@ -406,18 +406,18 @@ function articleBlock({ targets, shown }: Section): string {
   return `<article>\n${asData(shown.map((item) => ({ p: item.p, part: item.part, heading: item.heading, text: item.text, ...(item.notes?.length ? { notes: item.notes } : {}), ...(own.has(item) ? {} : { context: true }) })))}\n</article>`;
 }
 
-export type LaneOptions = { lane: Lane; paragraphs: Paragraph[]; runId: string };
+export type LaneOptions = { lane: Lane; paragraphs: Paragraph[]; runId: string; sectionWords?: number };
 export type LaneResult = { comments: NewComment[]; doubts: Doubt[]; refused: Record<string, number>; /** What the dollar limit left undone. */ incomplete?: string };
 
 const runFile = (runId: string, name: string): string => join(projectDir(), '.academic-helper', 'runs', runId, name);
 
 /** One reviewer on Gemini, then the second reader over what it found. The dollar limit counts every reviewer of the run together. */
-export async function runLane({ lane, paragraphs, runId }: LaneOptions): Promise<LaneResult> {
+export async function runLane({ lane, paragraphs, runId, sectionWords }: LaneOptions): Promise<LaneResult> {
   const step = `review.${lane}` as StepId;
   const budget = new Budget(runId, budgetFor('review'));
   const whole = WHOLE_ARTICLE.includes(lane);
   const filled = paragraphs.filter((item) => item.text.trim());
-  const sections: Section[] = !whole ? sectionsOf(paragraphs) : filled.length ? [{ targets: filled, shown: filled }] : [];
+  const sections: Section[] = !whole ? sectionsOf(paragraphs, sectionWords) : filled.length ? [{ targets: filled, shown: filled }] : [];
   if (!sections.length) return { comments: [], doubts: [], refused: {} };
 
   // Answers already paid for stay on disk until the lane is complete, so running it again does not pay twice.

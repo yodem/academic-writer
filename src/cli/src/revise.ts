@@ -2,7 +2,7 @@
 // prepare | check | audit | build are the mechanical half of `/academic-writer:write revise`: they read the Word file and the
 // store, write what the responder and the auditor read, check their answers and write the next Word file. The phase only starts
 // the agents and asks the author. classify | apply route what the author said about their style, terms or the plugin.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { callGemini } from './gemini.ts';
@@ -13,6 +13,7 @@ import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
 import { checkPlan, fileRef, loadState, nextReviewFile, openStore, pending, recordRevision, returnTo, shapeProblems, splitName, textsOf, toAudit, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
 import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, parseAnswer, python, quotedIn, readText, refuseOpen, sourcesFile, sync, writeJson, writeText } from './review-run.ts';
+import { around, chaptersIn, type ChapterRows } from './book-chapters.ts';
 import type { Paragraph } from './review.ts';
 
 export type ReviseCategory = 'text_edit' | 'argument' | 'voice_signal' | 'plugin_defect';
@@ -121,6 +122,9 @@ type Revision = {
   passed: string[]; unchecked: string[];
   /** What the author left out at the last build, and how many times paragraphs were sent to the auditor. */
   leftOut: string[]; auditRound: number;
+  /** The comments whose answers are awaited, and where those answers go; `settled` are the outcomes of the group before them, and `later` the
+   * comments on two chapters of a book, which are asked about after all the others. */
+  asking: string[]; answers: string[]; later: string[]; settled: Outcome[]; book: boolean;
   done?: { word: string; counts: Record<string, number>; message: string };
 };
 
@@ -174,6 +178,58 @@ const responderPrompt = (dump: string, comments: string, rules: string, rejectio
   `The article: ${dump}`, `The open comments: ${comments}`, ...(existsSync(rules) ? [`The author's voice rules: ${rules}`] : []), ...(existsSync(rejections) ? [`Earlier rejections: ${rejections}`] : []),
 ].join('\n');
 const paths = (store: Store): { comments: string; rules: string; rejections: string } => ({ comments: join(folderOf(store), 'comments.json'), rules: join(folderOf(store), 'voice-rules.md'), rejections: join(folderOf(store), 'rejections.json') });
+/** One more group of comments for a responder, with files of its own. */
+function responderFor(store: Store, name: string, dump: string, list: StoredComment[]): Who {
+  const { rules, rejections } = paths(store);
+  const comments = join(folderOf(store), `comments-${name}.json`);
+  writeJson(comments, list.map(forResponder));
+  return { agent: 'academic-writer:comment-responder', prompt: responderPrompt(dump, comments, rules, rejections), answer: answerFile(store, `responder-${name}`) };
+}
+/** The comments of a book in the order they are answered: each chapter by itself, then those that speak of two chapters or stand outside every chapter. */
+function inChapters(asked: StoredComment[], chapters: ChapterRows[]): { groups: { rows: Paragraph[]; list: StoredComment[] }[]; last: StoredComment[] } {
+  const holds = (chapter: ChapterRows, place: { part: string; p: number | null; file?: string }): boolean => place.file === undefined && chapter.rows.some((row) => row.part === place.part && row.p === place.p);
+  const groups = chapters.map((chapter) => ({ rows: chapter.rows, list: asked.filter((c) => holds(chapter, c) && (!c.secondQuote || holds(chapter, c.secondQuote))) })).filter((group) => group.list.length);
+  const placed = new Set(groups.flatMap((group) => group.list));
+  return { groups, last: asked.filter((c) => !placed.has(c)) };
+}
+/** The other chapter as it stands now: the file the comment names, or, when the author renamed the chapter files since, the one beside it that holds the words. */
+function otherChapter(store: Store, file: string, quotes: string[]): Paragraph[] | undefined {
+  const folder = dirname(file);
+  const stems = [...new Set([splitName(file).stem, ...(existsSync(folder) ? readdirSync(folder) : []).filter((name) => /^[^~.].*\.docx$/iu.test(name)).map((name) => splitName(name).stem)])];
+  let named: Paragraph[] | undefined;
+  for (const stem of stems) {
+    const word = [loadState(openStore(store.project, join(folder, `${stem}.docx`))).file?.path, join(folder, `${stem}.docx`)].flatMap((path) => path === undefined ? [] : [resolve(store.project, path)]).find((path) => existsSync(path));
+    if (!word) continue;
+    const rows = dumpArticle(word);
+    if (quotes.every((quote) => rows.some((row) => row.text.includes(quote)))) return rows;
+    if (stem === splitName(file).stem) named = rows;
+  }
+  return named;
+}
+/** The responder for remarks on two chapters: it sees both places, and the edits made for the other comments, which it must not touch. */
+function lastResponder(store: Store, revision: Revision, state: ReviewState, paragraphs: Paragraph[], whole: boolean): Who {
+  const list = revision.later.flatMap((id) => state.comments.get(id) ?? []);
+  const dump = join(folderOf(store), 'two-chapters.jsonl');
+  writeText(dump, dumpLines(whole ? paragraphs : around(paragraphs, list.flatMap((c) => [c, ...(c.secondQuote && c.secondQuote.file === undefined ? [c.secondQuote] : [])]))));
+  const who = responderFor(store, 'last', dump, list);
+  const lines = ['The article is one or more chapters of a book. Some of these comments speak of two chapters: look at both places before you answer.'];
+  if (!whole) lines.push('The article file holds the headings of the book and the passages around the places, not every chapter whole.');
+  [...new Set(list.flatMap((c) => c.secondQuote?.file ?? []))].forEach((file, i) => {
+    const other = otherChapter(store, resolve(store.project, file), list.flatMap((c) => c.secondQuote?.file === file ? [c.secondQuote.quote] : []));
+    if (!other) return;
+    const text = join(folderOf(store), `other-${i + 1}.jsonl`);
+    writeText(text, dumpLines(other));
+    lines.push(`The other chapter, where secondQuote.file is ${file}: ${text}`);
+  });
+  if (lines.some((line) => line.startsWith('The other chapter'))) lines.push('Edits can be made only in the article file. When the other chapter is the one to change, ask the author, with the exact words to change there.');
+  if (revision.settled.some((outcome) => outcome.edits?.length)) {
+    const stay = join(folderOf(store), 'edits-that-stay.json');
+    writeJson(stay, revision.settled.flatMap((outcome) => outcome.edits ?? []).map(({ part, p, quote, replacement }) => ({ part, p, quote, replacement })));
+    lines.push(`The edits of the other comments, which stay and must not be overlapped: ${stay}`);
+  }
+  Object.assign(revision, { asking: revision.later, later: [], answers: [who.answer] });
+  return { ...who, prompt: `${who.prompt}\n${lines.join('\n')}` };
+}
 const LANGUAGE = ['hebrew', 'grammar', 'proofread', 'editor'];
 const said = (c: StoredComment): boolean => c.reviewer === 'author' || c.replies.some((reply) => !reply.own);
 
@@ -203,7 +259,9 @@ export function prepareRevision(store: Store, options: { run?: string; take?: 'c
   if (state.rejected.length) writeJson(rejections, state.rejected.map(({ part, p, quote, replacement }) => ({ part, p, quote, replacement })));
   const revision: Revision = {
     v: 1, run, word: shown(store, word), sha256: read.sha256, dump, asked: asked.map((c) => c.id), atLimit: atLimit.map((c) => c.id), outcomes: [], problems: [], checked: !asked.length, audits: [], audited: false, passed: [], unchecked: [], leftOut: [], auditRound: 0,
+    asking: asked.map((c) => c.id), answers: [answerFile(store, 'responder')], later: [], settled: [], book: false,
   };
+  const responders = asked.length ? chapterResponders(store, revision, state, asked, paragraphs) : undefined;
   save(store, revision);
   if (!asked.length) emit(run, 'revise', 'step_end', { step: 'read' }, store.project);
 
@@ -227,8 +285,34 @@ export function prepareRevision(store: Store, options: { run?: string; take?: 'c
     afterTheLastRound: atLimit.length, lostTheirPlace: [...state.comments.values()].filter((c) => c.status === 'orphaned').length,
     onlyInTheReport: pending(state).length - open.length, warnings,
     ...(words.length ? { authorSaid: wordsFile } : {}),
-    responder: asked.length ? { agent: 'academic-writer:comment-responder', prompt: responderPrompt(dump, comments, rules, rejections), answer: answerFile(store, 'responder') } : null,
+    ...(responders && responders.length > 1 ? { responders } : {}),
+    responder: responders ? responders.length > 1 ? null : responders[0] : asked.length ? { agent: 'academic-writer:comment-responder', prompt: responderPrompt(dump, comments, rules, rejections), answer: answerFile(store, 'responder') } : null,
   };
+}
+
+/** For a book: one responder for each chapter that has open comments, or, when only remarks on two chapters are open, the one for those. Undefined for an article. */
+function chapterResponders(store: Store, revision: Revision, state: ReviewState, asked: StoredComment[], paragraphs: Paragraph[]): Who[] | undefined {
+  const chapters = chaptersIn(store, paragraphs);
+  if (!chapters && !asked.some((c) => c.secondQuote?.file !== undefined)) return undefined;
+  const { groups, last } = chapters ? inChapters(asked, chapters)
+    : { groups: [{ rows: paragraphs, list: asked.filter((c) => c.secondQuote?.file === undefined) }].filter((group) => group.list.length), last: asked.filter((c) => c.secondQuote?.file !== undefined) };
+  Object.assign(revision, { book: chapters !== undefined, later: last.map((c) => c.id) });
+  if (!groups.length) return [lastResponder(store, revision, state, paragraphs, !chapters)];
+  const responders = groups.map(({ rows, list }, i) => {
+    const name = String(i + 1).padStart(2, '0');
+    const dump = join(folderOf(store), `chapter-${name}.jsonl`);
+    writeText(dump, dumpLines(rows));
+    return responderFor(store, name, dump, list);
+  });
+  Object.assign(revision, { asking: groups.flatMap((group) => group.list.map((c) => c.id)), answers: responders.map((who) => who.answer) });
+  return responders;
+}
+/** The answers of several responders as one; undefined when none can be read. */
+function answersOf(files: string[]): unknown {
+  const read = files.map((path) => existsSync(path) ? parseAnswer(readText(path)) : undefined);
+  if (read.length === 1) return read[0];
+  const lists = read.flatMap((answer) => isRecord(answer) && Array.isArray(answer.outcomes) ? [answer.outcomes as unknown[]] : []);
+  return lists.length ? { outcomes: lists.flat() } : undefined;
 }
 
 // ---------------------------------------------------------------- check: the responder's answer
@@ -250,21 +334,27 @@ export function checkAnswer(store: Store, options: { retry?: boolean } = {}): ob
   const paragraphs = dumpFile(revision.dump);
   const texts = textsOf(paragraphs);
   const state = loadState(store);
-  const path = answerFile(store, options.retry ? 'responder.retry' : 'responder');
-  const answer = existsSync(path) ? parseAnswer(readText(path)) : undefined;
+  const retryAnswer = revision.answers[0]!.replace(/\.txt$/u, '.retry.txt');
+  const answer = answersOf(options.retry ? [retryAnswer] : revision.answers);
   if (!options.retry) {
-    const { good, bad } = checkPlan(state, answer, revision.asked, texts);
-    Object.assign(revision, { outcomes: good, problems: bad });
+    const { good, bad } = checkPlan(state, answer, revision.asking, texts, revision.settled);
+    Object.assign(revision, { outcomes: [...revision.settled, ...good], problems: bad });
     if (bad.length) {
       const again = join(folderOf(store), 'comments-retry.json'); const problems = join(folderOf(store), 'problems.json');
       const ids = new Set(bad.map((item) => item.id));
       writeJson(again, [...state.comments.values()].filter((c) => ids.has(c.id)).map(forResponder));
-      writeJson(problems, { problems: bad, editsThatStay: good.flatMap((outcome) => outcome.edits ?? []).map(({ part, p, quote, replacement }) => ({ part, p, quote, replacement })) });
+      writeJson(problems, { problems: bad, editsThatStay: revision.outcomes.flatMap((outcome) => outcome.edits ?? []).map(({ part, p, quote, replacement }) => ({ part, p, quote, replacement })) });
       save(store, revision);
       const { rules, rejections } = paths(store);
+      let dump = revision.dump;
+      if (revision.book) {
+        // a whole book is too long to read again for a few comments
+        dump = join(folderOf(store), 'passages-retry.jsonl');
+        writeText(dump, dumpLines(around(paragraphs, bad.flatMap(({ id }) => { const c = state.comments.get(id); return c ? [c, ...(c.secondQuote && c.secondQuote.file === undefined ? [c.secondQuote] : [])] : []; }))));
+      }
       return { ready: false, usable: good.length, retry: {
-        agent: 'academic-writer:comment-responder', answer: answerFile(store, 'responder.retry'),
-        prompt: `${responderPrompt(revision.dump, again, rules, rejections)}\nYour earlier answer for these comments could not be used. What was wrong with each, and the edits of the other comments that stay and must not be overlapped, are in: ${problems}\nGive one new outcome for every comment in the comments file, in the same format.`,
+        agent: 'academic-writer:comment-responder', answer: retryAnswer,
+        prompt: `${responderPrompt(dump, again, rules, rejections)}\nYour earlier answer for these comments could not be used. What was wrong with each, and the edits of the other comments that stay and must not be overlapped, are in: ${problems}\nGive one new outcome for every comment in the comments file, in the same format.`,
       } };
     }
   } else {
@@ -274,6 +364,12 @@ export function checkAnswer(store: Store, options: { retry?: boolean } = {}): ob
     const why = new Map(revision.problems.map((item) => [item.id, item.code]));
     const questions = bad.map(({ id, code }) => question(id, (PLAIN[code === 'no-answer' ? why.get(id) ?? code : code] ?? PLAIN.other)[hebrew ? 0 : 1]));
     revision.outcomes.push(...good, ...questions);
+  }
+  if (revision.later.length) {
+    revision.settled = revision.outcomes;
+    const responder = lastResponder(store, revision, state, paragraphs, !revision.book);
+    save(store, revision);
+    return { ready: false, usable: revision.settled.length, responder, why: 'The comments that speak of two chapters are answered last. Start this agent, save its answer, and run "aw revise check" again.' };
   }
   revision.checked = true;
   prepareAudit(store, revision, revision.outcomes, paragraphs, texts);

@@ -18,6 +18,7 @@ import { runLibraryCli } from './library/cli.ts';
 import { runCommentsCli } from './comments.ts';
 import { runReviewCli } from './review.ts';
 import { RUN_COMMANDS, runReviewRunCli } from './review-run.ts';
+import { runBookCli } from './book.ts';
 import { activityShow, runActivityCli } from './activity.ts';
 
 const args = setPathArguments(process.argv.slice(2));
@@ -167,9 +168,11 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
   process.exitCode = runCommentsCli(args.slice(1));
 } else if (command === 'review') {
   process.exitCode = await (RUN_COMMANDS.includes(args[1] ?? '') ? runReviewRunCli(args.slice(1)) : runReviewCli(args.slice(1)));
+} else if (command === 'book') {
+  process.exitCode = await runBookCli(args.slice(1));
 } else if (command === 'library') {
   process.exitCode = await runLibraryCli(args.slice(1));
 } else {
-  process.stderr.write('ERROR: expected aw models check, aw ledger show <runId>, aw evidence build, aw comments <add|list|respond|mark|import|status>, aw revise <prepare|check|audit|build|classify|apply>, aw review <prepare|collect|gemini|checker|build|checks|--lane ...>, aw suggest <finish|audit|text|compare>, or aw library <status|index|backfill|install|eval|...>\n');
+  process.stderr.write('ERROR: expected aw models check, aw ledger show <runId>, aw evidence build, aw comments <add|list|respond|mark|import|status>, aw revise <prepare|check|audit|build|classify|apply>, aw review <prepare|collect|gemini|checker|build|checks|--lane ...>, aw book <prepare|confirm|next|gemini|collect|checker>, aw suggest <finish|audit|text|compare>, or aw library <status|index|backfill|install|eval|...>\n');
   process.exitCode = 2;
 }

@@ -8,7 +8,7 @@
     "v": {"const": 1},
     "ts": {"type": "string", "minLength": 20},
     "run": {"type": "string", "minLength": 1},
-    "flow": {"enum": ["write", "edit", "edit-section", "proofread", "revise", "review"]},
+    "flow": {"enum": ["write", "edit", "edit-section", "proofread", "revise", "review", "book"]},
     "kind": {"enum": ["run_start", "run_end", "step_start", "step_end", "unit_drafted", "audit_verdict", "redraft", "gate", "file_written", "subagent_start", "subagent_stop"]},
     "step": {"type": "string", "minLength": 1},
     "unit": {"type": "string", "minLength": 1},
