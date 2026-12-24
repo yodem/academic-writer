@@ -5,8 +5,8 @@
 // and never to activity events, and never printed except where the author asked for them (the scorecard).
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { emit, startRunOnce } from './activity.ts';
 import { addComments, checkComment, importRead, knownForRead, loadState, markApplied, markReviewer, markVerdicts, nextReviewFile, openStore, readEvents as readStoreEvents, shapeProblems, splitName, textsOf, wasRejected, type AddResult, type ApplyResult, type NewComment, type ReadResult, type ReviewState, type Reviewer, type Store, type StoredComment, type Texts } from './comments.ts';
@@ -50,10 +50,31 @@ export type Round = {
 
 const fail = (reason: string): Error => new Error(`ERROR review: ${reason}`);
 export const readText = (path: string): string => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
-export const writeJson = (path: string, value: unknown): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8'); };
-export const writeText = (path: string, text: string): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text, 'utf8'); };
+/** Where a path really leads: links followed, for the part of it that exists. Undefined when it goes through a link to nothing. */
+function realPath(path: string): string | undefined {
+  try { return realpathSync(path); } catch {
+    if (lstatSync(path, { throwIfNoEntry: false })) return undefined;
+    const above = dirname(path);
+    const real = above === path ? above : realPath(above);
+    return real === undefined ? undefined : join(real, basename(path));
+  }
+}
+/** The path itself, once it is certain that it lies in one article's review folder. Everything that is written or deleted here passes through this, so neither
+ * a bad name in a saved file nor a link can lead it anywhere else. */
+export function inReview(path: string): string {
+  const full = resolve(path);
+  const parts = /^(.*)([\\/]\.academic-helper[\\/]reviews[\\/][^\\/]+)(?:[\\/]|$)/su.exec(full);
+  const project = parts && realPath(parts[1] || '/');
+  const folder = project && join(project, parts[2]!);
+  const real = realPath(full);
+  if (!folder || !real || (real !== folder && !real.startsWith(folder + sep))) throw fail(`${path} is not inside the review folder of an article, or a link there leads outside, so nothing was written or deleted`);
+  return full;
+}
+export const writeText = (path: string, text: string): void => { const file = inReview(path); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text, 'utf8'); };
+export const writeJson = (path: string, value: unknown): void => writeText(path, `${JSON.stringify(value, null, 2)}\n`);
+export const remove = (path: string): void => rmSync(inReview(path), { recursive: true, force: true });
 /** Where a round keeps its files. The chapters of a book in one Word file share the store and have a folder each. */
-export const roundFolder = (store: Store): string => store.scope ? join(store.folder, 'rounds', store.scope) : join(store.folder, 'round');
+export const roundFolder = (store: Store): string => inReview(store.scope ? join(store.folder, 'rounds', store.scope) : join(store.folder, 'round'));
 const roundFile = (store: Store): string => join(roundFolder(store), 'round.json');
 const flowOf = (round: Round): 'review' | 'book' => round.book ? 'book' : 'review';
 /** Every round this store has, so that a build knows each comment that nobody judged and who wrote it. */
@@ -66,7 +87,10 @@ function allRounds(store: Store): Round[] {
 export const saveRound = (store: Store, round: Round): void => writeJson(roundFile(store), round);
 export function loadRound(store: Store): Round | undefined {
   if (!existsSync(roundFile(store))) return undefined;
-  try { return JSON.parse(readText(roundFile(store))) as Round; } catch { return undefined; }
+  let round: Round;
+  try { round = JSON.parse(readText(roundFile(store))) as Round; } catch { return undefined; } // cut off while it was written
+  // the id becomes the name of a folder
+  return RUN_ID.test(round.run) ? round : undefined;
 }
 function needRound(store: Store): Round {
   const round = loadRound(store);
@@ -107,7 +131,7 @@ export function python(script: string, args: string[]): { status: number; stdout
 
 /** The paragraphs of a Word file. Pandoc's block quotation style is named so that every guard knows it is a quotation. */
 export function dumpArticle(file: string): Paragraph[] {
-  const run = python('docx_review.py', ['dump', file]);
+  const run = python('docx_review.py', ['dump', resolve(file)]);
   if (run.status !== 0) throw fail(run.stderr.trim() || `${basename(file)} could not be read`);
   return run.stdout.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as Paragraph)
     .map((item) => item.style === 'BlockText' ? { ...item, style: 'Quote' } : item);
@@ -117,20 +141,24 @@ export const dumpLines = (paragraphs: object[]): string => paragraphs.map((item)
 export const hebrewShare = (text: string): boolean => (text.match(/[א-ת]/gu)?.length ?? 0) >= (text.match(/[A-Za-z]/gu)?.length ?? 0);
 
 /** A Word file built from Markdown: right to left for Hebrew, footnotes and straight quotation marks kept, never over a file. */
-function fromMarkdown(markdown: string, out: string): void {
+function fromMarkdown(markdown: string, out: string): { warning?: string } {
   const temp = join(dirname(out), `.aw-${randomBytes(6).toString('hex')}.docx`);
   const rtl = hebrewShare(readText(markdown)) ? ['-M', 'dir=rtl', '-M', 'lang=he'] : [];
-  const result = spawnSync('pandoc', [basename(markdown), '-f', 'markdown-smart', '-t', 'docx', '-o', basename(temp), ...rtl], { cwd: dirname(markdown), encoding: 'utf8', windowsHide: true });
+  // whole paths, because a name that starts with "-" would be read as an option; the sandbox keeps the Markdown from pulling in other files
+  const convert = (sandbox: string[]): ReturnType<typeof spawnSync> => spawnSync('pandoc', [...sandbox, '-f', 'markdown-smart', '-t', 'docx', '-o', resolve(temp), ...rtl, resolve(markdown)], { cwd: dirname(markdown), encoding: 'utf8', windowsHide: true });
+  let result = convert(['--sandbox']);
+  if (result.status !== 0 && /option.*--sandbox/iu.test(String(result.stderr))) result = convert([]); // before pandoc 2.15
   try {
     if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOENT') throw fail('pandoc is not installed. It is a free converter, needed to make the Word file from Markdown (https://pandoc.org/installing.html). Or give the Word file itself.');
-    if (result.error || result.status !== 0) throw fail(`pandoc could not make the Word file: ${(result.error?.message ?? result.stderr).trim()}`);
+    if (result.error || result.status !== 0) throw fail(`pandoc could not make the Word file: ${(result.error?.message ?? String(result.stderr)).trim()}`);
     if (existsSync(out)) throw fail(`there is already a file named ${basename(out)}`);
     renameSync(temp, out);
+    return /Could not fetch resource/u.test(String(result.stderr)) ? { warning: `The pictures of ${basename(markdown)} are not in the Word file that was made from it. Put them in by hand in Word.` } : {};
   } finally { rmSync(temp, { force: true }); }
 }
 
 /** The article's current Word file: the one the review recorded, else the Word file itself, else one made from the Markdown. */
-export function currentWord(store: Store): { path: string; created: boolean } {
+export function currentWord(store: Store): { path: string; created: boolean; warning?: string } {
   const article = resolve(store.project, store.article);
   const recorded = loadState(store).file;
   if (recorded) {
@@ -147,8 +175,7 @@ export function currentWord(store: Store): { path: string; created: boolean } {
   const beside = join(dirname(article), `${splitName(article).stem}.docx`);
   if (existsSync(beside)) return { path: beside, created: false };
   if (!existsSync(article)) throw fail(`there is no file ${store.article}`);
-  fromMarkdown(article, beside);
-  return { path: beside, created: true };
+  return { path: beside, created: true, ...fromMarkdown(article, beside) };
 }
 
 /** Brings the store up to date with the Word file: what the author did there, and where every comment sits now. */
@@ -209,6 +236,7 @@ export function chooseReviewers(state: ReviewState, project: string, asked: { ro
 // ---------------------------------------------------------------- prepare
 
 const pad = (n: number): string => String(n).padStart(2, '0');
+export const RUN_ID = /^review-\d{8}-\d{6}-[0-9a-f]{4}$/u;
 export const newRun = (): string => `review-${new Date().toISOString().replace(/[-:]/gu, '').replace('T', '-').slice(0, 15)}-${randomBytes(2).toString('hex')}`;
 
 /** The paragraphs with a claim to check: body prose that is not a heading, the title, a quotation or the bibliography. */
@@ -265,10 +293,10 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
   const state = loadState(store);
   const choice = book?.choice ?? chooseReviewers(state, store.project, asked);
   const shown = relative(store.project, word.path).replace(/\\/gu, '/');
-  const plan: ReviewPlan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [], gemini: [], notRun: choice.notRun, checks: 0, more: '', ...(read.warnings?.length ? { warnings: read.warnings } : {}) };
+  const plan: ReviewPlan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [], gemini: [], notRun: choice.notRun, checks: 0, more: '', ...(read.warnings?.length || word.warning ? { warnings: [...(word.warning ? [word.warning] : []), ...(read.warnings ?? [])] } : {}) };
   if (!choice.members.length) return plan;
 
-  rmSync(folder, { recursive: true, force: true });
+  remove(folder);
   const run = book ? book.run : asked.geminiOnly && before?.geminiOnly && Object.entries(before.reviewers).some(([member]) => !finished(state, member as Member)) ? before.run : newRun();
   plan.run = run;
   const dump = join(folder, 'article.jsonl');
@@ -537,7 +565,7 @@ export function checkerInput(store: Store): CheckerPlan {
   if (!comments.length) return { needed: false };
   const file = join(roundFolder(store), 'checker-comments.json');
   writeJson(file, comments.map((c) => forChecker(c)));
-  rmSync(checkerAnswer(store), { force: true });
+  remove(checkerAnswer(store));
   emit(round.run, flowOf(round), 'step_start', { step: 'check' }, store.project);
   return { needed: true, comments: comments.length, agent: 'academic-writer:comment-checker', prompt: `The article: ${round.dump}\nThe comments: ${file}`, answer: checkerAnswer(store) };
 }

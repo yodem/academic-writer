@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { bookAt, look, onlyOurs, type BookAt } from '../src/book-chapters.ts';
@@ -12,7 +12,7 @@ import { loadState, openStore, type StoredComment } from '../src/comments.ts';
 import { __setTransport } from '../src/gemini.ts';
 import { AwError } from '../src/ledger.ts';
 import { setPathArguments } from '../src/paths.ts';
-import { dumpArticle } from '../src/review-run.ts';
+import { dumpArticle, inReview } from '../src/review-run.ts';
 import { prepareRevision, checkAnswer, auditAnswer, buildRevision } from '../src/revise.ts';
 import type { Paragraph } from '../src/review.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
@@ -313,7 +313,9 @@ test('notes with a quote that is not in the chapter are asked for once more, and
   assert.match(readFileSync(/listed in: (.+)/u.exec(got.retry[0]!.prompt)![1]!, 'utf8'), /מילים שאינן בפרק/u);
   save(got.retry[0]!.answer, wrong);
   collectStep(b.at, { retry: true });
-  const compare = next(b);
+  assert.equal(next(b).step, 'compare');
+  const compare = next(b); // stopped before the reviewer answered: it is asked again
+  assert.equal(compare.step, 'compare');
   const { chapters } = told(compare);
   assert.deepEqual(chapters.map((chapter) => chapter.notes['questions']), [[], [], []]);
   assert.equal(chapters[0]!.notes['claims']!.length, 1);
@@ -322,6 +324,73 @@ test('notes with a quote that is not in the chapter are asked for once more, and
   assert.equal((collectStep(b.at, {}) as { retry: Agent[] }).retry.length, 1);
   assert.match(next(b).message!, /not compared yet/u);
   assert.equal(list(b).estimate.comparison, 2);
+});
+
+test('a chapter file whose name looks like an option is converted, never read as one', { skip }, () => {
+  const b = book('folder');
+  writeFileSync(join(b.root, 'book', '-o x.md'), '# אפשרויות\n\nטקסט עם הערה.[^1]\n\n[^1]: ראו שם, עמ\' 9.\n', 'utf8');
+  writeFileSync(join(b.root, 'book', '--version.md'), '# גרסאות\n\nטקסט.\n', 'utf8');
+  const listed = list(b);
+  const odd = listed.chapters.find((chapter) => chapter.title === 'אפשרויות')!;
+  assert.equal(odd.word, 'book/-o x.docx');
+  assert.match(xml(join(b.root, odd.word), 'word/footnotes.xml'), /ראו שם/u);
+  assert.equal(listed.chapters.find((chapter) => chapter.title === 'גרסאות')!.word, 'book/--version.docx');
+  assert.ok(!existsSync(join(b.root, 'book', 'x.docx')) && !existsSync(join(b.root, 'book', ' x.md')));
+});
+
+test('a picture the sandbox keeps out of the Word file is told to the author', { skip }, () => {
+  const b = book('folder');
+  writeFileSync(join(b.root, 'secret.png'), 'x');
+  writeFileSync(join(b.root, 'book', '3-תמונה.md'), '# תמונה\n\nטקסט ![איור](../secret.png)\n', 'utf8');
+  const chapter = list(b).chapters.find((one) => one.title === 'תמונה') as { warning?: string };
+  assert.match(chapter.warning!, /pictures of 3-תמונה\.md/u);
+});
+
+test('a record of the book that is not ours is refused, and nothing outside the review folder is touched', { skip }, () => {
+  const b = book('file'); list(b); start(b); next(b);
+  const file = join(b.at.dir, 'book.json'); const good = readFileSync(file, 'utf8');
+  const outside = join(b.root, 'mine'); mkdirSync(outside); writeFileSync(join(outside, 'keep.txt'), 'שלי');
+  type Raw = { chapters: Record<string, unknown>[]; run: Record<string, unknown> };
+  const changes: ((raw: Raw) => void)[] = [
+    (raw) => { raw.chapters[0]!['id'] = '../../../mine'; }, (raw) => { raw.chapters[0]!['id'] = 'ch-12345678/..'; }, (raw) => { raw.chapters[1]!['hash'] = '../../../../mine/keep'; },
+    (raw) => { raw.chapters[0]!['read'] = { logic: '/etc/passwd' }; }, (raw) => { raw.chapters[0]!['notes'] = { made: '..', seen: '..' }; }, (raw) => { raw.chapters[0]!['stem'] = '../mine/keep'; },
+    (raw) => { raw.chapters[1]!['id'] = raw.chapters[0]!['id']; }, (raw) => { raw.run['id'] = '../../mine'; }, (raw) => { raw.run['tried'] = ['../x']; }, (raw) => { raw.run['toBuild'] = ['mine']; },
+    (raw) => { raw.run['current'] = { step: 'notes', ids: ['../x'], collected: false, checks: 0 }; },
+  ];
+  for (const change of changes) {
+    const raw = JSON.parse(good) as Raw; change(raw); writeFileSync(file, JSON.stringify(raw), 'utf8');
+    for (const command of [() => list(b), () => start(b), () => next(b)]) assert.throws(command, /damaged or was changed by hand/u, change.toString());
+  }
+  writeFileSync(file, good.slice(0, 40), 'utf8');
+  assert.throws(() => next(b), /damaged/u);
+  writeFileSync(file, good, 'utf8');
+  assert.equal(next(b).step, 'chapter', 'our own record is accepted');
+  assert.deepEqual(readdirSync(outside), ['keep.txt']);
+});
+
+test('a link that leads out of the review folder is refused before anything is deleted or written', { skip: skip || (process.platform === 'win32' && 'links need rights on Windows') }, () => {
+  const b = book('file'); list(b);
+  const outside = join(b.root, 'mine'); mkdirSync(outside); writeFileSync(join(outside, 'keep.txt'), 'שלי');
+  // the folder of every chapter's round, then the notes, then the whole review folder
+  start(b);
+  symlinkSync(outside, join(b.at.folder, 'rounds'));
+  assert.throws(() => next(b), /leads outside/u);
+  rmSync(join(b.at.folder, 'rounds'));
+  for (let i = 0; i < 3; i += 1) { answerReviewers(next(b)); collectStep(b.at, {}); judge(b); }
+  symlinkSync(outside, join(b.at.dir, 'notes'));
+  assert.throws(() => next(b), /leads outside/u);
+  assert.deepEqual(readdirSync(outside), ['keep.txt']);
+
+  const reviews = join(b.root, '.academic-helper', 'reviews', 'x-1');
+  assert.equal(inReview(join(reviews, 'round', 'a.json')), join(reviews, 'round', 'a.json'));
+  for (const path of [join(reviews, '..', '..', 'profile.md'), join(b.root, 'mine'), join(reviews, '..')]) assert.throws(() => inReview(path), /not inside the review folder/u, path);
+  symlinkSync(join(b.root, 'nowhere'), join(b.root, '.academic-helper', 'reviews', 'x-2'));
+  assert.throws(() => inReview(join(b.root, '.academic-helper', 'reviews', 'x-2', 'a.json')), /leads outside/u);
+
+  const elsewhere = mkdtempSync(join(tmpdir(), 'aw-elsewhere-')); writeFileSync(join(elsewhere, 'a.md'), ONE);
+  assert.throws(() => bookAt(b.root, elsewhere), /inside the project folder/u);
+  symlinkSync(elsewhere, join(b.root, 'linked'));
+  assert.throws(() => bookAt(b.root, 'linked'), /inside the project folder/u);
 });
 
 test('Gemini reads a whole book under one dollar limit, stops at it, and says how to go on', { skip }, async () => {

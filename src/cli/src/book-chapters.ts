@@ -3,11 +3,11 @@
 // and notes. What was saved about the book is in `book/book.json`, in the review folder of the file or of the folder.
 // Chapter texts and titles are the author's data: they stay in that folder and never go to activity events.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from 'node:fs';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { changesOffered, hashText, loadState, markFile, openStore, reviewFolder, splitName, type Store } from './comments.ts';
-import { currentWord, dumpArticle, dumpFile, dumpLines, hebrewShare, readText, refuseOpen, writeJson, writeText, type RoundName } from './review-run.ts';
+import { LANGUAGE, RUN_ID, SUBSTANCE, currentWord, dumpArticle, dumpFile, dumpLines, hebrewShare, inReview, readText, refuseOpen, writeJson, writeText, type RoundName } from './review-run.ts';
 import type { Paragraph } from './review.ts';
 
 const settings = thresholds.review;
@@ -27,20 +27,65 @@ export type Book = { v: 1; level?: number; ordered: boolean; chapters: Saved[]; 
 /** Where a book is: `folder` its review folder, `dir` the place for what belongs to the whole book. */
 export type BookAt = { project: string; path: string; kind: 'file' | 'folder'; folder: string; dir: string };
 /** A chapter as it stands now. `rows` are its paragraphs that hold text, its notes last; `all` is the whole Word file. */
-export type Chapter = Saved & { n: number; words: number; rows: Paragraph[]; all: Paragraph[]; store: Store; word: string; created: boolean };
+export type Chapter = Saved & { n: number; words: number; rows: Paragraph[]; all: Paragraph[]; store: Store; word: string; created: boolean; warning?: string };
 export type Look = { chapters: Chapter[]; /** Words before the first chapter that are not read. */ opening: number; level?: number; added: Chapter[]; gone: Saved[]; moved: boolean };
 
 export function bookAt(project: string, given: string): BookAt {
   const path = resolve(project, given);
   if (!existsSync(path)) throw fail(`there is no file or folder ${given}`);
+  const inside = relative(realpathSync(project), realpathSync(path));
+  if (inside.startsWith('..') || isAbsolute(inside)) throw fail(`the book must be inside the project folder, and ${given} is not. Copy it there and give that copy.`);
   const kind = statSync(path).isDirectory() ? 'folder' : 'file';
   if (kind === 'file' && !/\.(docx|md|markdown)$/iu.test(path)) throw fail('--book must be a Word file (.docx), a .md file, or a folder with one file for each chapter');
   const folder = kind === 'file' ? openStore(project, path).folder : reviewFolder(project, `${path}.book`);
   return { project, path, kind, folder, dir: join(folder, 'book') };
 }
 const bookFile = (dir: string): string => join(dir, 'book.json');
-export const loadBook = (dir: string): Book | undefined => existsSync(bookFile(dir)) ? JSON.parse(readText(bookFile(dir))) as Book : undefined;
-export const saveBook = (at: BookAt, book: Book): void => writeJson(bookFile(at.dir), book);
+
+const CHAPTER = /^ch-[0-9a-f]{8}$/u; const HASH = /^[0-9a-f]{64}$/u; const COMMENT = /^c-[0-9a-f]{12}$/u;
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const fits = (pattern: RegExp) => (value: unknown): value is string => typeof value === 'string' && pattern.test(value);
+const listOf = (value: unknown, one: (item: unknown) => boolean): boolean => Array.isArray(value) && value.every(one);
+const tableOf = (value: unknown, key: (name: string) => boolean, one: (item: unknown) => boolean): boolean => isRecord(value) && Object.entries(value).every(([name, item]) => key(name) && one(item));
+const isText = (value: unknown): value is string => typeof value === 'string';
+const isFlag = (value: unknown): boolean => typeof value === 'boolean';
+/** A name of a chapter file in the folder itself, so that it can lead nowhere else. */
+const isStem = (value: unknown): boolean => isText(value) && value !== '' && value !== '.' && value !== '..' && !/[\\/\0]/u.test(value);
+function isSaved(value: unknown): boolean {
+  return isRecord(value) && fits(CHAPTER)(value.id) && isText(value.title) && fits(HASH)(value.hash) && (value.stem === undefined || isStem(value.stem))
+    && tableOf(value.read, (name) => ([...SUBSTANCE, ...LANGUAGE] as string[]).includes(name), fits(HASH)) && (value.out === undefined || value.out === true)
+    && (value.notes === undefined || (isRecord(value.notes) && fits(HASH)(value.notes.made) && fits(HASH)(value.notes.seen)));
+}
+function isRun(value: unknown): boolean {
+  const known = (id: unknown): boolean => fits(CHAPTER)(id) || id === 'comparison';
+  const step = (now: unknown): boolean => isRecord(now) && ['chapter', 'notes', 'compare'].includes(String(now.step)) && listOf(now.ids, fits(CHAPTER)) && (now.ids as unknown[]).length > 0 && isFlag(now.collected) && Number.isInteger(now.checks);
+  return isRecord(value) && fits(RUN_ID)(value.id) && ['substance', 'language', 'all'].includes(String(value.round)) && isFlag(value.geminiOnly) && isFlag(value.ended) && isFlag(value.compareTried)
+    && (value.stopped === undefined || isText(value.stopped)) && (value.current === undefined || step(value.current))
+    && listOf(value.tried, fits(CHAPTER)) && listOf(value.notesTried, fits(CHAPTER)) && listOf(value.toBuild, known) && tableOf(value.scores, fits(CHAPTER), isText)
+    && tableOf(value.built, (id) => id === '' || CHAPTER.test(id), (item) => isRecord(item) && isText(item.word) && Number.isInteger(item.inWord) && isText(item.report)
+      && listOf(item.notRun, (one) => isRecord(one) && isText(one.reviewer) && isText(one.why)));
+}
+function isBook(value: unknown): value is Book {
+  return isRecord(value) && value.v === 1 && isFlag(value.ordered) && (value.level === undefined || (Number.isInteger(value.level) && Number(value.level) >= 1 && Number(value.level) <= 9))
+    && listOf(value.chapters, isSaved) && new Set((value.chapters as Saved[]).map((chapter) => chapter.id)).size === (value.chapters as Saved[]).length
+    && (value.comparison === undefined || (isRecord(value.comparison) && (value.comparison.key === '' || fits(HASH)(value.comparison.key)) && listOf(value.comparison.ids, fits(COMMENT))))
+    && (value.run === undefined || isRun(value.run));
+}
+/** What was saved about the book. Its ids and hashes become names of files, so a record that is not exactly ours is refused. */
+export function loadBook(dir: string): Book | undefined {
+  const file = bookFile(dir);
+  if (!existsSync(file)) return undefined;
+  let value: unknown;
+  try { value = JSON.parse(readText(file)); } catch { value = undefined; }
+  if (!isBook(value)) throw fail(`the record of this book is damaged or was changed by hand: ${file}. Move that file away and start again. The comments and the Word files stay as they are.`);
+  return value;
+}
+/** Written beside and then renamed, so a stop in the middle leaves the old record whole. */
+export function saveBook(at: BookAt, book: Book): void {
+  const file = bookFile(at.dir);
+  writeJson(`${file}.new`, book);
+  renameSync(`${file}.new`, inReview(file));
+}
 
 // ---------------------------------------------------------------- the text of a chapter
 
@@ -99,7 +144,7 @@ function stretch(all: Paragraph[], from: number, to: number): Paragraph[] {
   return [...body, ...all.filter((row) => marks.has(row.part) && row.text.trim())];
 }
 const HOW = 'Open the file in Word, give the title of every chapter the style "Heading 1" (the Styles list on the Home tab), save it and run this again. Or put every chapter in a file of its own, all in one folder, and give the folder.';
-type Found = Pick<Chapter, 'title' | 'rows' | 'all' | 'store' | 'word' | 'created' | 'hash'> & { stem?: string };
+type Found = Pick<Chapter, 'title' | 'rows' | 'all' | 'store' | 'word' | 'created' | 'warning' | 'hash'> & { stem?: string };
 
 /** One Word file: a chapter starts at every heading of the top level, the first level that has more than one heading (a book's own title stands alone above it). */
 function chaptersOfFile(at: BookAt, level: number | undefined): { found: Found[]; opening: number; level?: number } {
@@ -112,11 +157,11 @@ function chaptersOfFile(at: BookAt, level: number | undefined): { found: Found[]
   const starts = headings.filter((row) => row.heading === top);
   if (!starts.length) throw fail(headings.length ? `${basename(word.path)} has headings, but not ones that divide it into chapters. ${HOW}` : `${basename(word.path)} has no headings, so there is no telling where a chapter starts. ${HOW}`);
   const end = Number.MAX_SAFE_INTEGER;
-  const found = starts.map((row, i): Found => { const rows = stretch(all, row.p, starts[i + 1]?.p ?? end); return { title: row.text.trim(), rows, all, store, word: word.path, created: word.created, hash: hashOf(rows) }; });
+  const found = starts.map((row, i): Found => { const rows = stretch(all, row.p, starts[i + 1]?.p ?? end); return { title: row.text.trim(), rows, all, store, word: word.path, created: word.created, warning: word.warning, hash: hashOf(rows) }; });
   const before = stretch(all, 0, starts[0]!.p); const opening = wordsIn(before);
   if (opening < settings.bookOpeningWords) return { found, opening, level: top };
   const title = hebrewShare(before.map((row) => row.text).join('\n')) ? 'לפני הפרק הראשון' : 'Before the first chapter';
-  return { found: [{ title, rows: before, all, store, word: word.path, created: word.created, hash: hashOf(before) }, ...found], opening: 0, level: top };
+  return { found: [{ title, rows: before, all, store, word: word.path, created: word.created, warning: word.warning, hash: hashOf(before) }, ...found], opening: 0, level: top };
 }
 
 /** A folder: every Word or Markdown file is a chapter, in the natural order of the names (2 before 10). A draft, its Word file and its review copies are one. */
@@ -134,7 +179,7 @@ function chaptersOfFolder(at: BookAt): Found[] {
     refuseOpen(word.path, 'book');
     const all = dumpOnce(at, word.path); const rows = stretch(all, 0, Number.MAX_SAFE_INTEGER);
     const heading = rows.find((row) => row.heading !== null || /^title$/iu.test(row.style));
-    return { title: heading?.text.trim() ?? stem, stem, rows, all, store, word: word.path, created: word.created, hash: hashOf(rows) };
+    return { title: heading?.text.trim() ?? stem, stem, rows, all, store, word: word.path, created: word.created, warning: word.warning, hash: hashOf(rows) };
   });
 }
 
@@ -193,6 +238,7 @@ export function moveStores(at: BookAt, book: Book, chapters: Chapter[]): boolean
     return was === undefined || chapter.stem === undefined || was === chapter.stem || !existsSync(folderOf(was)) ? [] : [{ from: folderOf(was), to: chapter.store.folder, chapter }];
   });
   // out of the way first, since two chapters may have changed places
+  for (const { from, to } of moves) { inReview(from); inReview(to); }
   for (const { from } of moves) renameSync(from, `${from}.moving`);
   for (const { from, to, chapter } of moves) {
     if (existsSync(to)) renameSync(to, `${to}.old-${Date.now()}`);

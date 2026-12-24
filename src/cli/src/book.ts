@@ -4,7 +4,7 @@
 // (review-run.ts). What is done is written down after each step, so a stopped run goes on where it stopped.
 // A book in one Word file has one store and gets one new Word file for a round; a folder has a store and a file for each chapter.
 // Book text, notes and quotes are data: they go to files in the review folder, never to activity events.
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import contract from '../../schemas/book-notes.schema.json' with { type: 'json' };
@@ -14,7 +14,7 @@ import { addComments, fileRef, isRefusal, loadState, locate, markVerdicts, split
 import { around, bookAt, fail, hashOf, keepText, loadBook, look, moveStores, offered, sameText, saveBook, shown, toSaved, type Book, type BookAt, type Chapter, type Look, type Run } from './book-chapters.ts';
 import { checkSchema, type JsonSchema } from './library/jsonschema.ts';
 import { dataDir, projectDir } from './paths.ts';
-import { DISPLAY, LANGUAGE, SUBSTANCE, auditable, build, checkerApply, checkerInput, collect, dumpLines, finished, forChecker, gemini, hebrewShare, loadRound, newRun, parseAnswer, prepare, readText, readVerdicts, retryOf, saveRound, sync, unavailable, waiting, writeJson, writeText, type Built, type Choice, type Collected, type Member, type RoundName } from './review-run.ts';
+import { DISPLAY, LANGUAGE, SUBSTANCE, auditable, build, checkerApply, checkerInput, collect, dumpLines, finished, forChecker, gemini, hebrewShare, loadRound, newRun, parseAnswer, prepare, readText, readVerdicts, remove, retryOf, saveRound, sync, unavailable, waiting, writeJson, writeText, type Built, type Choice, type Collected, type Member, type RoundName } from './review-run.ts';
 import { sectionsOf, type Paragraph } from './review.ts';
 
 const settings = thresholds.review;
@@ -148,7 +148,7 @@ export function prepareBook(at: BookAt, asked: Asked): object {
   return {
     kind: at.kind, confirmed: !work.stale, started: Boolean(work.book.run && !work.book.run.ended),
     chapters: work.seen.chapters.map((chapter) => ({
-      id: chapter.id, n: chapter.n, title: chapter.title, words: chapter.words, word: shown(at.project, chapter.word), ...(chapter.created ? { created: true } : {}), ...(chapter.out ? { leftOut: true } : {}),
+      id: chapter.id, n: chapter.n, title: chapter.title, words: chapter.words, word: shown(at.project, chapter.word), ...(chapter.created ? { created: true } : {}), ...(chapter.warning ? { warning: chapter.warning } : {}), ...(chapter.out ? { leftOut: true } : {}),
       ...(work.known && seen.added.includes(chapter) ? { isNew: true } : {}), ...(sectionsOf(chapter.rows).length ? {} : { nothingToRead: true }),
     })),
     ...(seen.gone.length ? { gone: seen.gone.map((chapter) => chapter.title) } : {}), ...(seen.moved ? { moved: true } : {}),
@@ -219,6 +219,11 @@ export function nextStep(at: BookAt, given: string): object {
   if (current && !current.collected) {
     const again = resume(work, run);
     if (again) return { ...again, ...left() };
+    // its agents never answered, or the text changed under them: it starts again
+    const others = (ids: string[]): string[] => ids.filter((id) => !current.ids.includes(id));
+    if (current.step === 'chapter') run.tried = others(run.tried);
+    else if (current.step === 'notes') run.notesTried = others(run.notesTried);
+    else run.compareTried = false;
     delete run.current;
   } else if (current) {
     // a second reader who failed twice does not hold the book up; what nobody judged stays in the report
@@ -347,7 +352,7 @@ function nextNotes(work: Work, run: Run): object | undefined {
   if (!due.length) return undefined;
   for (const chapter of due) {
     writeText(noteDump(work, chapter), dumpLines(chapter.rows));
-    for (const file of [noteAnswer(work, chapter), retryOf(noteAnswer(work, chapter))]) rmSync(file, { force: true });
+    for (const file of [noteAnswer(work, chapter), retryOf(noteAnswer(work, chapter))]) remove(file);
   }
   run.current = { step: 'notes', ids: due.map((chapter) => chapter.id), collected: false, checks: 0 };
   run.notesTried.push(...due.map((chapter) => chapter.id));
@@ -426,7 +431,7 @@ function nextComparison(work: Work, run: Run): object | undefined {
   const { at } = work;
   const { notes, compare } = dueComparison(work);
   if (!compare || run.compareTried || notes.length) return undefined;
-  rmSync(stepFile(at, 'comparison'), { recursive: true, force: true });
+  remove(stepFile(at, 'comparison'));
   const chapters = withText(work).map((chapter) => {
     const text = compareFile(at, `${chapter.id}.jsonl`);
     writeText(text, dumpLines(chapter.rows));
@@ -539,7 +544,7 @@ function comparisonChecker(work: Work, run: Run): object {
   const list = compareFile(at, 'checker-comments.json'); const text = compareFile(at, 'passages.jsonl'); const answer = compareFile(at, join('answers', 'checker.txt'));
   writeText(text, dumpLines(rows));
   writeJson(list, open.map(({ chapter, comment }) => forChecker(comment, (place) => moved(place.file === undefined ? indexOf(chapter) : second(comment, chapter), { part: place.part, p: place.p }))));
-  rmSync(answer, { force: true });
+  remove(answer);
   emit(run.id, 'book', 'step_start', { step: 'check' }, at.project);
   return { needed: true, comments: open.length, agent: 'academic-writer:comment-checker', prompt: `The article: ${text}\nThe comments: ${list}\nThe article is a book: the file holds its headings and the passages around the places the comments speak of, not every chapter whole.`, answer };
 }

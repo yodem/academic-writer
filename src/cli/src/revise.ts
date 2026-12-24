@@ -12,7 +12,7 @@ import thresholds from '../../thresholds.json' with { type: 'json' };
 import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
 import { checkPlan, fileRef, loadState, nextReviewFile, openStore, pending, recordRevision, returnTo, shapeProblems, splitName, textsOf, toAudit, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
-import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, parseAnswer, python, quotedIn, readText, refuseOpen, sourcesFile, sync, writeJson, writeText } from './review-run.ts';
+import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, parseAnswer, python, quotedIn, readText, refuseOpen, remove, sourcesFile, sync, writeJson, writeText } from './review-run.ts';
 import { around, chaptersIn, type ChapterRows } from './book-chapters.ts';
 import type { Paragraph } from './review.ts';
 
@@ -240,7 +240,7 @@ export function prepareRevision(store: Store, options: { run?: string; take?: 'c
   if (options.take === 'given' && fileRef(store, word).path !== loadState(store).file?.path) returnTo(store, word);
   const before = loadState(store);
   const folder = folderOf(store);
-  rmSync(folder, { recursive: true, force: true });
+  remove(folder);
   const { paragraphs, read } = sync(store, word, folder, 'revise');
   const state = loadState(store);
   const run = options.run ?? `revise-${new Date().toISOString().replace(/[-:]/gu, '').replace('T', '-').slice(0, 15)}-${randomBytes(2).toString('hex')}`;
