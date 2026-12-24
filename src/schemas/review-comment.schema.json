@@ -217,6 +217,14 @@
         "replacement": {
           "type": "string",
           "description": "The text that takes the place of the whole quote. An empty string deletes the quote."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Filled in by the store; leave out of a plan."
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Filled in by the store; leave out of a plan."
         }
       }
     },
@@ -455,6 +463,14 @@
             "minLength": 1
           },
           "description": "w:id of each w:ins and w:del made for this comment. Word may renumber them when it saves."
+        },
+        "revisionAuthor": {
+          "type": "string",
+          "description": "Author name on its tracked changes."
+        },
+        "revisionDate": {
+          "type": "string",
+          "description": "w:date of its tracked changes."
         },
         "wordResolved": {
           "type": "boolean",
@@ -1223,7 +1239,7 @@
         },
         "author": {
           "type": "string",
-          "description": "Author name written on the new comment or tracked change."
+          "description": "Author name written in this apply: on the new comment and its tracked change, or on the reply and its tracked change."
         },
         "date": {
           "type": "string",
@@ -1349,14 +1365,23 @@
             "$ref": "#/$defs/reviewer"
           },
           "author": {
-            "type": "string"
+            "type": "string",
+            "description": "Author name on the comment itself."
           },
           "date": {
             "type": [
               "string",
               "null"
             ],
-            "description": "w:date of its tracked changes"
+            "description": "w:date of the comment itself."
+          },
+          "revisionAuthor": {
+            "type": "string",
+            "description": "Author name on its tracked changes, when it has any."
+          },
+          "revisionDate": {
+            "type": "string",
+            "description": "w:date of its tracked changes, when it has any."
           },
           "wordId": {
             "type": [
@@ -1555,6 +1580,11 @@
               "quote": {
                 "type": "string",
                 "description": "The commented text inside paragraph p only; may be empty."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
               },
               "resolved": {
                 "type": "boolean"
