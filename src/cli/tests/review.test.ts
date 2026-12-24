@@ -157,6 +157,10 @@ test('a quote returned with other marks is placed on the author\'s own marks, wh
   const article = [para(1, 'דברי הרמב״ם מראות כי הדבר ברור.')];
   const { comments } = cleanComments('grammar', { comments: [remark(1, 'הרמב"ם מראות', 'agreement', { replacement: 'הרמב"ם מראים' })] }, article, article);
   assert.deepEqual(edits(comments), [['הרמב״ם מראות', 'הרמב״ם מראים']]);
+  // a direction mark and a no-break space, both lost in the model's copy
+  const hidden = [para(1, 'בשנת 1911\u200f, \u200fהמכתבים\u00a0נשלח לעיר.')];
+  const second = cleanComments('grammar', { comments: [remark(1, '1911, המכתבים נשלח', 'agreement', { replacement: '1911, המכתבים נשלחו' })] }, hidden, hidden);
+  assert.deepEqual(edits(second.comments), [['1911\u200f, \u200fהמכתבים\u00a0נשלח', '1911\u200f, \u200fהמכתבים\u00a0נשלחו']]);
 });
 
 test('the second reader sees the changed paragraph; what it doubts stays in the list and is named', async () => {

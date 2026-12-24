@@ -288,29 +288,43 @@ export function runChecks(paragraphs: Paragraph[]): NewComment[] {
 
 // ---------------------------------------------------------------- a reviewer's answer, made safe
 
-/** One character for one, so an offset in the plain form is an offset in the text. Models often return another form of the same mark. */
-const plain = (text: string): string => text.replace(/[״“”„]/gu, '"').replace(/[׳‘’]/gu, "'").replace(/[\u00a0\u202f\t\n]/gu, ' ').replace(/[–—‑־]/gu, '-');
+/** The text with every kind of quotation mark, dash and space in one form and without direction marks, which models change or drop when they copy; `at` is where each kept character stood. */
+function fold(text: string): { text: string; at: number[] } {
+  let out = ''; const at: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const mark = text[i]!;
+    if (/[\u00ad\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(mark)) continue;
+    out += /["״“”„]/u.test(mark) ? '"' : /['׳‘’]/u.test(mark) ? "'" : /\s/u.test(mark) ? ' ' : /[-–—‑־]/u.test(mark) ? '-' : mark;
+    at.push(i);
+  }
+  return { text: out, at };
+}
 type Located = { place: Place; start: number; end: number } | 'no-paragraph' | 'quote-not-found' | 'ambiguous-quote';
 /** Find a quote in its own paragraph only. Of several appearances `occurrence` picks one; without it a remark goes to the first and an edit is refused. */
 function locate(value: unknown, byKey: Map<string, Paragraph>, edit: boolean): Located {
   if (!isRecord(value) || typeof value.quote !== 'string' || !value.quote.trim()) return 'quote-not-found';
   const paragraph = byKey.get(keyOf(String(value.part), Number(value.p)));
   if (!paragraph) return 'no-paragraph';
-  let found = starts(paragraph.text, value.quote);
-  if (!found.length) found = starts(plain(paragraph.text), plain(value.quote));
+  const { quote } = value;
+  let found = starts(paragraph.text, quote).map((start) => ({ start, end: start + quote.length }));
+  if (!found.length) {
+    const text = fold(paragraph.text); const wanted = fold(quote).text;
+    found = starts(text.text, wanted).map((start) => ({ start: text.at[start]!, end: text.at[start + wanted.length - 1]! + 1 }));
+  }
   if (!found.length) return 'quote-not-found';
   const chosen = found.length === 1 ? found[0] : found[Number(value.occurrence) - 1] ?? (edit ? undefined : found[0]);
   if (chosen === undefined) return 'ambiguous-quote';
-  const end = chosen + value.quote.length;
-  return { place: placeAt(paragraph, chosen, end), start: chosen, end };
+  return { place: placeAt(paragraph, chosen.start, chosen.end), ...chosen };
 }
 /** The replacement with the author's own marks wherever it repeats the quote. */
 function keepMarks(original: string, asQuoted: string, replacement: string): string {
   if (original === asQuoted) return replacement;
-  const most = Math.min(asQuoted.length, replacement.length);
-  let head = 0; while (head < most && asQuoted[head] === replacement[head]) head += 1;
-  let tail = 0; while (tail < most - head && asQuoted.at(-1 - tail) === replacement.at(-1 - tail)) tail += 1;
-  return original.slice(0, head) + replacement.slice(head, replacement.length - tail) + original.slice(original.length - tail);
+  const was = fold(original); const now = fold(replacement);
+  const most = Math.min(was.text.length, now.text.length);
+  let head = 0; while (head < most && was.text[head] === now.text[head]) head += 1;
+  let tail = 0; while (tail < most - head && was.text.at(-1 - tail) === now.text.at(-1 - tail)) tail += 1;
+  const cut = (source: { at: number[] }, whole: string, kept: number): number => source.at[kept] ?? whole.length;
+  return original.slice(0, cut(was, original, head)) + replacement.slice(cut(now, replacement, head), cut(now, replacement, now.text.length - tail)) + original.slice(cut(was, original, was.text.length - tail));
 }
 /** Where an empty replacement can only mean "delete"; elsewhere it is a field the model filled for nothing. */
 const MAY_DELETE = new Set(['concision', 'repeated-word', 'punctuation', 'spacing', 'connective']);
