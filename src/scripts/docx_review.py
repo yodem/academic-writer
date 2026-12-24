@@ -152,6 +152,7 @@ def check_input(data: Any) -> Json:
 # ---------------------------------------------------------------- apply
 
 Spot = Tuple[str, int, int, int]  # part, paragraph, start, end
+STORIES = ('body', 'footnote', 'endnote')  # the parts that can hold a comment
 
 
 class Apply:
@@ -317,6 +318,7 @@ class Apply:
                 continue
             cid = self.ids.new()
             dc.anchor(places[k][0], places[k][1], cid)
+            self.pkg.changed.add(self.pkg.main)
             para = self.comments.add(cid, thread['author'], self.date, thread['texts'], thread['resolved'])
             self.new_comments.append(cid)
             for sid in thread['ids']:
@@ -362,6 +364,15 @@ class Apply:
                 self.revisions += e.ids
         self.write_threads(places)
 
+    def anchor_reply(self, parent: str, cid: str) -> bool:
+        """Put a reply beside the comment it answers, in the page text or in a note."""
+        for kind in STORIES:
+            root = self.pkg.root(kind)
+            if root is not None and dc.anchor_reply(root, parent, cid):
+                self.pkg.changed.add(self.pkg.name(kind))
+                return True
+        return False
+
     def write_marks(self) -> None:
         for reply in self.data['replies']:
             thread = self.comments.thread(reply['wordId'], reply.get('paraId'))
@@ -369,7 +380,7 @@ class Apply:
                 self.skip(reply, 'reply', 'no-parent-comment')
                 continue
             cid = self.ids.new()
-            if not dc.anchor_reply(self.article.body, thread.get(W + 'id'), cid):
+            if not self.anchor_reply(thread.get(W + 'id'), cid):
                 self.skip(reply, 'reply', 'no-parent-comment', 'The comment is not attached to a place in the text.')
                 continue
             para = self.comments.add(cid, reply['author'], self.date, [reply['body']], parent=thread)
@@ -400,9 +411,13 @@ class Apply:
         texts = [dc.text_of(p) for p in made.root('body').find(W + 'body').iter(dc.P)]
         if texts != self.want:
             raise dc.Refused('Nothing was written: accepting the suggestions would not give the text that was asked for.', 1)
-        dc.undo(made.root('body'), set(self.revisions), set(self.new_comments))
-        original = dc.parse(self.pkg.data[self.pkg.main], self.pkg.main)
-        if dc.canonical(made.root('body')) != dc.canonical(original):
+        for kind in STORIES:
+            if self.pkg.root(kind) is None or self.pkg.name(kind) not in self.pkg.changed:
+                continue
+            dc.undo(made.root(kind), set(self.revisions), set(self.new_comments))
+            original = dc.parse(self.pkg.data[self.pkg.name(kind)], self.pkg.name(kind))
+            if dc.canonical(made.root(kind)) == dc.canonical(original):
+                continue
             raise dc.Refused('Nothing was written: rejecting the suggestions would not give back the original document.', 1)
 
     def run(self, out: str, record: Optional[str] = None) -> Json:
@@ -414,7 +429,7 @@ class Apply:
             return result
         for entry in self.written.values():
             entry['revisionIds'] = [i for e in entry.pop('edits', []) for i in e.ids]
-        if self.revisions or self.new_comments:
+        if self.revisions:
             self.pkg.changed.add(self.pkg.main)
         self.comments.save()
         result.update(wrote=True, out=out, written=list(self.written.values()))
@@ -455,9 +470,10 @@ def check_known(data: Any) -> List[Json]:
         raise wrong
     for item in data:
         if not (isinstance(item, dict) and all(isinstance(item.get(k), str) for k in ('id', 'author', 'body'))
+                and all(item.get(k) is None or isinstance(item[k], str) for k in ('wordId', 'paraId'))
                 and all(isinstance(item.get(k), list) for k in ('replies', 'edits', 'revisionIds'))
                 and all(isinstance(r, dict) for r in item['replies'])
-                and all(isinstance(e, dict) and isinstance(e.get('p'), int) and
+                and all(isinstance(e, dict) and isinstance(e.get('p'), int) and not isinstance(e['p'], bool) and
                         all(isinstance(e.get(k), str) for k in ('part', 'quote', 'prefix', 'suffix', 'replacement'))
                         for e in item['edits'])):
             raise wrong

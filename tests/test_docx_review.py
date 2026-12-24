@@ -407,6 +407,70 @@ def test_a_note_comment_sits_on_the_note_mark_and_quotes_the_note(tmp_path):
         assert a.read('word/footnotes.xml') == b.read('word/footnotes.xml')
 
 
+def noted_file(folder, extended='<w15:commentEx w15:paraId="0000AA01" w15:done="0"/>'):
+    """The author's comment 1 stands on the words of a footnote, and nothing in the page text is commented."""
+    src = build(folder / 'a.docx', [para(run('הגן נעול.'), REF.format(1))],
+                parts=with_comments('<w:comments {}>{}</w:comments>'.format(NS, old_comment(1, 'איזה עמוד?', '0000AA01')), extended))
+
+    def change(name, data):
+        return data.replace(run("לוי, הגן הנעול, עמ' 12."), run('לוי, ') + marked(1, "הגן הנעול") + run(", עמ' 12.")) if name == 'word/footnotes.xml' else data
+    with zipfile.ZipFile(src) as z:
+        files = {n: z.read(n).decode('utf-8', 'surrogateescape') for n in z.namelist()}
+    with zipfile.ZipFile(src, 'w', zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, change(name, data).encode('utf-8', 'surrogateescape'))
+    return src
+
+
+REPLY = plan(replies=[{'id': cid(1), 'author': 'Editor (Claude)', 'wordId': '1', 'paraId': '0000AA01', 'body': 'עמוד 12.'}],
+             resolved=[{'id': cid(1), 'wordId': '1', 'paraId': '0000AA01', 'resolved': True}])
+
+
+def test_a_reply_to_a_comment_in_a_footnote_stands_beside_it_in_the_note(tmp_path):
+    src = noted_file(tmp_path)
+    result, out = apply(src, REPLY)
+    assert result['skipped'] == []
+    [reply] = result['written'][0]['replies']
+    note = root(out, 'word/footnotes.xml')
+    for tag in ('commentRangeStart', 'commentRangeEnd', 'commentReference'):
+        assert [e.get(W + 'id') for e in note.iter(W + tag)] == ['1', reply['wordId']]
+    with zipfile.ZipFile(src) as a, zipfile.ZipFile(out) as b:
+        assert a.read('word/document.xml') == b.read('word/document.xml')
+    [thread] = review.read(out)['threads']
+    assert (thread['part'], thread['quote'], thread['resolved']) == ('footnote:1', 'הגן הנעול', True)
+    assert [r['body'] for r in thread['replies']] == ['עמוד 12.']
+
+
+def test_nothing_is_written_when_a_reply_would_change_the_note(tmp_path, monkeypatch):
+    src = noted_file(tmp_path)
+    real = review.dc.anchor_reply
+
+    def careless(tree, parent, new):
+        done = real(tree, parent, new)
+        if done:
+            next(e for e in tree.iter(W + 't') if 'לוי' in (e.text or '')).text = 'כהן, '
+        return done
+    monkeypatch.setattr(review.dc, 'anchor_reply', careless)
+    with pytest.raises(review.dc.Refused) as caught:
+        review.apply(src, REPLY, str(tmp_path / 'out.docx'))
+    assert caught.value.code == 1 and [p.name for p in tmp_path.iterdir()] == ['a.docx']
+
+
+def test_a_temporary_file_that_cannot_be_deleted_does_not_hide_why_nothing_was_written(tmp_path, monkeypatch):
+    src = build(tmp_path / 'a.docx', [para(run('שלום'))])
+
+    def check(self, tmp):
+        raise review.dc.Refused('the reason', 1)
+
+    def locked(path):
+        raise PermissionError(path)
+    monkeypatch.setattr(review.Apply, 'check', check)
+    monkeypatch.setattr(review.dc.os, 'unlink', locked)
+    with pytest.raises(review.dc.Refused) as caught:
+        review.apply(src, plan(comments=[com(1, 0, 'שלום')]), str(tmp_path / 'out.docx'))
+    assert (caught.value.code, str(caught.value)) == (1, 'the reason')
+
+
 def test_a_comment_in_a_text_box_sits_on_the_box(tmp_path):
     box = '<w:r><w:pict><w:txbxContent>{}</w:txbxContent></w:pict></w:r>'.format(para(run('מילה בתיבה')))
     src = build(tmp_path / 'a.docx', [para(run('לפני'), box)])

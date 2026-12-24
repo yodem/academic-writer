@@ -223,8 +223,11 @@ class Package:
             return self.roots[self.main]
         return self.roots.get(self.parts.get(kind, ''))
 
+    def name(self, kind: str) -> str:
+        return self.main if kind == 'body' else self.parts[kind]
+
     def replace(self, kind: str, root: Any) -> None:
-        name = self.main if kind == 'body' else self.parts[kind]
+        name = self.name(kind)
         self.roots[name] = root
         self.changed.add(name)
 
@@ -292,6 +295,14 @@ def refuse_existing(path: str) -> None:
             os.path.basename(path)), 4)
 
 
+def _discard(path: str) -> None:
+    """Delete a file that is not wanted. One that cannot be deleted never hides why it was not wanted."""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
 def write_new(path: str, write: Callable[[Any], None], check: Callable[[str], None], before: Callable[[str], None] = lambda _: None) -> str:
     """Write a file that did not exist: a temporary file in the same folder, checked, then renamed. ``before`` gets its sha256
     just before the new name is taken. Returns the sha256."""
@@ -321,12 +332,11 @@ def write_new(path: str, write: Callable[[Any], None], check: Callable[[str], No
                 os.chmod(tmp, mode)
                 os.replace(tmp, path)
             except OSError:
-                os.unlink(path)
+                _discard(path)
                 raise
             return digest
         finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+            _discard(tmp)
     except OSError:
         raise Refused('The new file could not be written: {}'.format(path))
 
@@ -701,10 +711,10 @@ def anchor(first: Any, last: Any, cid: str) -> None:
     _end(outside(last), cid)
 
 
-def anchor_reply(body: Any, parent: str, cid: str) -> bool:
+def anchor_reply(root: Any, parent: str, cid: str) -> bool:
     """Give a reply the same range as the comment it answers; False when that comment marks no place."""
     def find(tag: str) -> Optional[Any]:
-        return next((e for e in body.iter(W + tag) if e.get(W + 'id') == parent), None)
+        return next((e for e in root.iter(W + tag) if e.get(W + 'id') == parent), None)
     ref = find('commentReference')
     if ref is None or ref.getparent().tag != R:
         return False

@@ -323,6 +323,29 @@ def test_the_plain_reader_opens_a_file_through_the_same_limits(tmp_path):
     assert done.returncode == 2 and not done.stdout and 'DTD' in done.stderr and 'Traceback' not in done.stderr
 
 
+@pytest.mark.parametrize('part', ['word/commentsExtended.xml', 'word/comments.xml', 'word/footnotes.xml'])
+def test_the_plain_reader_says_that_a_part_is_cut_off(tmp_path, part):
+    src = build(tmp_path / 'a.docx', [para(run('שלום עולם'))])
+    out = apply(src, plan(comments=[com(1, 0, 'שלום')]))[1]
+    with zipfile.ZipFile(out) as z:
+        files = {i.filename: z.read(i) for i in z.infolist()}
+    files[part] = files[part][:-12]
+    with zipfile.ZipFile(out, 'w') as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    done = subprocess.run([sys.executable, str(READER), out, '--json'], capture_output=True, text=True, encoding='utf-8')
+    assert done.returncode == 2 and not done.stdout and 'damaged' in done.stderr and 'Traceback' not in done.stderr
+
+
+@pytest.mark.parametrize('change', [{'paraId': 7}, {'wordId': ['1']}, {'edits': [
+    {'part': 'body', 'p': True, 'quote': 'א', 'prefix': '', 'suffix': '', 'replacement': 'ב'}]}])
+def test_a_list_of_earlier_comments_with_values_of_another_kind_is_refused(tmp_path, change):
+    src = build(tmp_path / 'a.docx', [para(run('שלום עולם'))])
+    item = dict({'id': cid(1), 'author': 'א', 'body': 'ב', 'wordId': '1', 'paraId': None, 'replies': [], 'edits': [], 'revisionIds': []}, **change)
+    with pytest.raises(review.dc.Refused):
+        review.read(src, [item])
+
+
 # ---------------------------------------------------------------- threads
 
 def person_comment(path, number, author, body, on=0, parent_para=None, para_id=None):
