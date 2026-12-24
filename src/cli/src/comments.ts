@@ -9,6 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import schemaJson from '../../schemas/review-comment.schema.json' with { type: 'json' };
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { checkSchema, type JsonSchema } from './library/jsonschema.ts';
+import { quotationsIn } from './quotations.ts';
 import { projectDirOr } from './paths.ts';
 
 export type Reviewer = 'logic' | 'flow' | 'citations' | 'hebrew' | 'grammar' | 'proofread' | 'editor' | 'author';
@@ -120,36 +121,8 @@ function findQuote(text: string, quote: string, occurrence: number | undefined):
   return { ...span, quote: own, occurrence: hitsOf(text, own).indexOf(span.start) + 1 };
 }
 
-const HEBREW = /[\u05d0-\u05ea]/;
-const LETTER = /[\p{L}\p{N}]/u;
-const PAIRS: Record<string, string> = { '“': '”', '«': '»', '„': '“”', '‘': '’' };
-/** Inner spans of the quotations in a paragraph, without their marks. An abbreviation such as ד"ר is not a quotation, and a mark that is never closed opens none. */
-export function quotationSpans(text: string): [number, number][] {
-  const spans: [number, number][] = [];
-  const straight = (c: string): boolean => c === '"' || c === '״' || c === '”';
-  const closing = (from: number, want: (c: string) => boolean): number => {
-    for (let i = from; i < text.length; i += 1) if (want(text[i]) && !SPACE.test(text[i - 1]) && !LETTER.test(text[i + 1] ?? ' ')) return i;
-    return -1;
-  };
-  for (let i = 0; i < text.length; i += 1) {
-    const pair = PAIRS[text[i]];
-    let end = -1;
-    if (pair) end = closing(i + 2, (c) => pair.includes(c) || (text[i] === '“' && straight(c)));
-    else if (straight(text[i]) && !SPACE.test(text[i + 1] ?? ' ')) {
-      const before = text[i - 1] ?? ' ';
-      if (HEBREW.test(before) && HEBREW.test(text[i + 1])) {
-        // Between two Hebrew letters: an abbreviation when the mark stands before the last letter, or when the
-        // letters before it are not prefixes; else a quotation after a prefix such as ב or וה.
-        const word = /[\u05d0-\u05ea]+$/.exec(text.slice(0, i))?.[0] ?? '';
-        const after = /^[\u05d0-\u05ea]+/.exec(text.slice(i + 1))?.[0] ?? '';
-        if (after.length === 1 || word.length > 3 || !/^[ושהמכלב]+$/.test(word)) continue;
-      } else if (LETTER.test(before)) continue;
-      end = closing(i + 2, straight);
-    }
-    if (end > 0) { spans.push([i + 1, end]); i = end; }
-  }
-  return spans;
-}
+/** Inner spans of the quotations in a paragraph, without their marks. A mark that is never closed opens none. */
+export const quotationSpans = (text: string): [number, number][] => quotationsIn(text).closed.map(([from, to]) => [from + 1, to - 1]);
 /** BlockText is the style pandoc gives a block quotation. */
 const isBlockQuotation = (paragraph: Paragraph): boolean => /quot|ציטוט|^BlockText$/i.test(paragraph.style);
 /** Brackets with a number, a comma, a page or a citation word in them: (לוי, 1990), (בראשית א, ג), [שם], [@levi]. Wide on purpose: it only decides that something is checked. */

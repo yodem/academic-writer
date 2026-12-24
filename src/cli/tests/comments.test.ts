@@ -109,6 +109,8 @@ test('quotations are told apart from abbreviations', () => {
   assert.deepEqual(inside('הוא כתב "אמר ד"ר לוי כך", וזהו'), ['אמר ד"ר לוי כך']);
   assert.deepEqual(inside('במאמר ב"הארץ שלנו" נאמר „שלום לך” וגם «כן»'), ['הארץ שלנו', 'שלום לך', 'כן']);
   assert.deepEqual(inside('הוא כתב "בלי סוף'), []);
+  // the same detector as the code checks: single quotation marks count here too
+  assert.deepEqual(inside("כך כתב: 'הגן סגור' ותו לא"), ['הגן סגור']);
   const whole = by('grammar');
   const around = { ...whole, quote: 'כתבה כי "השער נפתח רק פעם אחת בשנה"', replacement: 'טענה כי "השער נפתח רק פעם אחת בשנה"' };
   assert.ok('id' in checkComment(around, texts));

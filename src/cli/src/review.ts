@@ -11,6 +11,7 @@ import { dataDir, projectDir } from './paths.ts';
 import { pluginRoot } from './pi.ts';
 import { pythonEnv, pythonInvocation } from './python.ts';
 import { routeFor, type StepId } from './routing.ts';
+import { quotationsIn, type Span } from './quotations.ts';
 import logicPrompt from './prompts/review-logic.md';
 import flowPrompt from './prompts/review-flow.md';
 import hebrewPrompt from './prompts/review-hebrew.md';
@@ -61,7 +62,6 @@ function placeAt(paragraph: Paragraph, start: number, end: number): Place {
   const all = starts(paragraph.text, quote);
   return { part: paragraph.part, p: paragraph.p, quote, ...(all.length > 1 ? { occurrence: all.indexOf(start) + 1 } : {}) };
 }
-type Span = [number, number];
 const overlaps = (spans: Span[], start: number, end: number): boolean => spans.some(([a, b]) => a < end && start < b);
 
 const BIBLIOGRAPHY = /^(?:ביבליוגרפיה|רשימה ביבליוגרפית|רשימת (?:ה)?מקורות|מקורות(?: ראשוניים| משניים)?|bibliography|references|works cited|sources)$/iu;
@@ -84,31 +84,11 @@ const CITATIONS = [
   /\([א-ת"'״׳ ]+(?:,\s*[א-ת]{1,3}["'״׳]?[א-ת]?)+\)/gu,
   /(?:https?:\/\/|www\.)\S+/gu,
 ];
-/**
- * The spans that reproduce a source: quotations, citations, links. A `"` inside a word (רמב"ם) is an abbreviation;
- * one glued to a prefix (ב"תשורי") can be either, so every reading that pairs up is protected. `open` is a
- * quotation mark with no partner: everything after it counts as quoted.
- */
+/** The spans that reproduce a source: quotations, citations, links. After `open`, a quotation mark with no partner, everything counts as quoted. */
 export function protectedSpans(text: string): { spans: Span[]; open?: number } {
-  const spans: Span[] = [];
-  for (const pattern of [...CITATIONS, /[“„][^“”„]*”/gu, /«[^»]*»/gu, /‘[^‘’\n]*’/gu, /(?<=^|[\s(])'[^'\n]{2,}'(?=$|[\s.,;:!?)])/gu]) for (const match of text.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
-  let open: number | undefined;
-  for (const mark of ['"', '״']) {
-    const sure: number[] = []; const all: number[] = [];
-    for (const at of starts(text, mark)) {
-      const inWord = /[א-ת]/u.test(text[at - 1] ?? '') && /[א-ת]/u.test(text[at + 1] ?? '');
-      const glued = inWord && /(?:^|[^א-ת"״'׳])[והבכלמש]{1,3}$/u.test(text.slice(0, at)) && /[א-ת]/u.test(text[at + 2] ?? '');
-      if (!inWord) sure.push(at);
-      if (!inWord || glued) all.push(at);
-    }
-    const readings = [sure, all].filter((marks) => marks.length % 2 === 0);
-    for (const marks of readings) for (let i = 0; i < marks.length; i += 2) spans.push([marks[i]!, marks[i + 1]! + 1]);
-    if (!readings.length) {
-      for (let i = 0; i + 1 < sure.length; i += 2) spans.push([sure[i]!, sure[i + 1]! + 1]);
-      open = sure.at(-1)!;
-      spans.push([open, text.length]);
-    }
-  }
+  const { closed, open } = quotationsIn(text);
+  const spans: Span[] = [...closed, ...(open === undefined ? [] : [[open, text.length] as Span])];
+  for (const pattern of CITATIONS) for (const match of text.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
   return { spans, ...(open !== undefined ? { open } : {}) };
 }
 

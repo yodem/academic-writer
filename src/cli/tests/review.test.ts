@@ -122,6 +122,8 @@ test('quotation spans: abbreviations are not quotation marks, a prefix may be gl
   assert.equal(inside('כך נמסר (לוי, 1970, עמ\' 4) ולא', 'לוי'), true);
   assert.equal(inside('כתוב (אסתר, ד, יד) כך', 'אסתר'), true);
   assert.equal(inside('הוא אמר: "ואז יצאנו', 'יצאנו'), true); // no closing mark: the rest counts as quoted
+  // the same detector as the store: low-high marks closed by the high-reversed one count here too
+  assert.equal(inside('נאמר „שער סגור“ ותו לא', 'סגור'), true);
 });
 
 test('what the store cannot take is dropped or loses its edit, and is counted', () => {
