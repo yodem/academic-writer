@@ -497,3 +497,16 @@ test('a chapter file that is open in Word stops the command, and nothing finishe
   assert.equal(look(b.at, undefined).chapters.length, 3);
   assert.equal(basename(b.at.dir), 'book');
 });
+
+test('the readings of texts that no chapter has any more are removed', { skip }, () => {
+  const b = book('folder'); list(b);
+  const dumps = join(b.at.dir, 'dumps');
+  const first = readdirSync(dumps);
+  assert.equal(first.length, 3);
+  const word = join(b.root, 'book', '2-פרק.docx');
+  inWord(word, `x = x.replace('בחצר', 'בגינה')`);
+  list(b);
+  const second = readdirSync(dumps);
+  assert.equal(second.length, 3);
+  assert.equal(second.filter((name) => first.includes(name)).length, 2);
+});

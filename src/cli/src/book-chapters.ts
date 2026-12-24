@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, statSync } from 'nod
 import { basename, join, relative, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { changesOffered, hashText, loadState, markFile, openStore, reviewFolder, splitName, type Store } from './comments.ts';
-import { LANGUAGE, RUN_ID, SUBSTANCE, currentWord, dumpArticle, dumpFile, dumpLines, hebrewShare, inReview, readText, refuseOpen, writeJson, writeText, type RoundName } from './review-run.ts';
+import { LANGUAGE, RUN_ID, SUBSTANCE, currentWord, dumpArticle, dumpFile, dumpLines, hebrewShare, inReview, readText, refuseOpen, remove, writeJson, writeText, type RoundName } from './review-run.ts';
 import { inProject } from './paths.ts';
 import type { Paragraph } from './review.ts';
 
@@ -128,8 +128,10 @@ export function sameText(dir: string, hash: string | undefined, chapter: { rows:
 // ---------------------------------------------------------------- where the chapters are
 
 /** The paragraphs of a Word file, read again only when the file changed: every command looks at every chapter, and a book has many. */
-function dumpOnce(at: BookAt, word: string): Paragraph[] {
-  const kept = join(at.dir, 'dumps', `${createHash('sha256').update(readFileSync(word)).digest('hex')}.jsonl`);
+function dumpOnce(at: BookAt, word: string, used: Set<string>): Paragraph[] {
+  const name = `${createHash('sha256').update(readFileSync(word)).digest('hex')}.jsonl`;
+  used.add(name);
+  const kept = join(at.dir, 'dumps', name);
   if (existsSync(kept)) { try { return dumpFile(kept); } catch { /* cut off while it was written */ } }
   const all = dumpArticle(word);
   writeText(kept, dumpLines(all));
@@ -147,11 +149,11 @@ const HOW = 'Open the file in Word, give the title of every chapter the style "H
 type Found = Pick<Chapter, 'title' | 'rows' | 'all' | 'store' | 'word' | 'created' | 'warning' | 'hash'> & { stem?: string };
 
 /** One Word file: a chapter starts at every heading of the top level, the first level that has more than one heading (a book's own title stands alone above it). */
-function chaptersOfFile(at: BookAt, level: number | undefined): { found: Found[]; opening: number; level?: number } {
+function chaptersOfFile(at: BookAt, level: number | undefined, used: Set<string>): { found: Found[]; opening: number; level?: number } {
   const store = openStore(at.project, at.path);
   const word = currentWord(store);
   refuseOpen(word.path, 'book');
-  const all = dumpOnce(at, word.path);
+  const all = dumpOnce(at, word.path, used);
   const headings = all.filter((row) => row.part === 'body' && row.heading !== null && row.text.trim() && !/^toc/iu.test(row.style));
   const top = level ?? [1, 2, 3, 4, 5, 6, 7, 8, 9].find((n) => headings.filter((row) => row.heading === n).length > 1);
   const starts = headings.filter((row) => row.heading === top);
@@ -165,7 +167,7 @@ function chaptersOfFile(at: BookAt, level: number | undefined): { found: Found[]
 }
 
 /** A folder: every Word or Markdown file is a chapter, in the natural order of the names (2 before 10). A draft, its Word file and its review copies are one. */
-function chaptersOfFolder(at: BookAt): Found[] {
+function chaptersOfFolder(at: BookAt, used: Set<string>): Found[] {
   const names = readdirSync(at.path, { withFileTypes: true }).filter((entry) => entry.isFile() && /\.(docx|md|markdown)$/iu.test(entry.name) && !/^[~.]/u.test(entry.name)).map((entry) => entry.name);
   const files = new Map<string, string[]>();
   for (const name of names) { const { stem } = splitName(name); files.set(stem, [...(files.get(stem) ?? []), name]); }
@@ -177,7 +179,7 @@ function chaptersOfFolder(at: BookAt): Found[] {
     const store = openStore(at.project, join(at.path, best));
     const word = currentWord(store);
     refuseOpen(word.path, 'book');
-    const all = dumpOnce(at, word.path); const rows = stretch(all, 0, Number.MAX_SAFE_INTEGER);
+    const all = dumpOnce(at, word.path, used); const rows = stretch(all, 0, Number.MAX_SAFE_INTEGER);
     const heading = rows.find((row) => row.heading !== null || /^title$/iu.test(row.style));
     return { title: heading?.text.trim() ?? stem, stem, rows, all, store, word: word.path, created: word.created, warning: word.warning, hash: hashOf(rows) };
   });
@@ -185,7 +187,11 @@ function chaptersOfFolder(at: BookAt): Found[] {
 
 /** The chapters as they stand now, each with what was saved about it. Found again by its text first, then by its file, its title, and its text without the title. */
 export function look(at: BookAt, book: Book | undefined, level = book?.level): Look {
-  const { found, opening, level: top } = at.kind === 'file' ? chaptersOfFile(at, level) : { found: chaptersOfFolder(at), opening: 0, level: undefined };
+  const used = new Set<string>();
+  const { found, opening, level: top } = at.kind === 'file' ? chaptersOfFile(at, level, used) : { found: chaptersOfFolder(at, used), opening: 0, level: undefined };
+  // a Word file that changed leaves the reading of its old text behind: only the readings of the chapters as they are now are kept
+  const dumps = join(at.dir, 'dumps');
+  for (const name of existsSync(dumps) ? readdirSync(dumps) : []) if (!used.has(name)) remove(join(dumps, name));
   const saved = book?.chapters ?? [];
   const pairs = new Map<Found, Saved>(); const taken = new Set<Saved>();
   const bare = (rows: string[]): string => JSON.stringify(rows.slice(1));
