@@ -10,6 +10,7 @@ import schemaJson from '../../schemas/review-comment.schema.json' with { type: '
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { checkSchema, type JsonSchema } from './library/jsonschema.ts';
 import { projectDirOr } from './paths.ts';
+import { finishWrites } from './writes.ts';
 
 export type Reviewer = 'logic' | 'flow' | 'citations' | 'hebrew' | 'grammar' | 'proofread' | 'editor' | 'author';
 export type CommentStatus = 'open' | 'suggested' | 'accepted' | 'rejected' | 'answered' | 'needs-author' | 'declined' | 'resolved' | 'orphaned' | 'doubted';
@@ -21,20 +22,20 @@ export type NewComment = {
   part: string; p: number; quote: string; occurrence?: number; body: string; replacement?: string; secondQuote?: Place;
 };
 export type Outcome = { id: string; outcome: 'suggest' | 'answer' | 'ask-author' | 'decline'; reply: string; edits?: Edit[]; touchesCitation?: boolean };
-export type Reply = { wordId?: string; paraId?: string | null; author: string; date?: string | null; body: string; own: boolean };
+export type Reply = { wordId?: string; paraId?: string | null; author: string; date?: string | null; body: string; own: boolean; wordBody?: string };
 type Anchor = { part: string; p: number | null; quote: string; prefix: string; suffix: string; occurrence: number; textHash: string; secondQuote?: Place };
 export type StoredComment = Omit<NewComment, 'p' | 'occurrence'> & Anchor & {
-  id: string; author?: string; date?: string | null; wordId?: string; paraId?: string | null; parent: null;
+  id: string; author?: string; date?: string | null; wordId?: string; paraId?: string | null; parent: null; wordBody?: string;
   revisionIds?: string[]; revisionAuthor?: string; revisionDate?: string; wordResolved?: boolean;
   status: CommentStatus; outcome?: Outcome; rounds: number; replies: Reply[]; reason?: string;
 };
 export type FileRef = { path: string; sha256: string; round: number };
-type WrittenItem = { id: string; wordId: string | null; paraId: string | null; revisionIds: string[]; replies: { wordId: string; paraId: string | null }[]; resolved: boolean; author: string; date: string };
+type WrittenItem = { id: string; wordId: string | null; paraId: string | null; revisionIds: string[]; replies: { wordId: string; paraId: string | null }[]; resolved: boolean; author: string; date: string; body?: string };
 type SkippedItem = { id: string; what: 'suggestion' | 'comment' | 'reply' | 'resolved'; reason: string; detail?: string };
 export type ApplyResult = { v: 1; wrote: boolean; out: string | null; sha256: string | null; written: WrittenItem[]; skipped: SkippedItem[]; error?: string };
 type Thread = {
   id: string | null; wordId: string; paraId: string | null; parent: null; author: string; date: string | null; body: string;
-  part: string; p: number | null; quote: string; occurrence?: number; resolved: boolean;
+  part: string; p: number | null; quote: string; occurrence?: number; resolved: boolean; resolvedUnknown?: boolean;
   replies: { wordId: string; paraId: string | null; parent: string; author: string; date: string | null; body: string; own: boolean }[];
 };
 type Decision = 'pending' | 'accepted' | 'rejected' | 'mixed' | 'changed';
@@ -50,15 +51,21 @@ type EventBody =
   | { type: 'reply'; comment: string; reply: Reply }
   | { type: 'anchor'; comment: string; anchor: Anchor | null }
   | { type: 'rejected'; comment: string; edits: Edit[] }
+  | { type: 'edited'; comment: string; reply?: number; body: string }
+  | { type: 'decided'; comment: string; states: (Settled | null)[] }
+  | { type: 'unlinked'; comment: string }
   | { type: 'returned'; to: string; file: FileRef }
   | { type: 'reviewer'; reviewer: Reviewer; state: RunState; reason?: string; chapter?: string };
 export type ReviewEvent = { v: 1; id: string; ts: string } & EventBody;
 export type RejectedEdit = Edit & { comment: string };
-/** `reviewers` is keyed by reviewer and chapter; the value names both. `written` holds the edits that each comment last had in Word,
+type Settled = 'accepted' | 'rejected' | 'changed';
+/** One edit as it went into Word: whose tracked change it is, and what the author decided. `earlier` marks one that was decided before the comment got its latest suggestion. */
+export type WrittenEdit = Edit & { author?: string; date?: string; state?: Settled; earlier?: true };
+/** `reviewers` is keyed by reviewer and chapter; the value names both. `written` holds every edit that each comment ever had in Word, oldest first,
  * `decided` the comments whose written suggestion the author already decided, `rejected` every edit the author ever rejected. */
 export type ReviewState = {
   comments: Map<string, StoredComment>; file: FileRef | null; reviseRounds: number; reviewers: Map<string, ReviewerRun>;
-  written: Map<string, Edit[]>; decided: Set<string>; rejected: RejectedEdit[];
+  written: Map<string, WrittenEdit[]>; decided: Set<string>; rejected: RejectedEdit[];
 };
 
 const limits = thresholds.review;
@@ -232,6 +239,11 @@ function reanchorComment(comment: StoredComment, texts: Texts, expected: number)
 
 // ---------------------------------------------------------------- new comments
 
+const INVISIBLE_ALL = new RegExp(INVISIBLE.source, 'g');
+/** Without the characters that cannot be in a Word file, which are left out when a comment is written. */
+// eslint-disable-next-line no-control-regex
+const bare = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '');
+const sameText = (a: string, b: string): boolean => plain(bare(a)) === plain(bare(b));
 const plain = (text: string): string => fold(text).text.normalize('NFC').replace(/ +/g, ' ').trim();
 const commentId = (...parts: (string | number | null)[]): string => `c-${sha256(JSON.stringify(parts)).slice(0, 12)}`;
 
@@ -310,11 +322,15 @@ export function computeState(events: readonly ReviewEvent[]): ReviewState {
         if (item.wordId !== null) {
           if (comment.wordId === undefined) { comment.author = item.author; comment.date = item.date; }
           comment.wordId = item.wordId; comment.paraId = item.paraId; comment.wordResolved = item.resolved;
+          if (item.body !== undefined) comment.wordBody = item.body;
         }
         for (const reply of item.replies) comment.replies.push({ ...reply, author: item.author, date: item.date, body: comment.outcome?.reply ?? '', own: true });
         if (item.revisionIds.length) {
           comment.revisionIds = item.revisionIds; comment.revisionAuthor = item.author; comment.revisionDate = item.date;
-          state.written.set(comment.id, comment.outcome?.outcome === 'suggest' ? comment.outcome.edits ?? [] : ownEdit(comment));
+          // an earlier suggestion that still waits in Word keeps its own author, date and state
+          const past = (state.written.get(comment.id) ?? []).map((edit): WrittenEdit => edit.state ? { ...edit, earlier: true } : edit);
+          const now = comment.outcome?.outcome === 'suggest' ? comment.outcome.edits ?? [] : ownEdit(comment);
+          state.written.set(comment.id, [...past, ...now.map((edit) => ({ ...edit, author: item.author, date: item.date }))]);
           state.decided.delete(comment.id);
           if (comment.status === 'open') comment.status = 'suggested';
         }
@@ -333,6 +349,7 @@ export function computeState(events: readonly ReviewEvent[]): ReviewState {
       const { rejected } = state;
       Object.assign(state, computeState(events.slice(0, until + 1)), { file: event.file, rejected });
     } else if (event.type === 'rejected') state.rejected.push(...event.edits.map((edit) => ({ ...edit, comment: event.comment })));
+    else if (event.type === 'decided') state.written.set(event.comment, (state.written.get(event.comment) ?? []).map((edit, i) => { const now = event.states[i]; return edit.state || !now ? edit : { ...edit, state: now }; }));
     else if (event.type === 'reviewer') {
       const { reviewer, chapter, state: runState, ts, reason } = event;
       state.reviewers.set(JSON.stringify([reviewer, chapter ?? null]), { reviewer, ...(chapter === undefined ? {} : { chapter }), state: runState, ts, ...(reason ? { reason } : {}) });
@@ -341,13 +358,23 @@ export function computeState(events: readonly ReviewEvent[]): ReviewState {
       if (!comment) continue;
       if (event.type === 'status') {
         comment.status = event.status;
-        if (event.status === 'accepted' || event.status === 'rejected' || event.reason === MIXED || event.reason === BY_HAND) state.decided.add(comment.id);
+        if (event.status === 'accepted' || event.status === 'rejected' || event.reason === MIXED || event.reason === BY_HAND) {
+          state.decided.add(comment.id);
+          const all: Settled = event.status === 'accepted' || event.status === 'rejected' ? event.status : 'changed';
+          state.written.set(comment.id, (state.written.get(comment.id) ?? []).map((edit) => ({ ...edit, state: edit.state ?? all })));
+        }
         if (event.reason) comment.reason = event.reason; else delete comment.reason;
         // these two follow what the author did to the thread in Word
         if (event.status === 'resolved') comment.wordResolved = true;
         if (event.status === 'open') comment.wordResolved = false;
       } else if (event.type === 'reply') {
         if (!hasReply(comment, event.reply)) comment.replies.push(event.reply);
+      } else if (event.type === 'unlinked') comment.wordResolved = false;
+      else if (event.type === 'edited') {
+        const reply = event.reply === undefined ? undefined : comment.replies[event.reply];
+        if (event.reply !== undefined) { if (reply) { if (reply.own) reply.wordBody = event.body; else reply.body = event.body; } }
+        else if (comment.reviewer === 'author') comment.body = event.body;
+        else comment.wordBody = event.body;
       } else if (event.anchor === null) {
         if (comment.status !== 'orphaned') { beforeOrphan.set(comment.id, comment.status); comment.status = 'orphaned'; }
       } else {
@@ -433,7 +460,7 @@ function lockOwner(lock: string): Owner | undefined {
   } catch { /* no owner to read */ }
   return undefined;
 }
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
 }
 /** Move a lock whose holder is gone out of the way. The new name belongs to that holder and the folder is never empty, so a second taker cannot move a newer lock onto it. */
@@ -479,7 +506,12 @@ export function withStoreLock<T>(folder: string, work: () => T): T {
 
 /** `chapter` and `scope` are set for one chapter of a book in one Word file: its reviewers are recorded by chapter, and its round has a folder of its own. */
 export type Store = { project: string; article: string; folder: string; chapter?: string; scope?: string };
-export function openStore(project: string, article: string): Store { return { project, article, folder: reviewFolder(project, article) }; }
+/** The review of an article. What an earlier command left half done when it was stopped is finished first. */
+export function openStore(project: string, article: string): Store {
+  const store = { project, article, folder: reviewFolder(project, article) };
+  finishWrites(store);
+  return store;
+}
 export const loadState = (store: Store): ReviewState => computeState(readEvents(store.folder).events);
 type Now = { state: ReviewState; events: ReviewEvent[]; /** the state once these happened too */ after: (bodies: EventBody[]) => ReviewState };
 /** Read, decide and append as one step, so two commands never decide on the same old state. One write, on a line of its own even after a cut line. */
@@ -497,13 +529,19 @@ function update<T>(store: Store, decide: (now: Now) => { events: EventBody[]; re
 }
 
 export type AddResult = { added: string[]; unchanged: string[]; refused: ({ index: number } & Refusal)[]; rejectedBefore?: StoredComment[] };
-/** With `skipRejected`, a new comment that offers a change the author already rejected is not added: it comes back in `rejectedBefore`. */
-export function addComments(store: Store, values: unknown[], texts: Texts, reviewer?: string, options: { skipRejected?: boolean } = {}): AddResult {
+/** With `skipRejected`, a new comment that offers a change the author already rejected is not added: it comes back in `rejectedBefore`.
+ * With `asked`, the author asks for these changes now: one that was already settled is offered again, as a comment of its own. */
+export function addComments(store: Store, values: unknown[], texts: Texts, reviewer?: string, options: { skipRejected?: boolean; asked?: boolean } = {}): AddResult {
   return update(store, ({ state }) => {
     const result: AddResult = { added: [], unchanged: [], refused: [] }; const events: EventBody[] = [];
     values.forEach((value, index) => {
       let checked = checkComment(value, texts);
       if (!isRefusal(checked) && reviewer && checked.reviewer !== reviewer) checked = { code: 'wrong-reviewer', message: `this comment is from ${checked.reviewer}, not ${reviewer}` };
+      if (options.asked && !isRefusal(checked) && checked.replacement !== undefined) {
+        const settled = (id: string): boolean => { const old = state.comments.get(id); return old !== undefined && (old.wordId !== undefined || old.status !== 'open'); };
+        const { id } = checked;
+        for (let n = 2; settled(checked.id); n += 1) checked = { ...checked, id: commentId(id, n) };
+      }
       if (isRefusal(checked)) result.refused.push({ index, code: checked.code, message: checked.message });
       else if (state.comments.has(checked.id) || result.added.includes(checked.id)) result.unchanged.push(checked.id);
       else if (options.skipRejected && ownEdit(checked).some((edit) => wasRejected(state, (checked as StoredComment).id, edit))) (result.rejectedBefore ??= []).push(checked);
@@ -651,7 +689,7 @@ export function fileRef(store: Store, path: string): FileRef {
   if (splitName(full).stem !== splitName(store.article).stem) throw fail(`${basename(full)} is not a file of this article`);
   return { path: relativeTo(store.project, full), sha256: sha256(readFileSync(full)), round: splitName(full).round };
 }
-const sameFile = (a: FileRef | null, b: FileRef): boolean => a !== null && a.path === b.path && a.sha256 === b.sha256;
+export const sameFile = (a: FileRef | null, b: FileRef): boolean => a !== null && a.path === b.path && a.sha256 === b.sha256;
 const sameAnchor = (comment: StoredComment, anchor: Anchor): boolean => (['part', 'p', 'quote', 'prefix', 'suffix', 'occurrence', 'textHash'] as const).every((key) => comment[key] === anchor[key])
   && (['part', 'p', 'occurrence', 'textHash'] as const).every((key) => comment.secondQuote?.[key] === anchor.secondQuote?.[key]);
 /** Finds every live comment again in changed text. `inWord` gives the place where Word itself holds a comment now. */
@@ -672,6 +710,18 @@ function anchorEvents(state: ReviewState, texts: Texts, inWord: Map<string, Anch
 }
 const orphanedBy = (events: EventBody[]): string[] => events.flatMap((event) => event.type === 'anchor' && event.anchor === null ? [event.comment] : []);
 
+/** The article went on from another Word file than the one a new copy was made from. */
+export class MovedOn extends Error {}
+const movedOn = (current: FileRef, read: string, command: string): MovedOn => new MovedOn(`ERROR ${command}: ${current.path === read ? `${read} was changed after it was read` : `the article is now in ${current.path}, a newer file than ${read}, which was read`}. Nothing was written. Run ${command === 'revise' ? '/academic-writer:write revise' : 'this'} again from the start, so that nothing you did there is left out.`);
+/** Refuses to go on from a Word file that is not the current one of the review, by path and content. `sha256` is what was read, when that was earlier. */
+export function requireCurrent(store: Store, word: string, command: string, sha256?: string): void {
+  const { file } = loadState(store);
+  const read = fileRef(store, word);
+  if (file && !sameFile(file, { ...read, sha256: sha256 ?? read.sha256 })) throw movedOn(file, read.path, command);
+}
+function stillFrom(state: ReviewState, from: FileRef | undefined): void {
+  if (from && state.file && !sameFile(state.file, from)) throw movedOn(state.file, from.path, 'review');
+}
 function writtenFile(store: Store, applied: ApplyResult): FileRef {
   if (!applied.wrote || !applied.out) throw fail(`no Word file was written${applied.error ? `: ${applied.error}` : ''}`);
   const file = fileRef(store, applied.out);
@@ -682,12 +732,15 @@ function refuseUnknown(state: ReviewState, applied: ApplyResult): void {
   const unknown = [...applied.written, ...applied.skipped].map((item) => item.id).filter((id) => !state.comments.has(id));
   if (unknown.length) throw fail(`the result names comments that are not in this review: ${[...new Set(unknown)].join(', ')}`);
 }
-/** Records one revise round and the Word file that carries it, in one step, so neither is ever there without the other. `before` is the text the plan was made for, `now` the text of the new file; both are absent from Word when nothing could be written there. */
-export function recordRevision(store: Store, outcomes: Outcome[], before: Texts, applied: ApplyResult, now?: Texts): { file: FileRef | null; orphaned: string[] } {
-  const file = applied.wrote ? writtenFile(store, applied) : null;
+/** Records one revise round and the Word file that carries it, in one step, so neither is ever there without the other. `before` is the text the plan was made for, `now` the text of the new file; both are absent from Word when nothing could be written there.
+ * Without `before` the outcomes were checked by the command that was stopped. `made` names the file the new one was made from, and the new one as it was written, when the author may have worked in it since. */
+export function recordRevision(store: Store, outcomes: Outcome[], before: Texts | undefined, applied: ApplyResult, now?: Texts, made: { from?: FileRef; file?: FileRef } = {}): { file: FileRef | null; orphaned: string[] } {
+  const file = applied.wrote ? made.file ?? writtenFile(store, applied) : null;
   return update(store, ({ state, after }) => {
+    stillFrom(state, made.from);
     refuseUnknown(state, applied);
-    const { recorded } = planned(state, outcomes, new Set(outcomes.filter(({ id }) => state.comments.get(id)?.status === 'open').map(({ id }) => id)), before);
+    const open = outcomes.filter(({ id }) => state.comments.get(id)?.status === 'open');
+    const recorded = before ? planned(state, outcomes, new Set(open.map(({ id }) => id)), before).recorded : open;
     const events: EventBody[] = recorded.length ? [{ type: 'responded', outcomes: recorded }] : [];
     if (file) {
       events.push({ type: 'marked', file, written: applied.written, skipped: applied.skipped });
@@ -712,9 +765,10 @@ export function returnTo(store: Store, path: string): boolean {
 }
 
 /** Records what docx_review.py apply wrote; its output becomes the current file. */
-export function markApplied(store: Store, applied: ApplyResult, texts?: Texts): { file: FileRef; written: number; skipped: number; orphaned: string[] } {
+export function markApplied(store: Store, applied: ApplyResult, texts?: Texts, from?: FileRef): { file: FileRef; written: number; skipped: number; orphaned: string[] } {
   const file = writtenFile(store, applied);
   return update(store, ({ state, events: past, after }) => {
+    stillFrom(state, from);
     refuseUnknown(state, applied);
     const before = past.some((event) => event.type === 'marked' && sameFile(event.file, file));
     const events: EventBody[] = before ? [] : [{ type: 'marked', file, written: applied.written, skipped: applied.skipped }];
@@ -756,6 +810,45 @@ function decided(comment: StoredComment, decision: Decision | undefined): { stat
   if (decision === 'accepted' || decision === 'rejected') return { status: decision };
   return { status: 'resolved', reason: decision === 'mixed' ? MIXED : BY_HAND };
 }
+const overall = (states: (string | undefined)[]): Decision => states.some((one) => !one || one === 'pending') ? 'pending'
+  : states.includes('accepted') && states.includes('rejected') ? 'mixed' : states.includes('changed') ? 'changed' : states[0] as Decision;
+/** What the author decided about the suggestion a comment has now, the ones settled before it left out. */
+export function decisionOf(state: ReviewState, id: string): Decision | undefined {
+  const edits = (state.written.get(id) ?? []).filter((edit) => !edit.earlier);
+  return edits.length ? overall(edits.map((edit) => edit.state)) : undefined;
+}
+
+/** The words of `now` that are not in `was`: what somebody typed into a comment. */
+function typedInto(was: string, now: string): string {
+  const a = plain(was).split(' '); const b = now.replace(INVISIBLE_ALL, '').split(/\s+/u).filter(Boolean);
+  const key = b.map((word) => plain(word));
+  const lcs = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i -= 1) for (let j = b.length - 1; j >= 0; j -= 1) lcs[i]![j] = a[i] === key[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  const runs: string[][] = []; let i = 0; let j = 0; let open = false;
+  while (j < b.length) {
+    if (i < a.length && a[i] === key[j]) { i += 1; j += 1; open = false; }
+    else if (i < a.length && lcs[i + 1]![j]! >= lcs[i]![j + 1]!) i += 1;
+    else { if (!open) runs.push([]); runs[runs.length - 1]!.push(b[j]!); open = true; j += 1; }
+  }
+  return runs.map((run) => run.join(' ')).join(' ... ');
+}
+const SOMEBODY = 'Author';
+/** Which stored reply each reply of the file is, also when its text or its number changed: by number, then by author, date and text, then by our own text, and last by author and date when only one of each is left. */
+function pairReplies(known: Reply[], there: Thread['replies']): Map<number, number> {
+  const pairs = new Map<number, number>(); const used = new Set<number>();
+  const pass = (fits: (k: Reply, r: Thread['replies'][number]) => boolean, only = false): void => there.forEach((reply, i) => {
+    if (pairs.has(i)) return;
+    const free = known.flatMap((one, at) => !used.has(at) && fits(one, reply) ? [at] : []);
+    if (!free.length || (only && (free.length > 1 || there.filter((other, n) => !pairs.has(n) && fits(known[free[0]!]!, other)).length > 1))) return;
+    pairs.set(i, free[0]!); used.add(free[0]!);
+  });
+  const text = (one: Reply): string => plain(one.wordBody ?? one.body);
+  pass((k, r) => Boolean(r.paraId) && k.paraId?.toUpperCase() === r.paraId?.toUpperCase());
+  pass((k, r) => k.author === r.author && (k.date ?? null) === r.date && text(k) === plain(r.body));
+  pass((k, r) => k.own && text(k) === plain(r.body));
+  pass((k, r) => k.author === r.author && r.date !== null && k.date === r.date, true);
+  return pairs;
+}
 const UNDECIDED: CommentStatus[] = ['open', 'answered', 'needs-author', 'declined', 'doubted', 'orphaned'];
 
 /** Reads back what the author did in Word: new comments, replies, resolved threads, accepted and rejected suggestions. Doing it twice changes nothing. */
@@ -769,7 +862,13 @@ export function importRead(store: Store, read: ReadResult, texts: Texts, path?: 
     const added: string[] = []; const changed: string[] = []; let replies = 0;
     const setStatus = (id: string, next: { status: CommentStatus; reason?: string }): void => { events.push({ type: 'status', comment: id, ...next }); changed.push(id); };
     const all = [...state.comments.values()];
-    const decisions = new Map(read.suggestions.map((item) => [item.id, item.state]));
+    const decisions = new Map(read.suggestions.map((item) => {
+      const edits = state.written.get(item.id) ?? [];
+      if (!item.edits || item.edits.length !== edits.length) return [item.id, item.state] as const;
+      const states = edits.map((edit, i) => edit.state ?? (item.edits![i] === 'pending' ? undefined : item.edits![i] as Settled));
+      if (states.some((now, i) => now !== edits[i]!.state)) events.push({ type: 'decided', comment: item.id, states: states.map((now) => now ?? null) });
+      return [item.id, overall(states.filter((_, i) => !edits[i]!.earlier))] as const;
+    }));
     const inWord = new Map<string, Anchor>(); const matched = new Set<string>();
     for (const thread of read.threads) {
       const free = all.filter((c) => c.reviewer === 'author' && !matched.has(c.id));
@@ -779,7 +878,8 @@ export function importRead(store: Store, read: ReadResult, texts: Texts, path?: 
       const text = thread.p === null ? undefined : texts.own.get(placeKey(thread.part, thread.p))?.text;
       const anchor: Anchor = at && !isRefusal(at) ? anchorAt(at)
         : { part: thread.part, p: thread.p, quote: thread.quote, prefix: '', suffix: '', occurrence: thread.occurrence ?? 1, textHash: text === undefined ? '' : hashText(text) };
-      const written = thread.replies.filter((reply) => !reply.own).map(({ wordId, paraId, author, date, body }): Reply => ({ wordId, paraId, author, date, body, own: false }));
+      const pairs = pairReplies(known?.replies ?? [], thread.replies);
+      const written = thread.replies.filter((reply, i) => !reply.own && !pairs.has(i)).map(({ wordId, paraId, author, date, body }): Reply => ({ wordId, paraId, author, date, body, own: false }));
       if (!known) {
         const id = commentId('author', thread.author, thread.date, plain(thread.body), thread.quote, anchor.occurrence, anchor.textHash);
         if (state.comments.has(id) || added.includes(id)) continue;
@@ -795,13 +895,27 @@ export function importRead(store: Store, read: ReadResult, texts: Texts, path?: 
       // Word keeps the place of the author's own comment, whatever happened to the words
       if (known.reviewer === 'author' && !sameAnchor(known, anchor)) events.push({ type: 'anchor', comment: known.id, anchor });
       const fresh = written.filter((reply) => !hasReply(known, reply));
+      let rewritten = false;
+      /** Another text than the one last seen: the author's own is taken over, and words typed into ours are the author's answer to it. */
+      const compareText = (one: { own: boolean; body: string; wordBody?: string }, body: string, reply?: number): void => {
+        const was = one.wordBody ?? one.body;
+        if (sameText(body, was) || (!one.own && !body.trim())) return;
+        events.push({ type: 'edited', comment: known.id, ...(reply === undefined ? {} : { reply }), body });
+        if (!one.own) { rewritten = true; return; }
+        // a copy from before the text in Word was recorded can hold more of ours than the comment itself
+        const typed = reply === undefined && one.wordBody === undefined && plain(body).includes(plain(was)) ? '' : typedInto(bare(was), body);
+        if (typed) fresh.push({ author: SOMEBODY, date: null, body: typed, own: false });
+      };
+      compareText({ own: known.reviewer !== 'author', body: known.body, ...(known.wordBody === undefined ? {} : { wordBody: known.wordBody }) }, thread.body);
+      pairs.forEach((at, i) => compareText(known.replies[at]!, thread.replies[i]!.body, at));
       for (const reply of fresh) events.push({ type: 'reply', comment: known.id, reply });
       replies += fresh.length;
       const decision = decisions.get(known.id);
       const verdict = state.decided.has(known.id) ? undefined : decided(known, decision);
-      if (!thread.resolved && (fresh.length || known.wordResolved)) {
+      if (thread.resolvedUnknown && known.wordResolved) events.push({ type: 'unlinked', comment: known.id });
+      if (!thread.resolved && (fresh.length || rewritten || (known.wordResolved && !thread.resolvedUnknown))) {
         if (verdict) events.push({ type: 'status', comment: known.id, ...verdict });
-        setStatus(known.id, { status: 'open', ...(fresh.length ? {} : { reason: 'opened again in Word' }) });
+        setStatus(known.id, { status: 'open', ...(fresh.length || rewritten ? {} : { reason: 'opened again in Word' }) });
       } else if (verdict) setStatus(known.id, verdict);
       else if (thread.resolved && (UNDECIDED.includes(known.status) || (known.status === 'suggested' && decision === undefined))) setStatus(known.id, { status: 'resolved', reason: 'resolved in Word' });
     }
@@ -814,11 +928,10 @@ export function importRead(store: Store, read: ReadResult, texts: Texts, path?: 
     }
     // what the author rejected is remembered for good, whatever happens to the comment later
     for (const item of read.suggestions) {
-      if (item.state !== 'rejected' && item.state !== 'mixed') continue;
       const known = state.rejected.filter((old) => old.comment === item.id);
       const edits = (state.written.get(item.id) ?? []).filter((edit, i) => (item.edits?.[i] ?? item.state) === 'rejected'
         && !known.some((old) => old.quote === edit.quote && old.replacement === edit.replacement && old.p === edit.p && old.occurrence === edit.occurrence));
-      if (edits.length) events.push({ type: 'rejected', comment: item.id, edits });
+      if (edits.length) events.push({ type: 'rejected', comment: item.id, edits: edits.map(({ part, p, quote, occurrence, replacement, prefix, suffix }) => ({ part, p, quote, occurrence, replacement, prefix, suffix })) });
     }
     events.push(...anchorEvents(after(events), texts, inWord));
     return { events, result: { added, replies, changed, orphaned: orphanedBy(events) } };
@@ -829,9 +942,9 @@ export function importRead(store: Store, read: ReadResult, texts: Texts, path?: 
 export function knownForRead(state: ReviewState): unknown[] {
   return [...state.comments.values()].filter((c) => c.wordId !== undefined || c.revisionIds?.length).map((c) => {
     return {
-      id: c.id, reviewer: c.reviewer, author: c.author ?? '', date: c.date ?? null, wordId: c.wordId ?? null, paraId: c.paraId ?? null, body: c.body,
-      replies: c.replies.flatMap((r) => r.own && r.wordId ? [{ wordId: r.wordId, paraId: r.paraId ?? null }] : []), revisionIds: c.revisionIds ?? [],
-      ...(c.revisionAuthor ? { revisionAuthor: c.revisionAuthor } : {}), ...(c.revisionDate ? { revisionDate: c.revisionDate } : {}), edits: state.written.get(c.id) ?? [],
+      id: c.id, reviewer: c.reviewer, author: c.author ?? '', date: c.date ?? null, wordId: c.wordId ?? null, paraId: c.paraId ?? null, body: c.wordBody ?? c.body,
+      replies: c.replies.flatMap((r) => r.wordId ? [{ wordId: r.wordId, paraId: r.paraId ?? null, own: r.own, author: r.author, date: r.date ?? null, body: r.wordBody ?? r.body }] : []), revisionIds: c.revisionIds ?? [],
+      ...(c.revisionAuthor ? { revisionAuthor: c.revisionAuthor } : {}), ...(c.revisionDate ? { revisionDate: c.revisionDate } : {}), edits: (state.written.get(c.id) ?? []).map(({ earlier: _, ...edit }) => edit),
     };
   });
 }

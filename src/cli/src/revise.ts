@@ -11,7 +11,8 @@ import { dataDir, inProject, isInside, projectDir, realPath } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
-import { checkPlan, fileRef, loadState, nextReviewFile, openStore, pending, recordRevision, returnTo, shapeProblems, splitName, textsOf, toAudit, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
+import { checkPlan, decisionOf, fileRef, loadState, openStore, pending, recordRevision, requireCurrent, returnTo, shapeProblems, splitName, textsOf, toAudit, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
+import { applyNext, finishedRound, strayCopies, type Next } from './writes.ts';
 import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, parseAnswer, python, quotedIn, readText, refuseOpen, remove, sourcesFile, sync, writeJson, writeText } from './review-run.ts';
 import { around, chaptersIn, type ChapterRows } from './book-chapters.ts';
 import type { Paragraph } from './review.ts';
@@ -266,8 +267,7 @@ export function prepareRevision(store: Store, options: { run?: string; take?: 'c
   if (!asked.length) emit(run, 'revise', 'step_end', { step: 'read' }, store.project);
 
   const known = new Set(before.comments.keys());
-  const states = new Map(read.suggestions.map((item) => [item.id, item.state]));
-  const decided = [...state.decided].filter((id) => !before.decided.has(id)).map((id) => states.get(id));
+  const decided = [...state.decided].filter((id) => !before.decided.has(id)).map((id) => decisionOf(state, id));
   const count = (name: string): number => decided.filter((item) => item === name).length;
   // what the author wrote, for the question whether some of it is about their style or about the plugin
   const words = [
@@ -277,7 +277,7 @@ export function prepareRevision(store: Store, options: { run?: string; take?: 'c
   const wordsFile = join(folder, 'author-said.json');
   if (words.length) writeJson(wordsFile, words);
   const ours = !before.file && read.threads.some((thread) => /\((?:Claude|Gemini|automatic check)\)$/u.test(thread.author));
-  const warnings = [...(read.warnings ?? []), ...(ours ? ['This file holds comments of our reviewers, but no review is recorded under its name. If you renamed or moved it, give it back its old name and place and start again; otherwise those comments are read as if you wrote them.'] : [])];
+  const warnings = [...(read.warnings ?? []), ...strayCopies(store), ...(ours ? ['This file holds comments of our reviewers, but no review is recorded under its name. If you renamed or moved it, give it back its old name and place and start again; otherwise those comments are read as if you wrote them.'] : [])];
   return {
     run, word: revision.word,
     read: { newComments: [...state.comments.values()].filter((c) => c.reviewer === 'author' && !known.has(c.id)).length, accepted: count('accepted'), rejected: count('rejected'), partly: count('mixed'), changedByHand: count('changed') },
@@ -498,21 +498,16 @@ function applyInput(outcomes: Outcome[], state: ReviewState): object {
   };
 }
 /** One new Word file, or the ids of suggestions Word cannot hold; then the file is taken away again, because their comments must not end up resolved. */
-function writeWord(store: Store, word: string, outcomes: Outcome[], state: ReviewState): { result: ApplyResult; unmade: Set<string> } {
+function writeWord(store: Store, revision: Revision, word: string, outcomes: Outcome[], state: ReviewState): { next: Next; unmade: Set<string> } {
   const file = join(folderOf(store), 'apply.json');
   const input = applyInput(outcomes, state);
   const problems = shapeProblems('applyInput', input);
   if (problems.length) throw fail(`the list of changes is not in the expected form: ${problems.slice(0, 3).join('; ')}`);
   writeJson(file, input);
-  const out = nextReviewFile(store.project, resolve(store.project, store.article), state.file);
-  inProject(store.project, dirname(out), 'revise');
-  const run = python('docx_review.py', ['apply', word, file, out]);
-  let result: ApplyResult | undefined;
-  try { result = JSON.parse(run.stdout) as ApplyResult; } catch { result = undefined; }
-  if (run.status !== 0 || !result) throw fail(result?.error ?? (run.stderr.trim() || 'the Word file could not be written'));
-  const unmade = new Set(result.skipped.filter((item) => item.what === 'suggestion').map((item) => item.id));
-  if (unmade.size && result.wrote) rmSync(out, { force: true });
-  return { result, unmade };
+  const next = applyNext(store, word, file, 'revise', { run: revision.run, outcomes });
+  const unmade = new Set(next.result.skipped.filter((item) => item.what === 'suggestion').map((item) => item.id));
+  if (unmade.size) next.discard();
+  return { next, unmade };
 }
 function byHand(outcome: Outcome, hebrew: boolean): Outcome {
   const changes = (outcome.edits ?? []).map(({ quote, replacement }) => hebrew ? `במקום "${quote}": "${replacement}"` : `instead of "${quote}": "${replacement}"`).join('; ');
@@ -569,35 +564,45 @@ export function buildRevision(store: Store, options: { leaveOut?: string[]; conf
   const unknown = names.filter((name) => !(GROUPS as readonly string[]).includes(name) && !revision.outcomes.some((outcome) => outcome.id === name));
   if (unknown.length) throw fail(`--leave-out names something that is not in this round: ${unknown.join(', ')}`);
   let chosen = revision.outcomes.filter((outcome) => !names.includes(outcome.id) && !names.includes(group(outcome)));
+  const finished = finishedRound(store, revision.run);
   const counts = (list: Outcome[]): Record<string, number> => Object.fromEntries((['ask-author', 'suggest', 'answer', 'decline'] as const).map((name) => [name, list.filter((outcome) => outcome.outcome === name).length]));
+  if (finished) { // the file was written and recorded, and the command was stopped before it could say so
+    revision.done = { word: finished.word, counts: counts(finished.outcomes), message: summary(store, revision, finished.outcomes, finished.word, [], true) };
+    save(store, revision);
+    return { wrote: true, ...revision.done };
+  }
   const word = resolve(store.project, revision.word);
   if (!chosen.length) return { wrote: false, word: revision.word, counts: counts([]), message: summary(store, revision, [], revision.word, [], false) };
   if (!existsSync(word)) throw fail(`there is no file ${revision.word}`);
   inProject(store.project, word, 'revise');
   refuseOpen(word, 'revise');
   if (fileRef(store, word).sha256 !== revision.sha256) throw fail(`${revision.word} was changed after it was read. Run "aw revise prepare" again, so that nothing you wrote is missed.`);
+  requireCurrent(store, word, 'revise', revision.sha256);
 
   const paragraphs = dumpFile(revision.dump);
   revision.leftOut = revision.outcomes.filter((outcome) => !chosen.includes(outcome)).map((outcome) => outcome.id);
-  let result: ApplyResult;
+  let next: Next;
   for (;;) {
     const missing = missingAudits(store, revision, chosen, paragraphs, options.confirmUnchecked ?? []);
     if (missing) return missing;
-    const tried = writeWord(store, word, chosen, state);
-    result = tried.result;
+    const tried = writeWord(store, revision, word, chosen, state);
+    next = tried.next;
     if (!tried.unmade.size) break;
     // without these the paragraphs read differently, so the check above runs again
     const settle = (list: Outcome[]): Outcome[] => list.map((outcome) => tried.unmade.has(outcome.id) ? byHand(outcome, inHebrew(paragraphs)) : outcome);
     chosen = settle(chosen); revision.outcomes = settle(revision.outcomes);
     save(store, revision);
   }
-  const outcomes = chosen;
+  const outcomes = chosen; const { result } = next;
   emit(revision.run, 'revise', 'step_start', { step: 'update-draft' }, store.project);
-  recordRevision(store, outcomes, textsOf(paragraphs), result, result.wrote && result.out ? textsOf(dumpArticle(result.out)) : undefined);
   const now = result.wrote && result.out ? shown(store, result.out) : revision.word;
-  const message = summary(store, revision, outcomes, now, result.skipped, result.wrote);
-  revision.done = { word: now, counts: counts(outcomes), message };
-  save(store, revision);
+  const message = next.record((from) => {
+    recordRevision(store, outcomes, textsOf(paragraphs), result, result.wrote && result.out ? textsOf(dumpArticle(result.out)) : undefined, { from });
+    const text = summary(store, revision, outcomes, now, result.skipped, result.wrote);
+    revision.done = { word: now, counts: counts(outcomes), message: text };
+    save(store, revision);
+    return text;
+  });
   emit(revision.run, 'revise', 'step_end', { step: 'update-draft' }, store.project);
   return { wrote: result.wrote, word: now, counts: counts(outcomes), message };
 }
