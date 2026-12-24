@@ -11,7 +11,7 @@ import { dataDir, projectDir } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
-import { checkPlan, fileRef, loadState, needsAudit, nextReviewFile, openStore, pending, proposedParagraphs, recordRevision, returnTo, shapeProblems, splitName, textsOf, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts } from './comments.ts';
+import { checkPlan, fileRef, loadState, nextReviewFile, openStore, pending, recordRevision, returnTo, shapeProblems, splitName, textsOf, toAudit, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
 import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, parseAnswer, python, quotedIn, readText, refuseOpen, sourcesFile, sync, writeJson, writeText } from './review-run.ts';
 import type { Paragraph } from './review.ts';
 
@@ -119,6 +119,8 @@ type Revision = {
   checked: boolean; audits: (Who & { entries: Audited[] })[]; audited: boolean;
   /** Keys of the proposed paragraphs that passed the auditor, and the suggestions that need the check while the article has no source list. */
   passed: string[]; unchecked: string[];
+  /** What the author left out at the last build, and how many times paragraphs were sent to the auditor. */
+  leftOut: string[]; auditRound: number;
   done?: { word: string; counts: Record<string, number>; message: string };
 };
 
@@ -200,7 +202,7 @@ export function prepareRevision(store: Store, options: { run?: string; take?: 'c
   if (existsSync(voice)) writeText(rules, readText(voice));
   if (state.rejected.length) writeJson(rejections, state.rejected.map(({ part, p, quote, replacement }) => ({ part, p, quote, replacement })));
   const revision: Revision = {
-    v: 1, run, word: shown(store, word), sha256: read.sha256, dump, asked: asked.map((c) => c.id), atLimit: atLimit.map((c) => c.id), outcomes: [], problems: [], checked: !asked.length, audits: [], audited: false, passed: [], unchecked: [],
+    v: 1, run, word: shown(store, word), sha256: read.sha256, dump, asked: asked.map((c) => c.id), atLimit: atLimit.map((c) => c.id), outcomes: [], problems: [], checked: !asked.length, audits: [], audited: false, passed: [], unchecked: [], leftOut: [], auditRound: 0,
   };
   save(store, revision);
   if (!asked.length) emit(run, 'revise', 'step_end', { step: 'read' }, store.project);
@@ -274,7 +276,7 @@ export function checkAnswer(store: Store, options: { retry?: boolean } = {}): ob
     revision.outcomes.push(...good, ...questions);
   }
   revision.checked = true;
-  prepareAudit(store, revision, paragraphs, texts);
+  prepareAudit(store, revision, revision.outcomes, paragraphs, texts);
   save(store, revision);
   emit(revision.run, 'revise', 'step_end', { step: 'read' }, store.project);
   return ready(store, revision);
@@ -282,31 +284,27 @@ export function checkAnswer(store: Store, options: { retry?: boolean } = {}): ob
 
 /** One proposed paragraph, by its place and its exact text: a verdict counts for this text and no other. */
 const keyOf = (row: Paragraph): string => createHash('sha256').update(JSON.stringify([row.part, row.p, row.text])).digest('hex');
-/** Every paragraph that a suggestion near a citation would change goes to the auditor, as it would read. The comment and the reply never go. */
-function prepareAudit(store: Store, revision: Revision, paragraphs: Paragraph[], texts: Texts): void {
-  const entries = new Map<string, { row: Paragraph; ids: string[] }>();
-  const toCheck = revision.outcomes.filter((outcome) => needsAudit(outcome, texts));
+/** The paragraphs that still have no PASS for exactly the text these outcomes would give them. */
+const notPassed = (revision: Revision, outcomes: Outcome[], texts: Texts): ToAudit[] => toAudit(outcomes, texts).filter(({ row }) => !revision.passed.includes(keyOf(row)));
+/** Sends to the auditor every paragraph that needs a check and has none, as it would read. The comments and the replies never go. */
+function prepareAudit(store: Store, revision: Revision, outcomes: Outcome[], paragraphs: Paragraph[], texts: Texts): void {
+  const open = notPassed(revision, outcomes, texts);
+  revision.audits = [];
   if (!sourcesFile(store.project)) {
     // nothing to check against: the author is asked about each of these by name
-    Object.assign(revision, { unchecked: toCheck.map((outcome) => outcome.id), audited: true });
+    Object.assign(revision, { unchecked: [...new Set(open.flatMap(({ ids }) => ids))], audited: true });
     return;
   }
-  for (const outcome of toCheck) {
-    for (const row of proposedParagraphs(outcome.edits ?? [], texts)) {
-      const key = keyOf(row);
-      const entry = entries.get(key) ?? { row, ids: [] };
-      entry.ids.push(outcome.id);
-      entries.set(key, entry);
-    }
-  }
-  const rows = [...entries].map(([key, entry], i) => ({ ...entry, key, n: i + 1 }));
+  const rows = open.map((entry, i) => ({ ...entry, n: i + 1 }));
   const size = thresholds.review.auditParagraphs;
+  if (rows.length) revision.auditRound += 1;
   for (let at = 0; at < rows.length; at += size) {
-    const name = `audit-${String(at / size + 1).padStart(2, '0')}`;
+    // a name of its own for every round, so an answer to an earlier text is never read as one to this text
+    const name = `audit-${revision.auditRound}-${String(at / size + 1).padStart(2, '0')}`;
     const file = join(folderOf(store), `${name}.txt`);
     const batch = rows.slice(at, at + size);
     writeText(file, auditBatch(batch.map(({ row, n }) => ({ ...row, p: n })), paragraphs));
-    revision.audits.push({ agent: 'academic-writer:auditor', prompt: auditPrompt(store.project, revision.run, `revise-${name}`, file), answer: answerFile(store, name), entries: batch.map(({ row, key, ids, n }) => ({ n, key, ids, text: row.text })) });
+    revision.audits.push({ agent: 'academic-writer:auditor', prompt: auditPrompt(store.project, revision.run, `revise-${name}`, file), answer: answerFile(store, name), entries: batch.map(({ row, ids, n }) => ({ n, key: keyOf(row), ids, text: row.text })) });
   }
   revision.audited = !revision.audits.length;
 }
@@ -376,14 +374,16 @@ export function auditAnswer(store: Store, options: { final?: boolean } = {}): ob
     else found.forEach(([row], i) => verdicts.set(entries[i].n, { verdict: String(row.verdict), feedback: String(row.feedback ?? '') }));
   }
   if (again.length && !options.final) return { ready: false, again };
-  const hebrew = inHebrew(dumpFile(revision.dump));
+  const paragraphs = dumpFile(revision.dump);
+  const hebrew = inHebrew(paragraphs);
   for (const { entries } of revision.audits) for (const { n, key, ids, text } of entries) {
     const row = verdicts.get(n);
     if (row?.verdict === 'PASS') { revision.passed.push(key); continue; }
     const refused = refusedByAuditor('', row?.feedback ?? '', row?.verdict === 'FAIL', text, hebrew);
     revision.outcomes = revision.outcomes.map((outcome) => outcome.outcome === 'suggest' && ids.includes(outcome.id) ? { ...refused, id: outcome.id } : outcome);
   }
-  revision.audited = true;
+  // a suggestion that fell away changes how the other paragraphs it touched would read, so those are asked about again
+  prepareAudit(store, revision, revision.outcomes.filter((outcome) => !revision.leftOut.includes(outcome.id)), paragraphs, textsOf(paragraphs));
   save(store, revision);
   return ready(store, revision);
 }
@@ -401,29 +401,25 @@ function applyInput(outcomes: Outcome[], state: ReviewState): object {
     resolved: outcomes.filter((outcome) => outcome.outcome === 'suggest').map(({ id }) => ({ ...thread(id), resolved: true })),
   };
 }
-function writeWord(store: Store, word: string, outcomes: Outcome[], state: ReviewState, hebrew: boolean): { outcomes: Outcome[]; result: ApplyResult } {
+/** One new Word file, or the ids of suggestions Word cannot hold; then the file is taken away again, because their comments must not end up resolved. */
+function writeWord(store: Store, word: string, outcomes: Outcome[], state: ReviewState): { result: ApplyResult; unmade: Set<string> } {
   const file = join(folderOf(store), 'apply.json');
-  let now = outcomes;
-  for (;;) {
-    const input = applyInput(now, state);
-    const problems = shapeProblems('applyInput', input);
-    if (problems.length) throw fail(`the list of changes is not in the expected form: ${problems.slice(0, 3).join('; ')}`);
-    writeJson(file, input);
-    const out = nextReviewFile(store.project, resolve(store.project, store.article), state.file);
-    const run = python('docx_review.py', ['apply', word, file, out]);
-    let result: ApplyResult | undefined;
-    try { result = JSON.parse(run.stdout) as ApplyResult; } catch { result = undefined; }
-    if (run.status !== 0 || !result) throw fail(result?.error ?? (run.stderr.trim() || 'the Word file could not be written'));
-    // a suggestion Word cannot hold is not made at all: its comment must not end up resolved
-    const unmade = new Set(result.skipped.filter((item) => item.what === 'suggestion').map((item) => item.id));
-    if (!unmade.size) return { outcomes: now, result };
-    if (result.wrote) rmSync(out, { force: true });
-    now = now.map((outcome) => {
-      if (!unmade.has(outcome.id)) return outcome;
-      const changes = (outcome.edits ?? []).map(({ quote, replacement }) => hebrew ? `במקום "${quote}": "${replacement}"` : `instead of "${quote}": "${replacement}"`).join('; ');
-      return question(outcome.id, `${hebrew ? 'את השינוי הזה אי אפשר לרשום בקובץ כהצעה, ואפשר להכניס אותו ביד' : 'This change cannot be written into the file as a suggestion; it can be made by hand'}: ${changes}. ${outcome.reply}`);
-    });
-  }
+  const input = applyInput(outcomes, state);
+  const problems = shapeProblems('applyInput', input);
+  if (problems.length) throw fail(`the list of changes is not in the expected form: ${problems.slice(0, 3).join('; ')}`);
+  writeJson(file, input);
+  const out = nextReviewFile(store.project, resolve(store.project, store.article), state.file);
+  const run = python('docx_review.py', ['apply', word, file, out]);
+  let result: ApplyResult | undefined;
+  try { result = JSON.parse(run.stdout) as ApplyResult; } catch { result = undefined; }
+  if (run.status !== 0 || !result) throw fail(result?.error ?? (run.stderr.trim() || 'the Word file could not be written'));
+  const unmade = new Set(result.skipped.filter((item) => item.what === 'suggestion').map((item) => item.id));
+  if (unmade.size && result.wrote) rmSync(out, { force: true });
+  return { result, unmade };
+}
+function byHand(outcome: Outcome, hebrew: boolean): Outcome {
+  const changes = (outcome.edits ?? []).map(({ quote, replacement }) => hebrew ? `במקום "${quote}": "${replacement}"` : `instead of "${quote}": "${replacement}"`).join('; ');
+  return question(outcome.id, `${hebrew ? 'את השינוי הזה אי אפשר לרשום בקובץ כהצעה, ואפשר להכניס אותו ביד' : 'This change cannot be written into the file as a suggestion; it can be made by hand'}: ${changes}. ${outcome.reply}`);
 }
 
 const about = (c: StoredComment | undefined): string => c?.quote ? `"${c.quote}"` : 'the article as a whole';
@@ -446,14 +442,24 @@ function summary(store: Store, revision: Revision, chosen: Outcome[], word: stri
   return lines.join('\n');
 }
 
-/** Nothing that rests on a source is written without a PASS for exactly the text it proposes, or, when the article has no source list, without the author's word on it. Decided here again from the text, whatever was recorded before. */
-function refuseUnaudited(revision: Revision, chosen: Outcome[], texts: Texts, confirmed: string[]): void {
-  const passed = new Set(revision.passed);
-  const left = chosen.filter((outcome) => needsAudit(outcome, texts) && !proposedParagraphs(outcome.edits ?? [], texts).every((row) => passed.has(keyOf(row))));
-  const unasked = left.filter((outcome) => revision.unchecked.includes(outcome.id) && !confirmed.includes(outcome.id) && !confirmed.includes('all'));
-  if (unasked.length) throw fail(`the source of ${unasked.length} suggestion(s) was not checked, because the article has no source list. Ask the author about each, then name those they agreed to with --confirm-unchecked and the others with --leave-out: ${unasked.map((o) => o.id).join(', ')}`);
-  const refused = left.filter((outcome) => !revision.unchecked.includes(outcome.id));
-  if (refused.length) throw fail(`the check against the sources is missing for ${refused.length} suggestion(s), so nothing was written: ${refused.map((o) => o.id).join(', ')}. Run "aw revise prepare" again, or leave them out.`);
+/** Nothing that rests on a source is written without a PASS for exactly the text the chosen outcomes give together, or, when the article has no source
+ * list, without the author's word on it. Decided here again from the text, whatever was recorded before. Returns the audits that are missing. */
+function missingAudits(store: Store, revision: Revision, chosen: Outcome[], paragraphs: Paragraph[], confirmed: string[]): object | undefined {
+  const texts = textsOf(paragraphs);
+  const open = notPassed(revision, chosen, texts);
+  if (!open.length) return undefined;
+  prepareAudit(store, revision, chosen, paragraphs, texts);
+  if (revision.audited) {
+    const unasked = revision.unchecked.filter((id) => !confirmed.includes(id) && !confirmed.includes('all'));
+    if (unasked.length) throw fail(`the source of ${unasked.length} suggestion(s) was not checked, because the article has no source list. Ask the author about each, then name those they agreed to with --confirm-unchecked and the others with --leave-out: ${unasked.join(', ')}`);
+    return undefined;
+  }
+  save(store, revision);
+  return {
+    wrote: false, needsAudit: true, paragraphs: open.map(({ row }) => ({ part: row.part, p: row.p, begins: Array.from(row.text).slice(0, 60).join('') })),
+    why: 'These paragraphs would read differently from what was checked against the sources, so nothing was written. Run the audits and "aw revise audit", then this command again.',
+    audit: revision.audits.map(({ agent, prompt, answer }) => ({ agent, prompt, answer })),
+  };
 }
 
 export function buildRevision(store: Store, options: { leaveOut?: string[]; confirmUnchecked?: string[] } = {}): object {
@@ -465,7 +471,7 @@ export function buildRevision(store: Store, options: { leaveOut?: string[]; conf
   const group = (outcome: Outcome): string => groupOf(outcome, state.comments.get(outcome.id), revision);
   const unknown = names.filter((name) => !(GROUPS as readonly string[]).includes(name) && !revision.outcomes.some((outcome) => outcome.id === name));
   if (unknown.length) throw fail(`--leave-out names something that is not in this round: ${unknown.join(', ')}`);
-  const chosen = revision.outcomes.filter((outcome) => !names.includes(outcome.id) && !names.includes(group(outcome)));
+  let chosen = revision.outcomes.filter((outcome) => !names.includes(outcome.id) && !names.includes(group(outcome)));
   const counts = (list: Outcome[]): Record<string, number> => Object.fromEntries((['ask-author', 'suggest', 'answer', 'decline'] as const).map((name) => [name, list.filter((outcome) => outcome.outcome === name).length]));
   const word = resolve(store.project, revision.word);
   if (!chosen.length) return { wrote: false, word: revision.word, counts: counts([]), message: summary(store, revision, [], revision.word, [], false) };
@@ -474,9 +480,21 @@ export function buildRevision(store: Store, options: { leaveOut?: string[]; conf
   if (fileRef(store, word).sha256 !== revision.sha256) throw fail(`${revision.word} was changed after it was read. Run "aw revise prepare" again, so that nothing you wrote is missed.`);
 
   const paragraphs = dumpFile(revision.dump);
-  refuseUnaudited(revision, chosen, textsOf(paragraphs), options.confirmUnchecked ?? []);
+  revision.leftOut = revision.outcomes.filter((outcome) => !chosen.includes(outcome)).map((outcome) => outcome.id);
+  let result: ApplyResult;
+  for (;;) {
+    const missing = missingAudits(store, revision, chosen, paragraphs, options.confirmUnchecked ?? []);
+    if (missing) return missing;
+    const tried = writeWord(store, word, chosen, state);
+    result = tried.result;
+    if (!tried.unmade.size) break;
+    // without these the paragraphs read differently, so the check above runs again
+    const settle = (list: Outcome[]): Outcome[] => list.map((outcome) => tried.unmade.has(outcome.id) ? byHand(outcome, inHebrew(paragraphs)) : outcome);
+    chosen = settle(chosen); revision.outcomes = settle(revision.outcomes);
+    save(store, revision);
+  }
+  const outcomes = chosen;
   emit(revision.run, 'revise', 'step_start', { step: 'update-draft' }, store.project);
-  const { outcomes, result } = writeWord(store, word, chosen, state, inHebrew(paragraphs));
   recordRevision(store, outcomes, textsOf(paragraphs), result, result.wrote && result.out ? textsOf(dumpArticle(result.out)) : undefined);
   const now = result.wrote && result.out ? shown(store, result.out) : revision.word;
   const message = summary(store, revision, outcomes, now, result.skipped, result.wrote);
@@ -495,7 +513,7 @@ const USAGE = `expected aw revise <command> --article <file.docx or file.md>, on
   audit    [--final]
   build    [--leave-out <comment id or group>,...] [--confirm-unchecked <comment id>,...|all]`;
 
-/** Exit codes: 0 done, 2 refused or a bad call, 3 the file is open in Word. */
+/** Exit codes: 0 done, 2 refused or a bad call, 3 the file is open in Word, 4 nothing written because paragraphs still need the auditor. */
 export function runReviseCli(args: string[]): number {
   const value = (name: string): string | undefined => {
     const at = args.indexOf(name);
@@ -520,7 +538,7 @@ export function runReviseCli(args: string[]): number {
         : command === 'audit' ? auditAnswer(store, { final: args.includes('--final') })
           : buildRevision(store, { leaveOut: list('--leave-out'), confirmUnchecked: list('--confirm-unchecked') });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-    return 0;
+    return 'needsAudit' in result ? 4 : 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'ERROR revise: unknown failure';
     process.stderr.write(`${message}\n`);

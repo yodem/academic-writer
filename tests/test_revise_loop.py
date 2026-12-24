@@ -183,7 +183,7 @@ def test_from_a_reviewed_word_file_to_the_next_one_and_once_more(article):
     # the auditor reads paragraphs of the article as they would read, never a comment or a reply
     [auditor] = check["audit"]
     batch = Path(re.search("this file: (.+)", auditor["prompt"]).group(1)).read_text(encoding="utf-8")
-    assert "ולכן, לדבריו, שירתו אפלה." in batch and "הדפוס הראשון ראה אור בעיר הנמל." in batch and "[footnote] לוי, הגן הנעול" in batch
+    assert "את רוב שיריו בלילה, ולכן, לדבריו, שירתו אפלה." in batch and "הדפוס הראשון ראה אור בעיר הנמל." in batch and "[footnote] לוי, הגן הנעול" in batch
     for private in ("נוסף השלב החסר", "הושמטה השנה", REMARKS["gap"][5], "בדקתי"):
         assert private not in batch + auditor["prompt"]
     numbers = {re.search(r"PARAGRAPH_INDEX: (\d+)", block).group(0): block for block in batch.split("\n\n") if "PARAGRAPH_INDEX" in block}
@@ -370,10 +370,42 @@ def test_a_suggestion_near_a_note_is_written_only_with_a_pass_for_its_own_text(a
     good = state.read_text(encoding="utf-8")
     state.write_text(good.replace("יצא לאור", "הופיע"), encoding="utf-8")
     done = refused()
-    assert done.returncode == 2 and "check against the sources is missing" in done.stderr
+    assert done.returncode == 4 and json.loads(done.stdout)["audit"]
     assert not (article.folder / "a.review-2.docx").exists()
     state.write_text(good, encoding="utf-8")
     assert article.revise("build")["counts"]["suggest"] == 1
+
+
+def test_two_suggestions_in_one_paragraph_need_a_pass_for_the_text_they_give_together(article):
+    article.review_copy()
+    got = article.revise("prepare")
+    first, second, both = PROPOSED, TEXTS[1].replace("בעיר הנמל", "בנמל"), PROPOSED.replace("בעיר הנמל", "בנמל")
+    article.answer(got["responder"]["answer"], {"outcomes": [
+        suggest(article.ids["source"], "קוצר", (1, "ראה אור", "יצא לאור")), suggest(article.ids["gap"], "קוצר", (1, "בעיר הנמל", "בנמל")),
+        says(article.ids["flow"], "answer", "כך.")]})
+    [auditor] = article.revise("check")["audit"]
+    passed = lambda text: {"paragraphIndex": 1, "verdict": "PASS", "feedback": "", "taggedText": text}  # noqa: E731
+    # each version alone passed; the paragraph with both was never read
+    for rows in ([passed(first), dict(passed(second), paragraphIndex=2)], [passed(first)], [passed(second)]):
+        article.answer(auditor["answer"], {"results": rows})
+        assert article.revise("audit")["again"]
+        assert article.aw("revise", "build", "--article", "a.md").returncode == 2
+    article.answer(auditor["answer"], {"results": [passed(both)]})
+    assert article.revise("audit")["ready"]
+    # with one of them left out the paragraph reads differently, so it is asked about again, by name
+    without = ("revise", "build", "--article", "a.md", "--leave-out", article.ids["gap"])
+    done = article.aw(*without)
+    asked = json.loads(done.stdout)
+    assert done.returncode == 4 and asked["wrote"] is False and asked["paragraphs"][0]["begins"].startswith("הדפוס הראשון יצא לאור")
+    assert not (article.folder / "a.review-2.docx").exists()
+    [again] = asked["audit"]
+    assert again["answer"] != auditor["answer"]  # the old answer is not read as one to this text
+    article.answer(again["answer"], {"results": [passed(first)]})
+    assert article.revise("audit")["ready"]
+    built = article.ok(*without)
+    assert built["wrote"] and built["counts"]["suggest"] == 1
+    assert texts(root(article.folder / "a.review-2.docx"))[1] == first + "[1]"
+    assert article.comments()[article.ids["gap"]]["status"] == "open"
 
 
 @pytest.mark.parametrize("verdict", [None, "PARTIAL"])

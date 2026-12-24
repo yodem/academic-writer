@@ -603,16 +603,33 @@ export function checkPlan(state: ReviewState, answer: unknown, asked: string[], 
   }
   return { good, bad };
 }
-/** A suggestion that is checked against the sources before it is written: when a paragraph it edits rests on one, before the change or after it. The model's own flag can only add a check. */
-export function needsAudit(outcome: Outcome, texts: Texts): boolean {
-  if (outcome.outcome !== 'suggest') return false;
-  const after = proposedParagraphs(outcome.edits ?? [], texts);
-  const before = after.flatMap((row) => texts.own.get(placeKey(row.part, row.p)) ?? []);
-  return outcome.touchesCitation === true || [...before, ...after].some(restsOnSource);
+/** A paragraph as it would read with every suggestion that touches it, and the comments those suggestions answer. */
+export type ToAudit = { row: Paragraph; ids: string[] };
+/** The paragraphs that are checked against the sources before these outcomes are written. Suggestions of one paragraph are read together, on top of
+ * the ones still waiting in Word, which the text already holds. A paragraph is checked when it rests on a source as it is, with any one of the
+ * suggestions, or with all of them; the model's own flag can only add a check. */
+export function toAudit(outcomes: Outcome[], texts: Texts): ToAudit[] {
+  const places = new Map<string, { edits: Edit[]; ids: string[]; flagged: boolean; versions: Paragraph[] }>();
+  for (const { id, outcome, edits = [], touchesCitation } of outcomes) {
+    if (outcome !== 'suggest') continue;
+    for (const version of proposedParagraphs(edits, texts)) {
+      const key = placeKey(version.part, version.p);
+      const place = places.get(key) ?? { edits: [], ids: [], flagged: false, versions: [texts.own.get(key) as Paragraph] };
+      place.edits.push(...edits.filter((edit) => placeKey(edit.part, edit.p) === key));
+      place.ids.push(id);
+      place.versions.push(version);
+      if (touchesCitation) place.flagged = true;
+      places.set(key, place);
+    }
+  }
+  return [...places.values()].flatMap(({ edits, ids, flagged, versions }) => {
+    const [row] = proposedParagraphs(edits, texts);
+    return flagged || [...versions, row].some(restsOnSource) ? [{ row, ids }] : [];
+  });
 }
-/** The paragraphs these edits touch, as they would read with them. */
+/** The paragraphs these edits touch, as they would read with all of them; the same edit twice counts once. */
 export function proposedParagraphs(edits: Edit[], texts: Texts): Paragraph[] {
-  const spans = spansOf('', edits, texts);
+  const spans = [...new Map(spansOf('', edits, texts).map((span) => [JSON.stringify([span.place, span.start, span.end, span.replacement]), span])).values()];
   return [...new Set(spans.map((span) => span.place))].map((place) => {
     const paragraph = texts.own.get(place) as Paragraph;
     const text = spans.filter((span) => span.place === place).sort((a, b) => b.start - a.start).reduce((now, span) => now.slice(0, span.start) + span.replacement + now.slice(span.end), paragraph.text);

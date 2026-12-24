@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyPlan, classify, __setDataDir, __confirm } from '../src/revise.js';
-import { checkPlan, computeState, needsAudit, restsOnSource, textsOf, type Paragraph, type ReviewEvent, type StoredComment } from '../src/comments.js';
+import { checkPlan, computeState, restsOnSource, textsOf, toAudit, type Paragraph, type ReviewEvent, type StoredComment } from '../src/comments.js';
 import { __setTransport } from '../src/gemini.js';
 import { setPathArguments } from '../src/paths.js';
 import { mkdtempSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -93,10 +93,16 @@ test('code decides what is checked against the sources, and the flag of the mode
   const row = (text: string, over: Partial<Paragraph> = {}): Paragraph => ({ p: 0, part: 'body', style: '', heading: null, text, ...over });
   for (const cited of [row('הבית נבנה.', { notes: ['footnote:1'] }), row('הבית נבנה (לוי, תולדות, עמ\' 4).'), row('כך נאמר (בראשית א, ג) במפורש.'), row('כך גם אצל לוי [שם].'), row('The house was built (Levy 1990).'), row('הוא כתב "הבית נבנה אז" ותו לא.'), row('ובאו כולם', { style: 'Quote' })]) assert.ok(restsOnSource(cited), cited.text);
   for (const free of [row('הבית נבנה (כך נראה) בחיפזון.'), row('הבית של ד"ר לוי נבנה.')]) assert.ok(!restsOnSource(free), free.text);
-  const outcome = (replacement: string, touchesCitation: boolean): Parameters<typeof needsAudit>[0] => ({ id: 'c-000000000001', outcome: 'suggest', reply: 'x', touchesCitation, edits: [{ part: 'body', p: 0, quote: 'נבנה', replacement }] });
-  const plain = textsOf([row('הבית נבנה בחיפזון.')]);
-  assert.equal(needsAudit(outcome('הוקם', false), plain), false);
-  assert.equal(needsAudit(outcome('הוקם', true), plain), true);
-  assert.equal(needsAudit(outcome('הוקם (לוי 1990)', false), plain), true); // the change itself brings a citation
-  assert.equal(needsAudit(outcome('הוקם', false), textsOf([row('הבית נבנה.', { notes: ['footnote:1'] })])), true);
+  type Given = Parameters<typeof toAudit>[0][number];
+  const outcome = (n: number, quote: string, replacement: string, touchesCitation = false): Given => ({ id: `c-00000000000${n}`, outcome: 'suggest', reply: 'x', touchesCitation, edits: [{ part: 'body', p: 0, quote, replacement }] });
+  const audited = (text: Paragraph, ...outcomes: Given[]): string[] => toAudit(outcomes, textsOf([text])).map((item) => `${item.row.text} ${item.ids.map((id) => id.slice(-1)).join('')}`);
+  const plain = row('הבית נבנה בחיפזון.');
+  assert.deepEqual(audited(plain, outcome(1, 'נבנה', 'הוקם')), []);
+  assert.deepEqual(audited(plain, outcome(1, 'נבנה', 'הוקם', true)), ['הבית הוקם בחיפזון. 1']);
+  assert.deepEqual(audited(plain, outcome(1, 'נבנה', 'הוקם (לוי 1990)')), ['הבית הוקם (לוי 1990) בחיפזון. 1']); // the change itself brings a citation
+  const noted = row('הבית נבנה בחיפזון.', { notes: ['footnote:1'] });
+  // suggestions of one paragraph are read together, and the same edit under two comments is one change
+  assert.deepEqual(audited(noted, outcome(1, 'נבנה', 'הוקם'), outcome(2, 'בחיפזון', 'לאט'), outcome(3, 'נבנה', 'הוקם')), ['הבית הוקם לאט. 123']);
+  // together they make a quotation that neither makes alone
+  assert.deepEqual(audited(plain, outcome(1, 'נבנה', '"נבנה'), outcome(2, 'בחיפזון.', 'בחיפזון".')), ['הבית "נבנה בחיפזון". 12']);
 });
