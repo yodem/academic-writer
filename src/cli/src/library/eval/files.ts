@@ -11,6 +11,7 @@ import runSchema from '../../../../schemas/library-eval-run.schema.json' with { 
 import type { LedgerRow } from '../../ledger.ts';
 import { checkSchema, type JsonSchema } from '../jsonschema.ts';
 import { LibraryError } from '../types.ts';
+import { inWork, runFolderOf } from '../../work-files.ts';
 
 export const EVAL_ROOT = join('.academic-helper', 'library-eval');
 /** Letters, digits and hyphens: safe in a run id, a file name and a shell word. */
@@ -138,9 +139,9 @@ export async function removeFile(file: string): Promise<void> { await rm(file, {
 export async function appendUsage(project: string, row: LedgerRow): Promise<boolean> {
   if (checkSchema(ledgerSchema as JsonSchema, row).length > 0) return false;
   try {
-    const dir = join(project, '.academic-helper', 'runs', row.run_id);
-    await mkdir(dir, { recursive: true });
-    await appendFile(join(dir, 'usage.jsonl'), `${JSON.stringify(row)}\n`, 'utf8');
+    const file = inWork(join(runFolderOf(project, row.run_id), 'usage.jsonl'));
+    await mkdir(dirname(file), { recursive: true });
+    await appendFile(file, `${JSON.stringify(row)}\n`, 'utf8');
     return true;
   } catch { return false; }
 }

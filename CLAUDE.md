@@ -38,6 +38,7 @@ researcher on a local machine; the plugin should never assume team workflows.
 | `src/scripts/courses/nightly.py` | `courses.py nightly status\|set --time HH:MM\|off\|run-now [--dry]`: the optional nightly launchd plist (cron line off macOS) and an on-demand run |
 | `src/scripts/home.py`, `home_migrate.py` | The home folder, `workspaces.json`, profile merge (`home.md` then workspace overrides) and the previewed, backed-up migration of the old registry |
 | `src/cli/src/{comments,review-run,review,revise,suggest,book}.ts` | The article's comment store and `aw review`, `book`, `revise`, `suggest` (see `docs/adr/0008-review-comments.md`) |
+| `src/cli/src/work-files.ts` | The one way `aw` writes, appends to or deletes a file of its own in `.academic-helper/`: refuses links and names that lead elsewhere |
 | `src/scripts/docx_review.py` | Reads a Word file as paragraphs and writes suggestions, comments and replies into a new copy, never over a file |
 | `src/scripts/activity.py`, `src/schemas/activity-event.schema.json` | Reader and schema for `runs/<id>/activity.jsonl`, written by `aw` and the SubagentStop hook (no model call) |
 | `src/scripts/setup_checks.py` | One source for health, setup and the dashboard's Setup page (`--json`) |
@@ -58,6 +59,7 @@ researcher on a local machine; the plugin should never assume team workflows.
 | `src/agents/auditor.md` | Citation hard gate — verifies claims against sources.json |
 | `src/agents/logic-reviewer.md`, `flow-reviewer.md` | The argument, and order and transitions, of a whole article |
 | `src/agents/hebrew-reviewer.md`, `grammar-reviewer.md`, `proofread-reviewer.md` | Language, read in sections |
+| `src/agents/article-scorer.md` | Scores a whole article on the six dimensions of the scorecard |
 | `src/agents/comment-checker.md` | Second reader that judges the reviewers' comments before they go into Word |
 | `src/agents/comment-responder.md` | Gives each open comment one outcome in `write revise` |
 | `src/agents/book-reader.md`, `book-reviewer.md` | Notes on each chapter, then the comparison of the chapters of a book |

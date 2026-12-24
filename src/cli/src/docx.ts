@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { allowedEnv } from './library/backends.ts';
-import { pythonEnv, pythonInvocation } from './python.ts';
+import { pythonEnv, pythonProgram } from './python.ts';
+import { runFolderOf, writeWork } from './work-files.ts';
 import { emit } from './activity.ts';
 
 type Unit = { id: string };
@@ -96,13 +97,11 @@ export function generateDocx(args: { outlinePath: string; runId: string; out: st
 function buildDocx(args: Parameters<typeof generateDocx>[0], project: string): Omit<ReturnType<typeof assembleArticle>, 'article'> {
   const outline = JSON.parse(readFileSync(args.outlinePath, 'utf8')) as Outline;
   const result = assembleArticle(outline, resolve(args.projectDir), args.runId, args);
-  const runDir = join(args.projectDir, '.academic-helper', 'runs', args.runId);
-  mkdirSync(runDir, { recursive: true });
-  const jsonPath = join(runDir, 'article.json');
-  writeFileSync(jsonPath, `${JSON.stringify(result.article, null, 2)}\n`, 'utf8');
+  const jsonPath = join(runFolderOf(project, args.runId), 'article.json');
+  writeWork(jsonPath, `${JSON.stringify(result.article, null, 2)}\n`);
   const script = join(args.pluginRoot, 'scripts', 'generate-docx.py');
   const env = pythonEnv(allowedEnv(process.env, 'script'));
-  const run = pythonInvocation(script, ['--input', jsonPath, '--output', args.out], env);
+  const run = pythonProgram(script, ['--input', jsonPath, '--output', resolve(args.out)], env);
   const child = spawnSync(run.command, run.args, { stdio: 'inherit', env });
   if (child.error) throw new Error(`ERROR docx: ${child.error.message}`);
   if (child.status !== 0) throw new Error(`ERROR docx: generate-docx.py exited ${child.status ?? 1}`);

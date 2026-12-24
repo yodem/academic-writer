@@ -3,14 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadState, markFile, openStore } from '../src/comments.ts';
 import { generateDocx } from '../src/docx.ts';
 import { setPathArguments } from '../src/paths.ts';
 import { dumpArticle } from '../src/review-run.ts';
-import { changesBetween, compare, extractText, finish, freeWordName, paragraphChanges, recordAudit, separateDraftTags, separateTags } from '../src/suggest.ts';
+import { changesBetween, compare, extractText, finish, freeWordName, paragraphChanges, recordAudit, runSuggestCli, separateDraftTags, separateTags } from '../src/suggest.ts';
 import { __stubs, synthesizeAll } from '../src/synthesize.ts';
 
 const repo = join(import.meta.dirname, '..', '..', '..', '..', '..'); // from dist-test/cli/tests
@@ -211,4 +211,52 @@ test('a Word name that is used is never taken again', () => {
   assert.equal(freeWordName(at.root, at.word), join(at.root, 'articles', 'shir-3.docx'));
   assert.equal(freeWordName(at.root, join(at.root, 'articles', 'shir.review-1.docx')), join(at.root, 'articles', 'shir-3.docx'));
   assert.equal(existsSync(second), false);
+});
+
+/** What a command prints and its exit code. */
+function cli(args: string[]): { code: number; out: string; err: string } {
+  const said = { out: '', err: '' }; const { stdout, stderr } = process; const [write, warn] = [stdout.write, stderr.write];
+  stdout.write = ((text: string) => { said.out += text; return true; }) as typeof stdout.write; stderr.write = ((text: string) => { said.err += text; return true; }) as typeof stderr.write;
+  try { return { code: runSuggestCli(args), ...said }; } finally { stdout.write = write; stderr.write = warn; }
+}
+test('with the latest copy missing, suggest asks which file holds and reads no decision from the other', () => {
+  const at = project();
+  docx(at);
+  const store = openStore(at.root, at.word);
+  rmSync(join(at.root, finish(store, 'w1').word));
+  const before = readFileSync(join(store.folder, 'events.jsonl'));
+  const text = ['text', '--article', 'articles/shir.docx', '--out', 'old.md'];
+  const asked = cli(text);
+  assert.equal(asked.code, 0, asked.err);
+  assert.deepEqual({ ...JSON.parse(asked.out) as object, why: '' }, { choose: true, current: 'articles/shir.review-1.docx', currentIsThere: false, given: 'articles/shir.docx', why: '' });
+  assert.equal(existsSync(join(at.root, 'old.md')), false);
+  assert.throws(() => extractText(store, join(at.root, 'old.md')), /it is not there/u);
+  assert.deepEqual(readFileSync(join(store.folder, 'events.jsonl')), before);
+  const taken = cli([...text, '--take', 'given']);
+  assert.equal(taken.code, 0, taken.err);
+  assert.equal((JSON.parse(taken.out) as { word: string }).word, 'articles/shir.docx');
+  assert.deepEqual(loadState(store).rejected, []);
+  assert.deepEqual([...loadState(store).comments.values()].map((c) => c.status), ['open']);
+});
+
+test('no name and no link leads a write of suggest out of its folder', { skip: process.platform === 'win32' && 'links need rights on Windows' }, () => {
+  const at = project();
+  docx(at);
+  for (const name of ['../../../x', '..', '.x', 'a/b', '-x', '', 'x.']) {
+    assert.throws(() => recordAudit(at.root, 'w1', name, { results: [] }), /cannot be the name of a unit/u, name);
+    assert.throws(() => recordAudit(at.root, name, 'u1', { results: [] }), /cannot be the name of a run/u, name);
+  }
+  const mine = join(at.root, 'mine.md'); writeFileSync(mine, 'mine');
+  const store = openStore(at.root, at.word);
+  symlinkSync(mine, join(at.root, 'old.md'));
+  assert.throws(() => extractText(store, join(at.root, 'old.md')), /is a link/u);
+  const notes = join(at.root, 'notes.json'); writeFileSync(notes, '{"notes":[]}');
+  symlinkSync(notes, join(at.root, '.academic-helper', 'runs', 'w1', 'audit-notes.json'));
+  assert.throws(() => recordAudit(at.root, 'w1', 'u1', { results: [{ paragraphIndex: 0, verdict: 'FAIL', feedback: 'x' }] }), /a link there leads somewhere else/u);
+  assert.equal(readFileSync(notes, 'utf8'), '{"notes":[]}');
+  const draft = join(at.root, '.academic-helper', 'drafts', 'u1.md');
+  renameSync(draft, `${draft}.kept`); writeFileSync(mine, `${DRAFT.replace('לכך.', 'לכך. [NEEDS REVIEW: x]')}`); symlinkSync(mine, draft);
+  const before = readFileSync(mine);
+  assert.throws(() => separateDraftTags(at.root, 'w2', ['u1']), /a link there leads somewhere else/u);
+  assert.deepEqual(readFileSync(mine), before);
 });

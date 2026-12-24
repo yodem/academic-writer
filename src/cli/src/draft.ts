@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { draftFileOf, writeWork } from './work-files.ts';
 import { join } from 'node:path';
 import { callGemini } from './gemini.ts';
 import { projectDir } from './paths.ts';
@@ -310,11 +311,9 @@ async function realGenerate(unit: OutlineUnit, predecessors: Predecessor[], ctx:
 // Artifact loading (real, non-stubbed path only)
 // ---------------------------------------------------------------------------
 
-function draftDir(): string { return join(projectDir(), '.academic-helper', 'drafts'); }
-function draftPath(unitId: string): string { return join(draftDir(), `${unitId}.md`); }
+const draftPath = (unitId: string): string => draftFileOf(projectDir(), unitId);
 function writeDraft(unitId: string, text: string): void {
-  mkdirSync(draftDir(), { recursive: true });
-  writeFileSync(draftPath(unitId), text, 'utf8');
+  writeWork(draftPath(unitId), text);
 }
 
 function loadSourceKeys(): Set<string> {

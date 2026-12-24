@@ -511,3 +511,14 @@ test('the readings of texts that no chapter has any more are removed', { skip },
   assert.equal(second.length, 3);
   assert.equal(second.filter((name) => first.includes(name)).length, 2);
 });
+
+test('a chapter whose latest copy is gone stops the book, and nothing is read from its first file instead', { skip }, () => {
+  const b = book('folder'); list(b); start(b);
+  finish(b, { reviewer: (agent, rows) => agent.reviewer === 'flow' && rows[0]!.text === TITLES[0] ? [{ reviewer: 'flow', kind: 'problem', category: 'transition', severity: 'medium', ...place(rows, 'סמל של גבול'), body: 'הערה על השער' }] : undefined });
+  const folder = join(b.root, 'book');
+  const store = openStore(b.root, join(folder, '1-פרק.docx')); const events = join(store.folder, 'events.jsonl'); const before = readFileSync(events);
+  rmSync(join(folder, '1-פרק.review-1.docx'));
+  assert.throws(() => list(b), /1-פרק\.review-1\.docx, and it is not there\. Put it back/u);
+  assert.throws(() => start(b, 'language'), /it is not there/u);
+  assert.deepEqual(readFileSync(events), before);
+});

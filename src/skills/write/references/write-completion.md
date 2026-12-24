@@ -115,7 +115,7 @@ The script handles all RTL formatting, directional marks, citation parentheses s
   --article "<the docx field from Step 9b>" --run <run-id>
 ```
 
-Add `--fixes "$PWD/.academic-helper/runs/<run-id>/fixes.json"` when Step 9a.5 wrote one. It writes a review copy with the synthesis edits and punctuation fixes as tracked suggestions and the citation notes as comments, and prints `{"word", "wrote", "suggestions", "comments", "notApplied"}`. Tell the author to open the file named in `word`. Tell them about every entry of `notApplied` in plain words: what was meant and why it is not in the file. Exit 3 means the Word file is open: ask them to save and close it, then run the command again.
+Add `--fixes "$PWD/.academic-helper/runs/<run-id>/fixes.json"` when Step 9a.5 wrote one. It writes a review copy with the synthesis edits and punctuation fixes as tracked suggestions and the citation notes as comments, and prints `{"word", "wrote", "suggestions", "comments", "notApplied"}`. Tell the author to open the file named in `word`. Tell them about every entry of `notApplied` in plain words: what was meant and why it is not in the file. Exit 3 means the Word file is open: ask them to save and close it, then run the command again. `"choose": true` means the file named is not the latest one of its review: ask the author which one holds ("The latest file of the review" / "The file I named") and run it again with `--take current` or `--take given`.
 
 Log output completion:
 

@@ -177,7 +177,7 @@ function chaptersOfFolder(at: BookAt, used: Set<string>): Found[] {
     // the latest Word file, or the draft when there is none
     const best = [...files.get(stem)!].sort((a, b) => Number(/\.docx$/iu.test(b)) - Number(/\.docx$/iu.test(a)) || splitName(b).round - splitName(a).round)[0]!;
     const store = openStore(at.project, join(at.path, best));
-    const word = currentWord(store);
+    const word = currentWord(store, true);
     refuseOpen(word.path, 'book');
     const all = dumpOnce(at, word.path, used); const rows = stretch(all, 0, Number.MAX_SAFE_INTEGER);
     const heading = rows.find((row) => row.heading !== null || /^title$/iu.test(row.style));

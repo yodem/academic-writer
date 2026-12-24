@@ -11,7 +11,8 @@ All notable changes to the academic-writer plugin are documented here.
 ### Changed
 - **`write revise` gives every open comment one outcome:** a suggestion, a reply, a question to you or a reason why not, written into a new copy of the Word file. A comment that got a suggestion is marked resolved, your own too; the others stay open. It no longer builds the article again from the draft. A suggestion near a note or a quotation is written only after the citation check.
 - **After the first draft, every edit is a suggestion.** Synthesis transitions, punctuation fixes, citation notes and, once there is a Word file, `edit` and `edit-section` arrive as tracked changes and comments. No file is written over.
-- **Small remarks from the Hebrew and flow readers are listed in the report only.** In a test run most of them were a matter of taste.
+- **Small remarks from the Hebrew and flow readers are listed in the report only.** In a test run most of them were a matter of taste. Words on your own list of style words are your rules, so they always go into Word.
+- **When the latest copy of a reviewed article is missing, `review`, `edit` and `revise` ask which file holds.** Nothing is read from another file until you choose.
 - **Proofreading a Word file gives suggestions and comments** in place of a separate copy.
 - **Setup health has a pandoc row,** with the install steps for Windows and Mac.
 - **The nightly course run says whether your deadlines were read.** Its last line gives two results, `deadlines` and `extras`, with a cause. Only a `deadlines` failure fails the run, and the chores list then says that it may be old and when the course site was last read. `courses.py nightly run-now --deadlines` runs only that part, and `courses.py nightly retry on` tries it once more at 08:00 after a passing failure.

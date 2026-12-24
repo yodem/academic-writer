@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { allowedEnv } from './library/backends.ts';
-import { pythonEnv, pythonInvocation } from './python.ts';
+import { pythonEnv, pythonProgram } from './python.ts';
 import { callGemini, type ImagePart } from './gemini.ts';
+import { makeWorkFolder, runFolderOf } from './work-files.ts';
 import { appendLine, AwError, Budget, budgetFor, jsonLines, usdFor, type LedgerRow } from './ledger.ts';
 import { routeFor } from './routing.ts';
 import { projectDir } from './paths.ts';
@@ -32,7 +33,7 @@ export function pageSet(spec: string): Set<number> {
   }
   return out;
 }
-function reserveFile(runId: string): string { return join(projectDir(), '.academic-helper', 'runs', runId, 'gemini-ocr-reserved.jsonl'); }
+const reserveFile = (runId: string): string => join(runFolderOf(projectDir(), runId), 'gemini-ocr-reserved.jsonl');
 /** Gemini OCR pages already spent by this run id: the pages reserved before each request (written before the call, so a
  * run killed mid-request still counts them). One aw ocr per run id at a time: parallel runs with the same --run are not
  * supported (the skills and the nightly never start them). A line that cannot be parsed counts as one page. */
@@ -43,7 +44,7 @@ export function countGeminiOcr(runId: string): number {
 }
 /** Record the pages of one Gemini request before it is sent. The returned function takes them back with a negative row. */
 function reserve(runId: string, pages: number[]): () => void {
-  mkdirSync(dirname(reserveFile(runId)), { recursive: true });
+  makeWorkFolder(dirname(reserveFile(runId)));
   const row = (count: number): void => appendLine(reserveFile(runId), { ts: new Date().toISOString(), pid: process.pid, pages: count, page_numbers: pages });
   row(pages.length);
   return () => row(-pages.length);
@@ -91,7 +92,7 @@ function runScript(name: string, args: string[]): unknown {
   // OCR helpers moved from the retired MCP server to <plugin>/scripts/ocr/ (T15 integration).
   const script = join(plugin, 'scripts', 'ocr', name);
   const env = pythonEnv(allowedEnv(process.env, 'script'));
-  const run = pythonInvocation(script, args, env);
+  const run = pythonProgram(script, args, env);
   const result = spawnSync(run.command, run.args, { encoding: 'utf8', env });
   if (result.status !== 0) throw new AwError('ERROR', 'ocr', result.stderr.trim() || result.stdout.trim() || `${name} failed`);
   try { return JSON.parse(result.stdout) as unknown; } catch { throw new AwError('ERROR', 'ocr', `${name} returned invalid JSON`); }

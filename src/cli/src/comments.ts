@@ -2,7 +2,7 @@
 // One folder per article, `.academic-helper/reviews/<article>/`, with an append-only events.jsonl that only
 // this file writes, under a lock. State is computed from the events and is never saved. Every shape that
 // crosses a file boundary is in src/schemas/review-comment.schema.json.
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -11,6 +11,7 @@ import thresholds from '../../thresholds.json' with { type: 'json' };
 import { checkSchema, type JsonSchema } from './library/jsonschema.ts';
 import { quotationsIn } from './quotations.ts';
 import { projectDirOr } from './paths.ts';
+import { appendWork, inWork, makeWorkFolder } from './work-files.ts';
 import { finishWrites } from './writes.ts';
 
 export type Reviewer = 'logic' | 'flow' | 'citations' | 'hebrew' | 'grammar' | 'proofread' | 'editor' | 'author';
@@ -404,6 +405,7 @@ export function nextReviewFile(project: string, article: string, file: FileRef |
 export function readEvents(folder: string): { events: ReviewEvent[]; unreadable: number } {
   const file = join(folder, 'events.jsonl');
   if (!existsSync(file)) return { events: [], unreadable: 0 };
+  inWork(file);
   const events: ReviewEvent[] = []; let unreadable = 0;
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
@@ -456,8 +458,7 @@ function takeOverLock(lock: string): void {
 }
 /** One writer at a time per article, across processes. A folder is the lock because creating one either works or fails on every system, Windows too. */
 export function withStoreLock<T>(folder: string, work: () => T): T {
-  mkdirSync(folder, { recursive: true });
-  const lock = join(folder, 'events.lock');
+  const lock = inWork(join(makeWorkFolder(folder), 'events.lock'));
   const token = randomUUID();
   const deadline = Date.now() + limits.lockWaitMs;
   // Windows answers EPERM or EACCES for a moment while another process removes the folder
@@ -500,7 +501,7 @@ function update<T>(store: Store, decide: (now: Now) => { events: EventBody[]; re
     if (bodies.length) {
       const file = join(store.folder, 'events.jsonl');
       const lines = asEvents(bodies).map((event) => `${JSON.stringify(event)}\n`).join('');
-      appendFileSync(file, `${endsCut(file) ? '\n' : ''}${lines}`, 'utf8');
+      appendWork(file, `${endsCut(file) ? '\n' : ''}${lines}`);
     }
     return result;
   });
@@ -691,6 +692,11 @@ const orphanedBy = (events: EventBody[]): string[] => events.flatMap((event) => 
 /** The article went on from another Word file than the one a new copy was made from. */
 export class MovedOn extends Error {}
 const movedOn = (current: FileRef, read: string, command: string): MovedOn => new MovedOn(`ERROR ${command}: ${current.path === read ? `${read} was changed after it was read` : `the article is now in ${current.path}, a newer file than ${read}, which was read`}. Nothing was written. Run ${command === 'revise' ? '/academic-writer:write revise' : 'this'} again from the start, so that nothing you did there is left out.`);
+/** Refuses when the article has gone on in another file than the one that was read. */
+export function requireSameFile(store: Store, read: string, command: string): void {
+  const { file } = loadState(store);
+  if (file && file.path !== relativeTo(store.project, read)) throw movedOn(file, read, command);
+}
 /** Refuses to go on from a Word file that is not the current one of the review, by path and content. `sha256` is what was read, when that was earlier. */
 export function requireCurrent(store: Store, word: string, command: string, sha256?: string): void {
   const { file } = loadState(store);

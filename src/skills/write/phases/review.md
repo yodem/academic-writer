@@ -38,6 +38,7 @@ Every command below is this one, with the command's own words after `review`:
 Run `review prepare`, with the author's `--round`, `--only` and `--gemini-only` when they gave them. It prints a plan.
 
 - It says the file is open in Word: ask the author to save and close it, and stop.
+- `choose` is true: the file the author named is not the latest one of this review. Ask with AskUserQuestion which one holds, naming both files ("The latest file of the review" / "The file I named"); when `currentIsThere` is false, say that the latest one is not in its place and has to be put back before it can be used. Then run the same command with `--take current` or `--take given`. Never choose for them. Say that with the file they named, whatever was done only in the later file is left behind.
 - It says pandoc is not installed: explain that pandoc is a free converter that makes the Word file, and ask with AskUserQuestion ("Install pandoc now?" — "Yes, install it" / "Skip — I'll give you the Word file instead"). Only on yes, install it as `phases/proofread.md` says, then prepare again.
 - `round` is `null`: tell the author what `why` says, and stop.
 - `warnings`, when there, are for the author: say each of them.
@@ -47,7 +48,7 @@ Run `review prepare`, with the author's `--round`, `--only` and `--gemini-only` 
 
 With `--gemini-only`, run `review gemini` and go to step 5. Exit code 4 means a reviewer did not finish; go on all the same, the report names it.
 
-Otherwise start one agent for each entry of `agents`, all in parallel, **at most six at once**: `subagent_type` is the entry's `agent` (for `general-purpose` also set `model: sonnet`), and the prompt is the entry's `prompt` exactly as given. It holds file paths only; never add article text to it. In the citations prompt you may add the four resolved paths.
+Otherwise start one agent for each entry of `agents`, all in parallel, **at most six at once**: `subagent_type` is the entry's `agent`, and the prompt is the entry's `prompt` exactly as given. It holds file paths only; never add article text to it. In the citations prompt you may add the four resolved paths.
 
 The agents cannot write files. Save the final answer of each agent with the Write tool to the entry's `answer` path, **exactly as returned**: do not fix, shorten or reformat it, also when it is a single line saying it could not read its file. An agent that failed and returned nothing gets no file.
 
@@ -92,7 +93,7 @@ Ask with AskUserQuestion: "Is this the right list, and shall I start?" with the 
 
 Run `book next` and do what its `say` says. Then run it again, until `step` is `done` or `stopped`. Tell the author in one short line when a chapter starts, with its title and `chaptersLeft`.
 
-- With `agents`: start each entry as in step 2 above (its `agent` as `subagent_type`, `model: sonnet` for `general-purpose`, the prompt exactly as given), at most six at once, and save each answer exactly as returned to its `answer` path. Then run `book collect`. When `retry` is not empty, start its entries once in the same way and run `book collect --retry`. An empty `agents` list means that all the answers are already there: run `book collect`.
+- With `agents`: start each entry as in step 2 above (its `agent` as `subagent_type`, the prompt exactly as given), at most six at once, and save each answer exactly as returned to its `answer` path. Then run `book collect`. When `retry` is not empty, start its entries once in the same way and run `book collect --retry`. An empty `agents` list means that all the answers are already there: run `book collect`.
 - With `gemini`: run `book gemini`. Exit code 4 means that Gemini stopped, usually at the dollar limit; go on with `book next`, which says how to continue. The 1.50 dollars are for the whole book run. The notes and the comparison always run on Claude; say so once.
 - After `book collect` or `book gemini` for a chapter or for the comparison, run `book checker`. When `needed` is true, start its `agent`, save the answer and run `book checker --apply`; when that fails, start the agent once more. Do the same when `step` is `check`.
 

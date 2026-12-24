@@ -28,6 +28,7 @@ First see whether the article has a Word file. Once it does, the Word file is th
 
 - `"word"` names a file: use `edit-old.md` unchanged as `<text-file>`. It holds the current text, footnote marks as `[^w1]`. To edit only part of a long article, run the command again with `--range <from>-<to>` (paragraph numbers, listed in `edit-old.md.map.json`).
 - `"word"` is null: there is no Word file yet; save the text the author chose to `<text-file>` yourself.
+- `"choose": true`: the file the author named is not the latest one of the review. Ask with AskUserQuestion which one holds, naming both ("The latest file of the review" / "The file I named"), and run the same command again with `--take current` or `--take given`. Never choose for them; when `currentIsThere` is false the latest file has to be put back in its place before it can be used.
 - Exit 3: the Word file is open. Ask the author to save and close it, then run it again.
 
 Save the instruction to a temporary file inside the project (never outside it), then run. `aw edit` records its own `edit` step, so do not bracket it by hand:

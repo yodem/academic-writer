@@ -1,15 +1,14 @@
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import contract from '../../schemas/review-comment.schema.json' with { type: 'json' };
 import { callGemini } from './gemini.ts';
 import { appendLine, AwError, Budget, budgetFor, jsonLines } from './ledger.ts';
-import { allowedEnv } from './library/backends.ts';
 import { dataDir, projectDir } from './paths.ts';
 import { pluginRoot } from './pi.ts';
-import { pythonEnv, pythonInvocation } from './python.ts';
+import { runScript } from './python.ts';
+import { isWork, removeWork, runFolderOf, writeWork } from './work-files.ts';
 import { routeFor, type StepId } from './routing.ts';
 import { quotationsIn, type Span } from './quotations.ts';
 import logicPrompt from './prompts/review-logic.md';
@@ -148,9 +147,7 @@ function surfaceChecks(paragraph: Paragraph, say: Say): NewComment[] {
 type Found = { line: number; before: string; after: string | null; class: string; occurrence?: number };
 type Python = (script: string, args: string[]) => string;
 let runPython: Python = (script, args) => {
-  const env = allowedEnv(process.env, 'script');
-  const run = pythonInvocation(join(pluginRoot(), 'scripts', script), args, env);
-  const result = spawnSync(run.command, run.args, { env: pythonEnv(env), encoding: 'utf8', maxBuffer: 1 << 28 });
+  const result = runScript(script, args);
   if (result.error || result.status !== 0) throw new Error(result.error?.message ?? (result.stderr || `${script} exited ${String(result.status)}`).trim());
   return result.stdout;
 };
@@ -195,7 +192,8 @@ function wordListChecks(paragraphs: Paragraph[], say: Say): NewComment[] {
         const place = placeAt(paragraph, start, end);
         const guarded = overlaps(protectedSpans(paragraph.text).spans, start, end);
         const replacement = change.after === null || guarded ? {} : { replacement: `${prefix}${change.after}` };
-        if (change.class === 'style_words') comments.push(quoted({ reviewer: 'hebrew', ...place, category: 'wording', severity: 'low', body: say('המילה רשומה ברשימת מילות הסגנון שלך.', 'The word is on your own list of style words.'), ...replacement }));
+        // the author's own rule, so it is no small matter of taste: it goes into Word like any other problem
+        if (change.class === 'style_words') comments.push(quoted({ reviewer: 'hebrew', ...place, category: 'wording', severity: 'medium', body: say('המילה רשומה ברשימת מילות הסגנון שלך.', 'The word is on your own list of style words.'), ...replacement }));
         else if (guarded) continue;
         else if (FULL_SPELLING[change.before] === change.after) comments.push(quoted({ reviewer: 'proofread', ...place, category: 'spelling', severity: 'low', body: say('כתיב מלא לפי כללי האקדמיה.', 'Full spelling, by the rules of the Hebrew Academy.'), ...replacement }));
         else comments.push(quoted({ reviewer: 'proofread', ...place, category: 'consistency', severity: 'medium', body: say('ברשימת המונחים של המאמר נקבעה צורה אחרת.', 'The list of terms of this article fixes another form.'), ...replacement }));
@@ -389,7 +387,7 @@ function articleBlock({ targets, shown }: Section): string {
 export type LaneOptions = { lane: Lane; paragraphs: Paragraph[]; runId: string; sectionWords?: number };
 export type LaneResult = { comments: NewComment[]; doubts: Doubt[]; refused: Record<string, number>; /** What the dollar limit left undone. */ incomplete?: string };
 
-const runFile = (runId: string, name: string): string => join(projectDir(), '.academic-helper', 'runs', runId, name);
+const runFile = (runId: string, name: string): string => join(runFolderOf(projectDir(), runId), name);
 
 /** One reviewer on Gemini, then the second reader over what it found. The dollar limit counts every reviewer of the run together. */
 export async function runLane({ lane, paragraphs, runId, sectionWords }: LaneOptions): Promise<LaneResult> {
@@ -480,7 +478,7 @@ export async function runLane({ lane, paragraphs, runId, sectionWords }: LaneOpt
     });
     for (const [code, n] of Object.entries(part.refused)) refused[code] = (refused[code] ?? 0) + n;
   }
-  if (!missing.length) rmSync(paidPath, { force: true });
+  if (!missing.length) removeWork(paidPath);
   return { comments, doubts, refused, ...(missing.length ? { incomplete: `the dollar limit was reached (${limit}). Missing: ${missing.join('; ')}. Run the same command again to finish; what is done is not paid for again.` } : {}) };
 }
 
@@ -489,6 +487,7 @@ export async function runLane({ lane, paragraphs, runId, sectionWords }: LaneOpt
 const USAGE = 'expected: aw review checks --paragraphs <file> [--out <file>] [--unknown-words <file>], or aw review --lane logic|flow|hebrew|grammar|proofread --gemini-only --paragraphs <file> --run <id> [--out <file>] [--doubts <file>]';
 
 function write(path: string, value: unknown): void {
+  if (isWork(path)) { writeWork(path, `${JSON.stringify(value, null, 2)}\n`); return; }
   mkdirSync(dirname(resolve(path)), { recursive: true });
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 }

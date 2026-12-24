@@ -6,20 +6,18 @@
 //   compare  the difference between that text and what `aw edit` returned
 // Nothing here writes article text into a draft or over a Word file. An edit that cannot be placed is listed.
 // Article and comment text is the author's data: it goes to files and the result, never to activity events.
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { addComments, importRead, knownForRead, loadState, markApplied, openStore, reviewFolder, shapeProblems, splitName, textsOf, type NewComment, type Paragraph, type ReadResult, type Store, type StoredComment } from './comments.ts';
-import { allowedEnv } from './library/backends.ts';
+import { addComments, importRead, knownForRead, loadState, markApplied, markFile, openStore, reviewFolder, shapeProblems, splitName, textsOf, type NewComment, type Paragraph, type ReadResult, type Store, type StoredComment } from './comments.ts';
 import { inProject, projectDir } from './paths.ts';
-import { pluginRoot } from './pi.ts';
-import { pythonEnv, pythonInvocation } from './python.ts';
-import { dumpArticle, parseAnswer, wordOwnerFile } from './review-run.ts';
+import { runScript } from './python.ts';
+import { dumpArticle, parseAnswer, settleWord, wordOwnerFile, type Take, type WordChoice } from './review-run.ts';
+import { draftFileOf, inWork, isWork, runFolderOf, writeWork } from './work-files.ts';
 import { applyNext, strayCopies } from './writes.ts';
 
 const fail = (reason: string): Error => new Error(`ERROR suggest: ${reason}`);
 const readText = (path: string): string => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
-const writeJson = (path: string, value: unknown): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8'); };
+const writeJson = (path: string, value: unknown): void => writeWork(path, `${JSON.stringify(value, null, 2)}\n`);
 const readJson = <T>(path: string, otherwise: T): T => existsSync(path) ? JSON.parse(readText(path)) as T : otherwise;
 const slashed = (path: string): string => path.replace(/\\/gu, '/');
 const HEBREW = /[\u05d0-\u05ea]/u;
@@ -140,23 +138,22 @@ const occurrenceAt = (text: string, quote: string, start: number): number => {
 // ---------------------------------------------------------------- the Word file
 
 function python(script: string, args: string[]): { status: number; stdout: string; stderr: string } {
-  const env = allowedEnv(process.env, 'script');
-  const run = pythonInvocation(join(pluginRoot(), 'scripts', script), args, env);
-  const result = spawnSync(run.command, run.args, { env: pythonEnv(env), encoding: 'utf8', maxBuffer: 1 << 28 });
+  const result = runScript(script, args);
   if (result.error) throw fail(result.error.message);
-  return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+  return result;
 }
 const jsonLines = <T>(text: string): T[] => text.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as T);
 
-/** The article's Word file: the one the review recorded, else the file itself, else the Word file beside the Markdown. */
+/** The article's Word file: the one the review recorded and no other, or, when it recorded none, the file itself, else the Word file beside the Markdown. */
 export function wordFileOf(store: Store): string | null {
   const article = resolve(store.project, store.article);
   const recorded = loadState(store).file;
-  if (recorded && existsSync(resolve(store.project, recorded.path))) return resolve(store.project, recorded.path);
+  if (recorded) {
+    if (existsSync(resolve(store.project, recorded.path))) return resolve(store.project, recorded.path);
+    throw fail(`the current Word file of this article is ${recorded.path}, and it is not there. Put it back, or name another Word file of it.`);
+  }
   const own = /\.docx$/iu.test(article) ? article : join(dirname(article), `${splitName(article).stem}.docx`);
-  if (existsSync(own)) return own;
-  if (recorded) throw fail(`the current Word file of this article is ${recorded.path}, and it is not there. Put it back, or name another Word file of it.`);
-  return null;
+  return existsSync(own) ? own : null;
 }
 
 type Open = { word: string; paragraphs: Paragraph[]; marks: Map<number, number[]>; notes: Map<number, (string | null)[]> };
@@ -233,6 +230,8 @@ function write(store: Store, open: Open, batch: Batch, asked = false): Written {
   if (problems.length) throw fail(`the list of changes is not in the expected form: ${problems.slice(0, 3).join('; ')}`);
   const file = join(store.folder, 'apply.json');
   writeJson(file, input);
+  // the review knows the file it started from, so the author can go back to it
+  if (!state.file) markFile(store, open.word);
   const { result, out, record } = applyNext(store, open.word, file, 'suggest');
   for (const item of result.skipped) { const c = state.comments.get(item.id); missed.push({ what: c?.quote ?? item.id, why: `${item.what} not written: ${item.reason}`, ...(c?.replacement === undefined ? {} : { wanted: c.replacement }) }); }
   if (!result.wrote) return { word: shown(open.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed, ...(warnings.length ? { warnings } : {}) };
@@ -242,7 +241,7 @@ function write(store: Store, open: Open, batch: Batch, asked = false): Written {
 
 // ---------------------------------------------------------------- what a run saved
 
-const runFolder = (project: string, runId: string): string => join(project, '.academic-helper', 'runs', runId);
+const runFolder = runFolderOf;
 export type SavedEdit = { unitId: string; paragraphIndex: number; before: string; after: string; reason: string; matched: boolean; done?: boolean };
 export const editsFile = (project: string, runId: string): string => join(runFolder(project, runId), 'synthesis-edits.json');
 export function saveEdits(project: string, runId: string, edits: SavedEdit[]): string {
@@ -312,7 +311,7 @@ function keepNotes(project: string, runId: string, unitId: string, indexes: Set<
 }
 
 export function recordAudit(project: string, runId: string, unitId: string, answer: unknown): { unit: string; notes: number; notApplied: Missed[] } {
-  const draft = join(project, '.academic-helper', 'drafts', `${unitId}.md`);
+  const draft = draftFileOf(project, unitId);
   if (!existsSync(draft)) throw fail(`there is no draft ${unitId}`);
   const verdicts = verdictsOf(answer);
   const { notes, missed } = notesOf(unitId, paragraphsOf(readText(draft)), verdicts);
@@ -325,7 +324,7 @@ export function recordAudit(project: string, runId: string, unitId: string, answ
 export function separateDraftTags(project: string, runId: string, unitIds: string[]): number {
   let found = 0;
   for (const unitId of unitIds) {
-    const draft = join(project, '.academic-helper', 'drafts', `${unitId}.md`);
+    const draft = draftFileOf(project, unitId);
     if (!existsSync(draft)) continue;
     const raw = readText(draft);
     const { text, tags } = separateTags(raw);
@@ -335,7 +334,7 @@ export function separateDraftTags(project: string, runId: string, unitIds: strin
       if (notes.length) keepNotes(project, runId, unitId, new Set([index]), notes);
       found += notes.length;
     });
-    writeFileSync(draft, text, 'utf8');
+    writeWork(draft, text);
   }
   return found;
 }
@@ -414,8 +413,7 @@ function fromPunctuation(open: Open, folder: string, batch: Batch): void {
   const rows = bodyOf(open).filter((row) => row.text.trim() && !/quot|ציטוט|^BlockText$/iu.test(row.style));
   if (!rows.some((row) => HEBREW.test(row.text))) return;
   const file = join(folder, 'punctuation.md');
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(file, rows.map((row) => row.text.replace(/[\r\n]/gu, ' ')).join('\n\n'), 'utf8');
+  writeWork(file, rows.map((row) => row.text.replace(/[\r\n]/gu, ' ')).join('\n\n'));
   const run = python('validate-hebrew-punctuation.py', [file]);
   if (run.status !== 0 && run.status !== 1) throw fail(run.stderr.trim() || 'the punctuation check could not run');
   const seen = new Set<string>();
@@ -471,6 +469,14 @@ export function finish(store: Store, runId: string, fixes?: unknown): Written {
 // ---------------------------------------------------------------- text and compare: the edit phases
 
 type Row = { p: number; text: string };
+/** Writes the file the caller named, which stays in the project and is no link. */
+function writeOut(project: string, path: string, text: string): void {
+  if (isWork(path)) { writeWork(path, text); return; }
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw fail(`${basename(path)} is a link to another file, so nothing was written`);
+  inProject(project, path, 'suggest');
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text, 'utf8');
+}
 /** Writes the current Word text, footnote marks as [^w1] with their notes below, for `aw edit`. */
 export function extractText(store: Store, out: string, pick: { section?: string; range?: string } = {}): { word: string | null; paragraphs: number } {
   if (!wordFileOf(store)) return { word: null, paragraphs: 0 };
@@ -501,9 +507,8 @@ export function extractText(store: Store, out: string, pick: { section?: string;
     // an empty line would read as the end of the paragraph
     return (text + row.text.slice(last)).replace(BREAKS, '\n');
   });
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `${[...marked, ...(definitions.length ? [definitions.join('\n')] : [])].join('\n\n')}\n`, 'utf8');
-  writeJson(`${out}.map.json`, { v: 1, rows: rows.map((row): Row => ({ p: row.p, text: row.text })) });
+  writeOut(store.project, out, `${[...marked, ...(definitions.length ? [definitions.join('\n')] : [])].join('\n\n')}\n`);
+  writeOut(store.project, `${out}.map.json`, `${JSON.stringify({ v: 1, rows: rows.map((row): Row => ({ p: row.p, text: row.text })) }, null, 2)}\n`);
   return { word: slashed(relative(store.project, open.word)), paragraphs: rows.length };
 }
 
@@ -596,9 +601,9 @@ export function compare(store: Store, options: { old: string; now: string; instr
 // ---------------------------------------------------------------- command line
 
 const USAGE = `expected aw suggest <command>, one of:
-  finish   --article <file.docx> --run <id> [--fixes <json>]
+  finish   --article <file.docx> --run <id> [--fixes <json>] [--take current|given]
   audit    --run <id> --unit <unitId> --results <auditor answer>
-  text     --article <file> --out <file> [--section <heading> | --range <from>-<to>]
+  text     --article <file> --out <file> [--section <heading> | --range <from>-<to>] [--take current|given]
   compare  --article <file> --old <text file> --new <file> --instruction-file <file> [--audit <auditor answer>]`;
 
 /** Exit codes: 0 done, 2 a bad call or nothing could be done, 3 the Word file is open. */
@@ -622,10 +627,14 @@ export function runSuggestCli(args: string[]): number {
       if (parsed === undefined) throw fail(`${need(name)} is not the auditor's JSON answer`);
       return parsed;
     };
+    const take = value('--take');
+    if (take !== undefined && take !== 'current' && take !== 'given') throw fail('--take must be current or given');
+    /** The article goes on from the file the author chose, or the question which one that is. */
+    const settled = (work: (store: Store) => object): object | WordChoice => { const one = store(); return settleWord(one, take as Take | undefined, 'suggest') ?? work(one); };
     let result: object;
     if (command === 'audit') result = recordAudit(project, need('--run'), need('--unit'), answer('--results'));
-    else if (command === 'finish') result = finish(store(), need('--run'), value('--fixes') ? JSON.parse(readText(at('--fixes'))) as unknown : undefined);
-    else if (command === 'text') result = extractText(store(), at('--out'), { section: value('--section'), range: value('--range') });
+    else if (command === 'finish') result = settled((one) => finish(one, need('--run'), value('--fixes') ? JSON.parse(readText(at('--fixes'))) as unknown : undefined));
+    else if (command === 'text') result = settled((one) => extractText(one, at('--out'), { section: value('--section'), range: value('--range') }));
     else result = compare(store(), { old: at('--old'), now: at('--new'), instruction: readText(at('--instruction-file')), ...(value('--audit') ? { audit: answer('--audit') } : {}) });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return 0;

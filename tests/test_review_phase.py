@@ -125,3 +125,17 @@ def test_every_reviewer_the_plan_names_has_an_agent_and_citations_need_sources(a
     (project / ".academic-helper" / "sources.json").unlink()
     bare = ok(review(aw, project, "prepare", "--article", "articles/a.md", "--round", "substance"))
     assert [n["reviewer"] for n in bare["notRun"]] == ["citations"]
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc is not installed")
+def test_every_agent_of_a_round_can_only_read_and_the_scorer_is_none_of_the_measured_ones(aw, project):
+    (project / ".academic-helper" / "sources.json").write_text("[]", encoding="utf-8")
+    plan = ok(review(aw, project, "prepare", "--article", "articles/a.md", "--round", "all"))
+    agents = {a["reviewer"]: a["agent"] for a in plan["agents"]}
+    assert all(name.startswith("academic-writer:") for name in agents.values()), agents
+    file = SRC / "agents" / (agents["scorecard"].split(":")[1] + ".md")
+    assert "\ntools: Read\n" in file.read_text(encoding="utf-8")
+    measured = json.loads((ROOT / "evals" / "review-comments" / "last-run.json").read_text(encoding="utf-8"))
+    sys.path.insert(0, str(ROOT / "evals" / "graders"))
+    from review_comments import PROMPTS
+    assert file not in {p for pattern in PROMPTS for p in ROOT.glob(pattern)} and file.name not in json.dumps(measured)

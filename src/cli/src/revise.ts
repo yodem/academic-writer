@@ -11,9 +11,9 @@ import { dataDir, inProject, isInside, projectDir, realPath } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
-import { checkPlan, decisionOf, fileRef, loadState, openStore, pending, recordRevision, requireCurrent, returnTo, shapeProblems, splitName, textsOf, toAudit, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
+import { checkPlan, decisionOf, fileRef, loadState, openStore, pending, recordRevision, requireCurrent, requireSameFile, returnTo, shapeProblems, splitName, textsOf, toAudit, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
 import { applyNext, finishedRound, strayCopies, type Next } from './writes.ts';
-import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, parseAnswer, python, quotedIn, readText, refuseOpen, remove, sourcesFile, sync, writeJson, writeText } from './review-run.ts';
+import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, ownFile, parseAnswer, python, quotedIn, readText, refuseOpen, remove, sourcesFile, sync, whichWord, writeJson, writeText, type Take, type WordChoice } from './review-run.ts';
 import { around, chaptersIn, type ChapterRows } from './book-chapters.ts';
 import type { Paragraph } from './review.ts';
 
@@ -116,7 +116,7 @@ type Who = { agent: string; prompt: string; answer: string };
 type Audited = { n: number; key: string; ids: string[]; text: string };
 /** `revise/revise.json` in the review folder: one round, from the reading of the Word file to the new one. */
 type Revision = {
-  v: 1; run: string; word: string; sha256: string; dump: string; asked: string[]; atLimit: string[]; outcomes: Outcome[]; problems: Problem[];
+  v: 1; run: string; /** The Word file that was read, and its hash. Kept as a name, checked when it is read back. */ word: string; sha256: string; dump: string; asked: string[]; atLimit: string[]; outcomes: Outcome[]; problems: Problem[];
   checked: boolean; audits: (Who & { entries: Audited[] })[]; audited: boolean;
   /** Keys of the proposed paragraphs that passed the auditor, and the suggestions that need the check while the article has no source list. */
   passed: string[]; unchecked: string[];
@@ -150,9 +150,10 @@ function readRevision(store: Store, raw: unknown): Revision | undefined {
   if (!Array.isArray(answers) || !answers.every((name) => typeof name === 'string' && RESPONDER_ANSWER.test(name))) return undefined;
   if (!Array.isArray(audits) || !audits.every((audit) => isRecord(audit) && typeof audit.name === 'string' && AUDIT_ANSWER.test(audit.name) && Array.isArray(audit.entries))) return undefined;
   if (done !== undefined && !(isRecord(done) && typeof done.word === 'string' && isInside(realPath(store.project), resolve(store.project, done.word)))) return undefined;
-  const run = raw.run;
+  const run = raw.run; const word = ownFile(store, raw.file);
+  if (word === undefined) return undefined;
   return {
-    ...(raw as unknown as Revision), word: loadState(store).file?.path ?? '', dump: join(folderOf(store), 'article.jsonl'),
+    ...(raw as unknown as Revision), word, dump: join(folderOf(store), 'article.jsonl'),
     answers: (answers as string[]).map((name) => answerFile(store, name)),
     audits: (audits as { name: string; entries: Audited[] }[]).map(({ name, entries }) => ({ ...auditorFor(store, run, name), entries })),
   };
@@ -167,32 +168,22 @@ function need(store: Store): Revision {
 }
 /** What is kept of a round: no path and no prompt. */
 function save(store: Store, revision: Revision): void {
-  const { word: _word, dump: _dump, answers, audits, ...kept } = revision;
+  const { word, dump: _dump, answers, audits, ...kept } = revision;
   const named = (path: string): string => basename(path, '.txt');
-  writeJson(fileOf(store), { ...kept, answers: answers.map(named), audits: audits.map(({ answer, entries }) => ({ name: named(answer), entries })) });
+  writeJson(fileOf(store), { ...kept, file: basename(word), answers: answers.map(named), audits: audits.map(({ answer, entries }) => ({ name: named(answer), entries })) });
 }
 const shown = (store: Store, path: string): string => relative(store.project, path).replace(/\\/gu, '/');
 
-type Choice = { choose: true; current: string; currentIsThere: boolean; given: string; why: string };
 /** The Word file to read. When the author named another file than the one the review recorded, that is the author's choice, never ours. */
-function wordFile(store: Store, take: 'current' | 'given' | undefined): string | Choice {
+function wordFile(store: Store, take: Take | undefined): string | WordChoice {
   const article = resolve(store.project, store.article);
   const named = /\.docx$/iu.test(article);
   if (named && !existsSync(article)) throw fail(`there is no file ${shown(store, article)}`);
-  const recorded = loadState(store).file;
-  if (!recorded) {
-    const word = named ? article : join(dirname(article), `${splitName(article).stem}.docx`);
-    if (!existsSync(word)) throw fail(`${shown(store, article)} has no Word file yet. Run /academic-writer:write review first, or name the Word file that holds your comments.`);
-    return word;
-  }
-  const current = resolve(store.project, recorded.path);
-  const there = existsSync(current);
-  if (named && fileRef(store, article).path !== recorded.path) {
-    if (take === 'given') return article;
-    if (take === undefined) return { choose: true, current: recorded.path, currentIsThere: there, given: shown(store, article), why: 'The file you named is not the latest one of this review. Only one of them can be the article from here on.' };
-  }
-  if (!there) throw fail(`the current Word file of this review is ${recorded.path}, and it is not there. Put it back, or name another Word file of this article.`);
-  return current;
+  const recorded = whichWord(store, take, 'revise', true);
+  if (recorded !== undefined) return recorded;
+  const word = named ? article : join(dirname(article), `${splitName(article).stem}.docx`);
+  if (!existsSync(word)) throw fail(`${shown(store, article)} has no Word file yet. Run /academic-writer:write review first, or name the Word file that holds your comments.`);
+  return word;
 }
 
 /** Whether the thread of a comment is in the Word file that was just read. */
@@ -267,7 +258,7 @@ function lastResponder(store: Store, revision: Revision, state: ReviewState, par
 const LANGUAGE = ['hebrew', 'grammar', 'proofread', 'editor'];
 const said = (c: StoredComment): boolean => c.reviewer === 'author' || c.replies.some((reply) => !reply.own);
 
-export function prepareRevision(store: Store, options: { run?: string; take?: 'current' | 'given' } = {}): object {
+export function prepareRevision(store: Store, options: { run?: string; take?: Take } = {}): object {
   const word = wordFile(store, options.take);
   if (typeof word !== 'string') return word;
   inProject(store.project, word, 'revise');
@@ -607,6 +598,7 @@ export function buildRevision(store: Store, options: { leaveOut?: string[]; conf
   }
   const word = resolve(store.project, revision.word);
   if (!chosen.length) return { wrote: false, word: revision.word, counts: counts([]), message: summary(store, revision, [], revision.word, [], false) };
+  requireSameFile(store, revision.word, 'revise');
   if (!existsSync(word)) throw fail(`there is no file ${revision.word}`);
   inProject(store.project, word, 'revise');
   refuseOpen(word, 'revise');

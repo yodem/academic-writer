@@ -24,7 +24,7 @@ Draft by Claude, 2026-11-24, from the tree, CLAUDE.md and CHANGELOG. Plugin vers
   under `phases/`. A phase is a command: `/academic-writer:write edit`. See adr/0002.
 - Agents (`src/agents/`): `architect` (thesis options, outline), `auditor` (citation hard gate against
   `sources.json`); the readers of an article, `logic-reviewer`, `flow-reviewer`, `hebrew-reviewer`,
-  `grammar-reviewer`, `proofread-reviewer`, with `comment-checker` (second reader) and `comment-responder` (revise);
+  `grammar-reviewer`, `proofread-reviewer`, and `article-scorer` (the scorecard), with `comment-checker` (second reader) and `comment-responder` (revise);
   `book-reader` and `book-reviewer` (whole books); `card-writer` and `card-auditor` (Anki cards of one lesson); and
   the two podcast checkers. Reviewers only read; code writes the Word file. See adr/0008.
 - `aw` CLI (`src/cli/src/`, TypeScript, bundled by esbuild): `draft`, `synthesize`, `evidence`, `proofread`, `review`,

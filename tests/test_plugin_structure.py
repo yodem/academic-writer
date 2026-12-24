@@ -165,6 +165,7 @@ class TestAgents(unittest.TestCase):
         "hebrew-reviewer.md",
         "grammar-reviewer.md",
         "proofread-reviewer.md",
+        "article-scorer.md",
         "comment-checker.md",
         "comment-responder.md",
         "book-reader.md",

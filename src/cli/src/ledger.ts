@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { dataDir, projectDir } from './paths.ts';
+import { inWork, isWork, makeWorkFolder, runFolderOf } from './work-files.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
 export type Usage = { in: number; out: number };
@@ -12,9 +13,10 @@ export class AwError extends Error {
   constructor(code: 'ERROR' | 'CAP_REACHED', step: string, reason: string) { super(`${code} ${step}: ${reason}`); this.code = code; this.step = step; }
 }
 export type LedgerRow = { run_id: string; step: string; provider: string; model: string; input_tokens: number; output_tokens: number; cost_usd: number | null; latency_ms: number; exit: 'OK' | 'ERROR' | 'CAP_REACHED'; same_family: boolean };
-function runDir(runId: string): string { return join(projectDir(), '.academic-helper', 'runs', runId); }
+const runDir = (runId: string): string => runFolderOf(projectDir(), runId);
 /** Append one row on a line of its own: a row written after a cut line would otherwise be lost with it. */
 export function appendLine(path: string, row: unknown): void {
+  if (isWork(path)) inWork(path);
   const cut = existsSync(path) && !/(^|\n)$/.test(readFileSync(path, 'utf8'));
   appendFileSync(path, `${cut ? '\n' : ''}${JSON.stringify(row)}\n`, 'utf8');
 }
@@ -32,8 +34,7 @@ export function jsonLines<T>(path: string): T[] {
 }
 export function appendLedger(row: LedgerRow): void {
   dataDir();
-  const dir = runDir(row.run_id);
-  mkdirSync(dir, { recursive: true });
+  const dir = makeWorkFolder(runDir(row.run_id));
   appendLine(join(dir, 'usage.jsonl'), row);
 }
 
@@ -134,8 +135,7 @@ function takeOverLock(lock: string): void {
 }
 /** One writer at a time per run, across processes too. */
 function withRunLock<T>(runId: string, work: () => T): T {
-  const lock = join(runDir(runId), 'charges.lock');
-  mkdirSync(runDir(runId), { recursive: true });
+  const lock = inWork(join(makeWorkFolder(runDir(runId)), 'charges.lock'));
   const token = randomUUID();
   const deadline = Date.now() + thresholds.reservation.lockWaitMs;
   for (;;) {

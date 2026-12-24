@@ -3,13 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadState, markReviewer, openStore, statusOf, type Store } from '../src/comments.ts';
+import { loadState, markFile, markReviewer, openStore, statusOf, type Store } from '../src/comments.ts';
 import { __setTransport } from '../src/gemini.ts';
 import { setPathArguments } from '../src/paths.ts';
-import { auditComments, build, checkerApply, checkerInput, chooseReviewers, collect, dumpArticle, gemini, loadRound, parseAnswer, prepare, runReviewRunCli, selectForWord, withoutFiles, wordOwnerFile } from '../src/review-run.ts';
+import { auditComments, build, checkerApply, checkerInput, chooseReviewers, collect, currentWord, dumpArticle, gemini, loadRound, parseAnswer, prepare, runReviewRunCli, selectForWord, startReview, withoutFiles, wordOwnerFile } from '../src/review-run.ts';
 import { prepareRevision } from '../src/revise.ts';
 import type { Paragraph } from '../src/review.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
@@ -406,4 +406,85 @@ test('the citation reviewer is left out, with the reason, when there are no sour
   // once the argument round finished, the language round is next
   for (const reviewer of ['logic', 'flow', 'editor'] as const) markReviewer(store, { reviewer, state: 'finished' });
   assert.deepEqual(chooseReviewers(loadState(store), bare, { geminiOnly: false }).members, ['hebrew', 'grammar', 'proofread']);
+});
+
+const posix = { skip: skip || (process.platform === 'win32' && 'the stand-ins are shell scripts and links') };
+test('pandoc is the one on PATH, runs in an empty folder and gets no key, whatever lies beside the article', posix, () => {
+  const { root, store } = project();
+  const real = spawnSync('which', ['pandoc'], { encoding: 'utf8' }).stdout.trim();
+  const bin = join(root, '..', 'bin'); mkdirSync(bin);
+  writeFileSync(join(bin, 'pandoc'), `#!/bin/sh\npwd > "${join(root, 'cwd')}"\nls -A >> "${join(root, 'cwd')}"\nenv > "${join(root, 'env')}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  for (const folder of [join(root, 'articles'), root]) { writeFileSync(join(folder, 'pandoc'), `#!/bin/sh\ntouch "${join(root, 'planted-ran')}"\nexit 1\n`); chmodSync(join(folder, 'pandoc'), 0o755); }
+  const path = process.env.PATH; const cwd = process.cwd();
+  process.env.PATH = `.:${root}:${bin}:${path}`; process.chdir(root);
+  try { assert.equal(currentWord(store).created, true); } finally { process.env.PATH = path; process.chdir(cwd); }
+  assert.equal(existsSync(join(root, 'planted-ran')), false);
+  const [ran, ...there] = readFileSync(join(root, 'cwd'), 'utf8').trim().split('\n');
+  assert.ok(!ran!.includes('/proj'), ran); assert.deepEqual(there, []); assert.equal(existsSync(ran!), false, 'the folder is gone again');
+  assert.doesNotMatch(readFileSync(join(root, 'env'), 'utf8'), /GOOGLE_API_KEY/u);
+});
+
+test('a style word of the author goes into Word, however many small Hebrew points stay in the report', { skip }, () => {
+  const { root, store } = project();
+  mkdirSync(join(root, '..', 'data', 'voice'), { recursive: true });
+  writeFileSync(join(root, '..', 'data', 'voice', 'style-words.json'), JSON.stringify({ banned: [{ word: 'נשוב', replacement: 'נחזור' }], capped: [], filler: [] }));
+  const plan = prepare(store, { only: 'hebrew', geminiOnly: false }) as Plan;
+  assert.equal(plan.checks, 1);
+  answerAll(plan, dumpOf(plan, root)); collect(store); judge(store);
+  const built = build(store) as Built;
+  assert.equal(built.counts['hebrew']!.held, 0);
+  assert.match(xml(join(root, built.word), 'word/comments.xml'), /רשימת מילות הסגנון/u);
+});
+
+/** An article with one suggestion that waits in its first review copy. */
+function suggested(): { root: string; store: Store; original: Store; copy: string } {
+  const { root, store } = project();
+  const plan = prepare(store, { only: 'hebrew', geminiOnly: false }) as Plan;
+  answerAll(plan, dumpOf(plan, root), { hebrew: [note('hebrew', dumpOf(plan, root), 'לסיכום', 'wording', { replacement: 'לבסוף' })] });
+  collect(store); judge(store);
+  const built = build(store) as Built;
+  return { root, store, original: openStore(root, join(root, 'articles', 'article.docx')), copy: join(root, built.word) };
+}
+test('with the latest copy missing the author is asked, and nothing is read from the file that happens to be there', { skip }, () => {
+  const { root, store, original, copy } = suggested();
+  assert.equal(copy, join(root, 'articles', 'article.review-1.docx'));
+  const events = join(store.folder, 'events.jsonl'); const before = readFileSync(events);
+  rmSync(copy);
+  const ask = startReview(original, { only: 'grammar', geminiOnly: false });
+  assert.deepEqual({ ...ask, why: '' }, { choose: true, current: 'articles/article.review-1.docx', currentIsThere: false, given: 'articles/article.docx', why: '' });
+  for (const refused of [() => startReview(original, { only: 'grammar', geminiOnly: false, take: 'current' }), () => startReview(store, { only: 'grammar', geminiOnly: false }), () => build(original)]) assert.throws(refused, /it is not there\. Put it back/u);
+  assert.deepEqual(readFileSync(events), before);
+  const plan = startReview(original, { only: 'grammar', geminiOnly: false, take: 'given' }) as Plan;
+  assert.equal(plan.word, 'articles/article.docx');
+  const after = loadState(store);
+  // the suggestion is as it was before that copy was made: not decided, and not rejected
+  assert.deepEqual([...after.comments.values()].map((c) => c.status), ['open']);
+  assert.deepEqual(after.rejected, []);
+});
+test('a review copy that is not the latest one is asked about, and the original name still means the latest', { skip }, () => {
+  const { root, original, copy } = suggested();
+  copyFileSync(copy, join(root, 'articles', 'article.review-7.docx'));
+  const ask = startReview(openStore(root, join(root, 'articles', 'article.review-7.docx')), { only: 'grammar', geminiOnly: false });
+  assert.equal('choose' in ask && ask.currentIsThere, true);
+  assert.equal((startReview(original, { only: 'grammar', geminiOnly: false }) as Plan).word, 'articles/article.review-1.docx');
+});
+
+test('a build says when the article went on in another file than the one the reviewers read, and the report names the new one', { skip }, () => {
+  const { root, store } = project();
+  const plan = prepare(store, { only: 'logic', geminiOnly: false }) as Plan;
+  const rows = dumpOf(plan, root);
+  answerAll(plan, rows, { logic: [note('logic', rows, 'ולכן כל שירתו אפלה', 'reasoning-gap')] });
+  collect(store); judge(store);
+  const newer = join(root, 'articles', 'article.review-3.docx');
+  copyFileSync(join(root, plan.word), newer);
+  markFile(store, newer);
+  assert.equal(loadRound(store)!.word, 'articles/article.docx');
+  const built = build(store) as Built;
+  assert.equal(built.word, 'articles/article.review-4.docx');
+  assert.match(built.message, /reviewers read articles\/article\.docx, and the article is now in articles\/article\.review-3\.docx/u);
+  assert.match(readFileSync(built.report, 'utf8'), /^Word file: articles\/article\.review-4\.docx$/mu);
+  assert.doesNotMatch((build(store) as Built).message, /reviewers read/u);
+  // the name of the file is checked when it is read back
+  const file = join(store.folder, 'round', 'round.json'); const good = JSON.parse(readFileSync(file, 'utf8')) as object;
+  for (const name of ['../article.docx', 'other.docx', 7]) { writeFileSync(file, JSON.stringify({ ...good, file: name })); assert.equal(loadRound(store)!.word, 'articles/article.review-4.docx'); }
 });

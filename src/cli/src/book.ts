@@ -14,7 +14,7 @@ import { addComments, fileRef, isRefusal, loadState, locate, markVerdicts, split
 import { around, bookAt, fail, hashOf, keepText, loadBook, look, moveStores, offered, sameText, saveBook, shown, toSaved, type Book, type BookAt, type Chapter, type Look, type Run } from './book-chapters.ts';
 import { checkSchema, type JsonSchema } from './library/jsonschema.ts';
 import { dataDir, projectDir } from './paths.ts';
-import { DISPLAY, LANGUAGE, REPORT_ONLY, SUBSTANCE, auditable, build, checkerApply, checkerInput, collect, dumpLines, finished, forChecker, gemini, hebrewShare, loadRound, newRun, parseAnswer, prepare, readText, readVerdicts, remove, retryOf, saveRound, sync, unavailable, waiting, writeJson, writeText, type Built, type Choice, type Collected, type Member, type RoundName } from './review-run.ts';
+import { DISPLAY, LANGUAGE, REPORT_ONLY, SUBSTANCE, auditable, build, checkerApply, checkerInput, collect, currentWord, dumpLines, finished, forChecker, gemini, hebrewShare, loadRound, newRun, parseAnswer, prepare, readText, readVerdicts, remove, retryOf, saveRound, sync, unavailable, waiting, writeJson, writeText, type Built, type Choice, type Collected, type Member, type RoundName } from './review-run.ts';
 import { sectionsOf, type Paragraph } from './review.ts';
 
 const settings = thresholds.review;
@@ -51,6 +51,7 @@ class Work {
     if (this.seen.chapters.some((chapter) => { const was = this.book.chapters.find((one) => one.id === chapter.id); return was !== undefined && was.stem !== chapter.stem; })) return;
     const files = new Map(this.seen.chapters.map((chapter) => [chapter.store.folder, chapter]));
     for (const chapter of files.values()) {
+      currentWord(chapter.store); // refuses when the latest copy is gone: nothing is read from another file in its place
       const { file } = loadState(chapter.store);
       if (file && file.sha256 !== fileRef(chapter.store, chapter.word).sha256) sync(chapter.store, chapter.word, this.at.dir, 'book');
     }
