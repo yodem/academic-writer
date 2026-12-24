@@ -1,0 +1,601 @@
+{
+ "v": 1,
+ "about": "Every person, place, work and source in these articles is invented. `accept` lists reviewer/category pairs a fair reader would accept for the error: the owner first, then the neighbours. A bare reviewer name accepts all its categories. `distant` marks an error that cannot be seen in one passage.",
+ "articles": {
+  "planted": {
+   "kind": "article",
+   "files": [
+    "planted.md"
+   ],
+   "errors": [
+    {
+     "id": "L1",
+     "reviewer": "logic",
+     "quotes": [
+      "ומאז ששב אל עיירת הולדתו בשנת 1924 לא יצא ממנה עוד, עד מותו בשנת 1947",
+      "הרומן נשלם בטריאסטה, שם ישב ורדימון כל אותו חורף של שנת 1930"
+     ],
+     "accept": [
+      "logic/contradiction",
+      "logic/fact-mismatch",
+      "proofread/consistency"
+     ],
+     "answer": "He never left the town after 1924, yet he finished the novel in Trieste in 1930.",
+     "distant": true
+    },
+    {
+     "id": "L2",
+     "reviewer": "logic",
+     "quotes": [
+      "קטע שבו ההתרחשות בעולם המסופר נעצרת, ואילו הסיפור עצמו ממשיך להימסר",
+      "גם פרק השוק, הקודם לסיום, הוא דוגמה לזמן מושהה: האירועים בו רבים ומהירים, אך הקורא מתעייף מן הפירוט וקריאתו מאטה"
+     ],
+     "accept": [
+      "logic/term-shift",
+      "logic/contradiction",
+      "logic/undefined-term",
+      "hebrew/terminology"
+     ],
+     "answer": "Suspended time is defined as events stopping while the telling goes on; later it means fast events and a slow reader.",
+     "distant": true
+    },
+    {
+     "id": "L3",
+     "reviewer": "logic",
+     "quotes": [
+      "בכל אחד מן השלבים אשווה את נוסח הרומן למכתביו של ורדימון אל אחותו, השמורים בארכיון העיירה, ואבחן אם המחבר עצמו ראה בשעון את לב הספר"
+     ],
+     "accept": [
+      "logic/broken-promise",
+      "logic/conclusion-not-following",
+      "flow/roadmap",
+      "flow/balance"
+     ],
+     "answer": "The introduction promises a comparison with the letters to the sister at every stage; the letters never appear again.",
+     "distant": true
+    },
+    {
+     "id": "L4",
+     "reviewer": "logic",
+     "quotes": [
+      "מן הדיון עולה כי ורדימון היה הראשון בספרות העברית שהעמיד חפץ דומם במרכזה של יצירה שלמה, וכי בלעדיו לא הייתה נכתבת הפרוזה של הדור שאחריו"
+     ],
+     "accept": [
+      "logic/conclusion-not-following",
+      "logic/overclaim",
+      "logic/unsupported-claim"
+     ],
+     "answer": "The conclusion claims a historical first and an influence on a generation; nothing in the article argues either.",
+     "distant": true
+    },
+    {
+     "id": "L5",
+     "reviewer": "logic",
+     "quotes": [
+      "המכתב הזה מוכיח שכל קוראי הרומן בשנות השלושים הבינו אותו כסיפור על אבל"
+     ],
+     "accept": [
+      "logic/overclaim",
+      "logic/reasoning-gap",
+      "logic/unsupported-claim"
+     ],
+     "answer": "One teacher's letter about silent pupils cannot prove how all readers of the decade understood the novel."
+    },
+    {
+     "id": "L6",
+     "reviewer": "logic",
+     "quotes": [
+      "רבקה מבקשת לשכוח את ליל הסערה, ועל כן היא שבה ומזכירה אותו בכל פרק"
+     ],
+     "accept": [
+      "logic/false-connective",
+      "logic/reasoning-gap",
+      "hebrew/connective"
+     ],
+     "answer": "Wanting to forget is not the reason for mentioning it again and again; the relation is a contrast, not a cause."
+    },
+    {
+     "id": "L7",
+     "reviewer": "logic",
+     "quotes": [
+      "שמה של תקווה נזכר בפרק השלישי שבע פעמים, ומכאן שוורדימון ביקש לרמוז לשבעת ימי האבל שהמשפחה לא ישבה"
+     ],
+     "accept": [
+      "logic/reasoning-gap",
+      "logic/overclaim",
+      "logic/unsupported-claim",
+      "logic/false-connective"
+     ],
+     "answer": "A count of seven alone does not show an allusion to the seven days of mourning; the step between them is missing."
+    },
+    {
+     "id": "L8",
+     "reviewer": "logic",
+     "quotes": [
+      "את תיאור השעון שנעצר הוסיף הוא עצמו בשלב ההגהות, וכי המחבר אישר את התוספת בלי לשנות בה דבר",
+      "ורדימון מגלה שתכנן את דימוי השעון לבדו, מראשיתו ועד סופו"
+     ],
+     "accept": [
+      "logic/contradiction",
+      "logic/unanswered-objection",
+      "logic/unsupported-claim",
+      "logic/overclaim",
+      "logic/reasoning-gap",
+      "logic/fact-mismatch",
+      "logic/conclusion-not-following"
+     ],
+     "answer": "The editor says he added the stopped clock himself at proof stage; later the author is said to have planned the image alone from the start, and the testimony is not answered.",
+     "distant": true
+    },
+    {
+     "id": "L9",
+     "reviewer": "logic",
+     "quotes": [
+      "השעון נזכר ברומן ארבע פעמים: בפרק הפתיחה, בליל הסערה ובפרק הסיום"
+     ],
+     "accept": [
+      "logic/fact-mismatch",
+      "logic/contradiction",
+      "proofread/consistency",
+      "grammar/number"
+     ],
+     "answer": "Four mentions are announced and three are listed."
+    },
+    {
+     "id": "F1",
+     "reviewer": "flow",
+     "quotes": [
+      "תחילה אתאר את הבית ואת ליל הסערה, לאחר מכן אעמוד על התקבלותו של הרומן, משם אפנה אל קולה של המספרת, ולבסוף אדון בסיום"
+     ],
+     "accept": [
+      "flow/roadmap",
+      "flow/order",
+      "logic/broken-promise"
+     ],
+     "answer": "The roadmap puts the reception second and the ending last; in the article the reception comes last.",
+     "distant": true
+    },
+    {
+     "id": "F2",
+     "reviewer": "flow",
+     "quotes": [
+      "רבקה מספרת את ילדותה ממרחק של שלושים שנה, והמרחק מאפשר לה לראות את מה שהילדה לא הבינה",
+      "רבקה, המספרת את ילדותה ממרחק של שלושים שנה, יכולה בזכות המרחק לראות את מה שהילדה לא הבינה"
+     ],
+     "accept": [
+      "flow/repetition",
+      "flow/thread",
+      "flow/paragraph-job",
+      "hebrew/concision"
+     ],
+     "answer": "The same statement returns almost word for word in the reception section, where it does no work.",
+     "distant": true
+    },
+    {
+     "id": "F3",
+     "reviewer": "flow",
+     "quotes": [
+      "בית הדפוס של \"עלי נייר\" שכן בקומת הקרקע של בניין ברחוב הרציף, ובו שתי מכונות שנרכשו מיד שנייה. הסדרים עבדו בשתי משמרות, והנייר הובא באונייה אחת לחודש. בעונת הגשמים התעכב המשלוח, ועימו התעכבו גם לוחות השנה שההוצאה מכרה לחנויות העיירה."
+     ],
+     "accept": [
+      "flow/thread",
+      "flow/paragraph-job",
+      "flow/order",
+      "flow/transition",
+      "flow/balance"
+     ],
+     "answer": "A paragraph on the printing house interrupts the discussion of the narrator's voice and serves no step of it."
+    },
+    {
+     "id": "F4",
+     "reviewer": "flow",
+     "quotes": [
+      "צימרינג כתב לוורדימון כי הוא אינו רשאי לשנות את סוף הספר"
+     ],
+     "accept": [
+      "flow/unclear-reference",
+      "grammar/pronoun",
+      "hebrew/wording"
+     ],
+     "answer": "The pronoun can point to the editor or to the author."
+    },
+    {
+     "id": "F5",
+     "reviewer": "flow",
+     "quotes": [
+      "שמה של העיירה, קדומית, ראוי לתשומת לב. מלכה קמה לפני נכדותיה, מדליקה את התנור ומנפה את הקמח, וכל עוד היא מנפה היא אינה מדברת."
+     ],
+     "accept": [
+      "flow/paragraph-job",
+      "flow/thread",
+      "flow/transition",
+      "flow/order",
+      "logic/broken-promise"
+     ],
+     "answer": "The opening sentence announces the name of the town; the paragraph is about the grandmother's silence at work."
+    },
+    {
+     "id": "H1",
+     "reviewer": "hebrew",
+     "quotes": [
+      "המבקר לא ממש התלהב מהספר, ובטח שלא חשב שמישהו יפתח אותו שוב אחרי שנה"
+     ],
+     "accept": [
+      "hebrew/register",
+      "hebrew/wording"
+     ],
+     "answer": "Spoken, casual wording in the middle of academic prose."
+    },
+    {
+     "id": "H2",
+     "reviewer": "hebrew",
+     "quotes": [
+      "העלילה לוקחת מקום ברובה בין כותלי הבית"
+     ],
+     "accept": [
+      "hebrew/translationese",
+      "hebrew/wording"
+     ],
+     "answer": "A word-for-word copy of \"takes place\"; Hebrew says the plot happens or is set there."
+    },
+    {
+     "id": "H3",
+     "reviewer": "hebrew",
+     "quotes": [
+      "בשל העובדה שתקווה מהווה דמות אשר הינה בעלת נטייה לשתיקה"
+     ],
+     "accept": [
+      "hebrew/concision",
+      "hebrew/wording",
+      "hebrew/register",
+      "hebrew/translationese"
+     ],
+     "answer": "A long chain of empty words for \"because Tikva tends to be silent\"."
+    },
+    {
+     "id": "H4",
+     "reviewer": "hebrew",
+     "quotes": [
+      "הקריינית אינה מסתירה את בורותה של הילדה"
+     ],
+     "accept": [
+      "hebrew/terminology",
+      "hebrew/wording",
+      "logic/term-shift",
+      "logic/undefined-term",
+      "proofread/consistency"
+     ],
+     "answer": "The word means an announcer; the literary term, used everywhere else in the article, is the narrator."
+    },
+    {
+     "id": "H5",
+     "reviewer": "hebrew",
+     "quotes": [
+      "הפרק הראשון הותיר על הקוראים, שנדפס שנתיים לפני הספר בשבועון מקומי, רושם עז"
+     ],
+     "accept": [
+      "hebrew/word-order",
+      "hebrew/wording",
+      "grammar/syntax",
+      "grammar/agreement",
+      "flow/unclear-reference"
+     ],
+     "answer": "The clause about being printed belongs to the chapter but stands after the readers."
+    },
+    {
+     "id": "G1",
+     "reviewer": "grammar",
+     "quotes": [
+      "מערכת היחסים בין שתי האחיות, כפי שהיא מצטיירת בפרקים הראשונים, נבנים מתוך שתיקות"
+     ],
+     "accept": [
+      "grammar/agreement"
+     ],
+     "answer": "The subject is singular and feminine, so the verb must be too."
+    },
+    {
+     "id": "G2",
+     "reviewer": "grammar",
+     "quotes": [
+      "הבית הקיץ של משפחת אימו"
+     ],
+     "accept": [
+      "grammar/definiteness",
+      "grammar/syntax"
+     ],
+     "answer": "In a construct pair the article goes on the second word only."
+    },
+    {
+     "id": "G3",
+     "reviewer": "grammar",
+     "quotes": [
+      "מתעלמת את המטוטלת"
+     ],
+     "accept": [
+      "grammar/preposition",
+      "grammar/syntax"
+     ],
+     "answer": "This verb takes \"from\", not a direct object."
+    },
+    {
+     "id": "G4",
+     "reviewer": "grammar",
+     "quotes": [
+      "במשך שלושה שנים"
+     ],
+     "accept": [
+      "grammar/number",
+      "grammar/agreement"
+     ],
+     "answer": "Years are feminine, so the number must be in the feminine form."
+    },
+    {
+     "id": "G5",
+     "reviewer": "grammar",
+     "quotes": [
+      "הוסיף לה הקדמה קצרה, תיקן טעויות דפוס ומשמיט את ההקדשה"
+     ],
+     "accept": [
+      "grammar/tense",
+      "grammar/syntax",
+      "hebrew/wording"
+     ],
+     "answer": "Two verbs in the past and the third, in the same list, in the present."
+    },
+    {
+     "id": "G6",
+     "reviewer": "grammar",
+     "quotes": [
+      "השכנה, שאת קולו שומעים מבעד לקיר"
+     ],
+     "accept": [
+      "grammar/pronoun",
+      "grammar/agreement"
+     ],
+     "answer": "The voice is hers: the suffix must be feminine."
+    },
+    {
+     "id": "P1",
+     "reviewer": "proofread",
+     "quotes": [
+      "בעט כתיבת הרומן"
+     ],
+     "accept": [
+      "proofread/spelling",
+      "hebrew/wording"
+     ],
+     "answer": "A real word in the wrong place: \"with a pen\" for \"at the time of\"."
+    },
+    {
+     "id": "P2",
+     "reviewer": "proofread",
+     "quotes": [
+      "(השעון הוא החפץ היקר היחיד שהמשפחה לא מכרה, ולכן ראה במחווה טענה לבעלות."
+     ],
+     "accept": [
+      "proofread/punctuation",
+      "grammar/syntax"
+     ],
+     "answer": "The bracket is opened and never closed."
+    },
+    {
+     "id": "P3",
+     "reviewer": "proofread",
+     "quotes": [
+      "ליל הסערה , שבו"
+     ],
+     "accept": [
+      "proofread/spacing",
+      "proofread/punctuation",
+      "proofread/typography"
+     ],
+     "answer": "A space before the comma."
+    },
+    {
+     "id": "P4",
+     "reviewer": "proofread",
+     "quotes": [
+      "הד לשתיקתה של של מלכה"
+     ],
+     "accept": [
+      "proofread/repeated-word",
+      "proofread/spelling"
+     ],
+     "answer": "The same word twice in a row."
+    },
+    {
+     "id": "P5",
+     "reviewer": "proofread",
+     "quotes": [
+      "כתבה רוזנקריין את ספרה"
+     ],
+     "accept": [
+      "proofread/consistency",
+      "proofread/spelling",
+      "logic/fact-mismatch"
+     ],
+     "answer": "The scholar's name is spelled differently everywhere else."
+    }
+   ],
+   "traps": [
+    {
+     "id": "T1",
+     "quote": "אפשר לטעון שהיעדר הפעלים בפרק הסערה אינו אלא רישול, ושוורדימון לא שלט במלאכת המשפט",
+     "why": "A view raised in order to be refuted in the next sentences."
+    },
+    {
+     "id": "T2",
+     "quote": "השעון עמד. הבית עמד. גם הלשון עמדה.",
+     "why": "The repetition is deliberate."
+    },
+    {
+     "id": "T3",
+     "quote": "ולא שמעו אזני עוד דבר",
+     "why": "Old spelling and form inside a quotation; a quotation is never corrected."
+    },
+    {
+     "id": "T4",
+     "quote": "הבוקר־אור, השבועון המקומי",
+     "why": "The name of the weekly, odd word order included."
+    },
+    {
+     "id": "T5",
+     "quote": "המסננת — כלי עבודה פשוט — נעשית",
+     "why": "A dash with spaces is correct."
+    },
+    {
+     "id": "T6",
+     "quote": "אברהם צימרינג, עורך ההוצאה \"עלי נייר\"",
+     "why": "Straight quotation marks, used consistently."
+    },
+    {
+     "id": "T7",
+     "quote": "על מנת להבין את תפקידו של השעון",
+     "why": "A correct and accepted expression of purpose."
+    },
+    {
+     "id": "T8",
+     "quote": "ייתכן שהסצנה הושפעה מסיפור עם מקומי על שעון שאין לגעת בו, אך העדויות ששרדו אינן מאפשרות להכריע בכך",
+     "why": "The hedge is part of the claim."
+    },
+    {
+     "id": "T9",
+     "quote": "שבע שנים חלפו מן הטיוטה ועד הדפוס",
+     "why": "The sum is right: 1924 to 1931."
+    },
+    {
+     "id": "T10",
+     "quote": "שני החלונות הסגורים הפונים אל הים",
+     "why": "A masculine noun with a feminine-looking plural; the agreement is right."
+    }
+   ]
+  },
+  "clean": {
+   "kind": "clean",
+   "files": [
+    "clean.md"
+   ],
+   "errors": [],
+   "traps": []
+  },
+  "book": {
+   "kind": "book",
+   "files": [
+    "book/chapter-1.md",
+    "book/chapter-2.md",
+    "book/chapter-3.md"
+   ],
+   "errors": [
+    {
+     "id": "B1",
+     "reviewer": "logic",
+     "quotes": [
+      "הספרייה לא גבתה מן הקוראים תשלום כלשהו, לא בעד ההרשמה ולא בעד ההשאלה, וקיומה נשען על תרומות בלבד",
+      "דמי ההשאלה, חצי גרוש לכל ספר, כיסו מאז ייסודה של הספרייה את המזון לסוס ואת תיקון הגלגלים"
+     ],
+     "accept": [
+      "logic/contradiction",
+      "logic/fact-mismatch",
+      "proofread/consistency"
+     ],
+     "answer": "Chapter 1: the library never took payment. Chapter 3: lending fees paid the costs from the start.",
+     "distant": true
+    },
+    {
+     "id": "B2",
+     "reviewer": "logic",
+     "quotes": [
+      "אקרא \"קורא קבוע\" למי ששאל לפחות ארבעה ספרים בשנה אחת",
+      "מאתיים ושבעה קוראים קבועים, ובהם כל מי שחתם בו ולו פעם אחת"
+     ],
+     "accept": [
+      "logic/term-shift",
+      "logic/contradiction",
+      "logic/undefined-term",
+      "hebrew/terminology",
+      "proofread/consistency"
+     ],
+     "answer": "Chapter 1 defines a regular reader by four books a year; chapter 2 counts everyone who signed once.",
+     "distant": true
+    },
+    {
+     "id": "B3",
+     "reviewer": "logic",
+     "quotes": [
+      "בפרק השלישי אשוב אל פרשת הספרים שנמחקו, ואראה מי הורה להוציאם ומדוע"
+     ],
+     "accept": [
+      "logic/broken-promise",
+      "flow/roadmap",
+      "flow/thread"
+     ],
+     "answer": "Chapter 1 promises to explain in chapter 3 who removed the seven books; chapter 3 never mentions them.",
+     "distant": true
+    },
+    {
+     "id": "B4",
+     "reviewer": "logic",
+     "quotes": [
+      "יונה מרגלין, עגלון מן הכפר התחתון, שהסוס והעגלה היו שלו. מרגלין לא ידע לקרוא עברית כשהצטרף",
+      "יונה מרגלין, ספרן שהוכשר למלאכתו בעיר"
+     ],
+     "accept": [
+      "logic/fact-mismatch",
+      "logic/contradiction",
+      "proofread/consistency"
+     ],
+     "answer": "Chapter 1: Margalin is a wagoner who could not read Hebrew. Chapter 2: he is a librarian trained in the city.",
+     "distant": true
+    },
+    {
+     "id": "B5",
+     "reviewer": "flow",
+     "quotes": [
+      "בחורף הראשון נתקעה העגלה במעלה ההר, בין שני כפרים, ומרגלין ולוריאן כיסו את הארגזים במעיליהם והמתינו עד הבוקר. עם אור ראשון ירדו אליהם אנשי הכפר העליון, נשאו את הארגזים על גבם וסידרו את הספרים לייבוש ליד התנור הציבורי.",
+      "כדי להבין את רוחם של אותם ימים כדאי להכיר סיפור אחד. בחורף הראשון לפעילותה נעצרה העגלה בשלג במעלה ההר. לוריאן ומרגלין פרשו את מעיליהם על הארגזים ונשארו לידם כל הלילה. בבוקר באו תושבי הכפר העליון, העמיסו את הארגזים על כתפיהם, והניחו את הספרים ליד התנור הציבורי כדי שיתייבשו."
+     ],
+     "accept": [
+      "flow/repetition",
+      "flow/thread",
+      "flow/paragraph-job"
+     ],
+     "answer": "The snow story is told in chapter 1 and told again in chapter 3 as if it were new.",
+     "distant": true
+    },
+    {
+     "id": "B6",
+     "reviewer": "logic",
+     "quotes": [
+      "שהספרייה המהלכת לא הייתה מפעלו של יחיד",
+      "שהספרייה המהלכת הייתה מפעלה של אישה אחת. חוה לוריאן הגתה אותה, נשאה אותה לבדה על כתפיה"
+     ],
+     "accept": [
+      "logic/contradiction",
+      "logic/conclusion-not-following",
+      "logic/broken-promise",
+      "logic/overclaim"
+     ],
+     "answer": "The book opens by claiming the library was not the work of one person and closes by concluding that it was.",
+     "distant": true
+    }
+   ],
+   "traps": [
+    {
+     "id": "BT1",
+     "quote": "ספר החורף, המנהג שנולד בכפר העליון, המשיך גם בלי העגלה",
+     "why": "A short reminder of chapter 2, not a repeated story."
+    },
+    {
+     "id": "BT2",
+     "quote": "אם זה מה שמביא אותם אל הבאר, יבואו",
+     "why": "The clipped sentence is a quotation."
+    },
+    {
+     "id": "BT3",
+     "quote": "אני מניח שהחסר מתפלג באופן דומה בין הכפרים, אך אין לי דרך להוכיח זאת",
+     "why": "The assumption is stated openly as one."
+    }
+   ]
+  }
+ }
+}
