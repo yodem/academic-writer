@@ -1,10 +1,11 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { callGemini } from './gemini.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { projectDir } from './paths.ts';
 import { AwError, Budget, budgetFor } from './ledger.ts';
 import { emit, endRunOnError } from './activity.ts';
+import { saveEdits, type SavedEdit } from './suggest.ts';
 import SYNTHESIZE_PROMPT from './prompts/write-synthesize.md';
 
 export type Edit = { unitId: string; paragraphIndex: number; before: string; after: string; reason: string };
@@ -15,7 +16,8 @@ let stubs: Stubs = {};
 export function __stubs(value: Stubs): void { stubs = value; }
 
 export type SynthesizeOptions = { runId: string; outline?: string };
-export type SynthesizeResult = { edits: Edit[]; applied: number };
+/** `matched` counts the edits whose `before` is the drafted paragraph; `saved` is the file that holds them all. */
+export type SynthesizeResult = { edits: Edit[]; matched: number; saved: string };
 
 const editsSchema = {
   type: 'object',
@@ -113,30 +115,12 @@ async function synthesizeUnits(options: SynthesizeOptions): Promise<SynthesizeRe
   const generate = stubs.gen ?? ((list: UnitParagraphs[]) => realGenerate(list, options.runId, budget, options.outline));
   const proposed = await generate(unitsWithParagraphs);
 
-  const byUnit = new Map(units.map((u) => [u.id, u]));
+  // The drafts are not rewritten: each edit is saved with its reason, and `aw suggest finish` shows it as a
+  // suggestion on the Word file. One that does not match is saved as such, so that it can be listed.
   const paragraphsByUnit = new Map(units.map((u) => [u.id, splitParagraphs(u.text)]));
-  let appliedCount = 0;
-
-  for (const edit of proposed) {
-    const unit = byUnit.get(edit.unitId);
-    const paragraphs = paragraphsByUnit.get(edit.unitId);
-    if (!unit || !paragraphs || edit.paragraphIndex < 0 || edit.paragraphIndex >= paragraphs.length) continue;
-
-    // `before` must match the paragraph exactly, or the edit is skipped and
-    // reported rather than applied against drifted text (never a whole-
-    // article rewrite -- one verified paragraph swap at a time).
-    if (paragraphs[edit.paragraphIndex] !== edit.before) continue;
-
-    paragraphs[edit.paragraphIndex] = edit.after;
-    appliedCount += 1;
-  }
-
-  for (const unit of units) {
-    const paragraphs = paragraphsByUnit.get(unit.id);
-    if (!paragraphs) continue;
-    writeFileSync(join(dir, `${unit.id}.md`), `${paragraphs.join('\n\n')}\n`, 'utf8');
-  }
+  const saved: SavedEdit[] = proposed.map((edit) => ({ ...edit, matched: paragraphsByUnit.get(edit.unitId)?.[edit.paragraphIndex] === edit.before }));
+  const file = saveEdits(projectDir(), options.runId, saved);
 
   emit(options.runId, 'write', 'step_end', { step: 'synthesize' });
-  return { edits: proposed, applied: appliedCount };
+  return { edits: proposed, matched: saved.filter((edit) => edit.matched).length, saved: file };
 }

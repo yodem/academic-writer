@@ -1,0 +1,188 @@
+// `aw suggest` run end to end on an invented Hebrew article with footnotes: the drafts become a Word file through
+// `aw docx`'s own code, and the real Word engine writes the tracked suggestions and comments.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadState, openStore } from '../src/comments.ts';
+import { generateDocx } from '../src/docx.ts';
+import { setPathArguments } from '../src/paths.ts';
+import { dumpArticle } from '../src/review-run.ts';
+import { changesBetween, compare, extractText, finish, freeWordName, paragraphChanges, recordAudit, separateDraftTags, separateTags } from '../src/suggest.ts';
+import { __stubs, synthesizeAll } from '../src/synthesize.ts';
+
+const repo = join(import.meta.dirname, '..', '..', '..', '..', '..'); // from dist-test/cli/tests
+process.env.CLAUDE_PLUGIN_ROOT = join(repo, 'src');
+
+const P1 = 'המשורר כתב את שיריו בלילה.[^a] עוד נשוב לכך.';
+const P2 = 'הדפוס הראשון ראה אור בעיר הנמל,, ואיש לא ציין זאת.[^b]';
+const DRAFT = `${P1}\n\n${P2}\n\n[^a]: ראו כהן, שירי לילה, עמ' 12.\n[^b]: לוי, תולדות הדפוס, עמ' 40.\n`;
+
+/** The text of each body paragraph with every tracked change undone or done, footnote marks shown as ^. */
+const PARTS = `
+import json, sys, zipfile
+from lxml import etree
+W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+root = etree.fromstring(zipfile.ZipFile(sys.argv[1]).read('word/document.xml'))
+drop = 'ins' if sys.argv[2] == 'reject' else 'del'
+out = []
+for p in root.iter(W + 'p'):
+    text = ''
+    for el in p.iter(W + 't', W + 'delText', W + 'footnoteReference'):
+        if any(a.tag == W + drop for a in el.iterancestors()):
+            continue
+        text += '^' if el.tag == W + 'footnoteReference' else (el.text or '')
+    out.append(text)
+print(json.dumps(out))
+`;
+function texts(docx: string, mode: 'accept' | 'reject'): string[] {
+  const run = spawnSync('python3', ['-c', PARTS, docx, mode], { encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout) as string[];
+}
+const part = (docx: string, name: string): string => spawnSync('python3', ['-I', '-c', 'import sys,zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))', docx, name], { encoding: 'utf8' }).stdout;
+
+function project(draft = DRAFT): { root: string; outline: string; word: string } {
+  const root = join(mkdtempSync(join(tmpdir(), 'aw-suggest-')), 'proj');
+  mkdirSync(join(root, '.academic-helper', 'drafts'), { recursive: true });
+  mkdirSync(join(root, 'articles'));
+  writeFileSync(join(root, '.academic-helper', 'drafts', 'u1.md'), draft);
+  const outline = join(root, '.academic-helper', 'outline.json');
+  writeFileSync(outline, JSON.stringify({ title: 'שירי לילה', thesis: 'טענה', units: [{ id: 'u1' }] }));
+  setPathArguments(['--data-dir', join(root, '..', 'data'), '--project-dir', root]);
+  return { root, outline, word: join(root, 'articles', 'shir.docx') };
+}
+const docx = (at: { root: string; outline: string; word: string }, out = at.word): void => { generateDocx({ outlinePath: at.outline, runId: 'w1', out, projectDir: at.root, dataDir: at.root, pluginRoot: join(repo, 'src') }); };
+const draftOf = (root: string): string => readFileSync(join(root, '.academic-helper', 'drafts', 'u1.md'), 'utf8');
+
+test('the changes are word sized, keep a word of the old text, and never cross a footnote mark', () => {
+  assert.deepEqual(changesBetween('א ב ג', 'א ב ג'), []);
+  assert.deepEqual(changesBetween('אבג דהו זחט', 'אבג חדש זחט'), [{ start: 4, end: 7, replacement: 'חדש' }]);
+  assert.deepEqual(changesBetween('אבג דהו', 'אבג חדש דהו'), [{ start: 0, end: 4, replacement: 'אבג חדש ' }]);
+  assert.equal(changesBetween('', 'חדש'), null);
+  const changes = paragraphChanges('אאא בבב גגג', [7], ['אאא חחח', ' טטט'])!;
+  assert.deepEqual(changes, [{ start: 4, end: 7, replacement: 'חחח' }, { start: 8, end: 11, replacement: 'טטט' }]);
+  assert.equal(paragraphChanges('אאא בבב', [3], ['אאא בבב']), null);
+});
+
+test('synthesis, punctuation and audit notes become suggestions and comments; rejecting all gives the draft', async () => {
+  const at = project();
+  __stubs({ gen: async () => [
+    { unitId: 'u1', paragraphIndex: 0, before: `${P1}`, after: 'המשורר חיבר את שיריו בלילה.[^a] לכך עוד נשוב בהמשך.', reason: 'מעבר חלק יותר' },
+    { unitId: 'u1', paragraphIndex: 1, before: 'טקסט אחר', after: 'לא יוחל', reason: 'לא תואם' },
+  ] });
+  await synthesizeAll({ runId: 'w1' });
+  const audit = recordAudit(at.root, 'w1', 'u1', { results: [
+    { paragraphIndex: 0, verdict: 'PASS', feedback: 'ok', taggedText: `${P1} [NEEDS REVIEW: year]` },
+    { paragraphIndex: 1, verdict: 'FAIL', feedback: 'no source supports the claim', taggedText: null },
+  ] });
+  assert.equal(audit.notes, 2);
+  assert.equal(draftOf(at.root), DRAFT);
+  docx(at);
+  const drafted = texts(at.word, 'reject');
+
+  const result = finish(openStore(at.root, at.word), 'w1');
+  assert.equal(draftOf(at.root), DRAFT);
+  assert.ok(result.word.endsWith('shir.review-1.docx'), result.word);
+  const made = join(at.root, result.word);
+  assert.deepEqual(texts(made, 'reject'), drafted);
+  const accepted = texts(made, 'accept').join('\n');
+  assert.match(accepted, /המשורר חיבר את שיריו בלילה\.?\^\.? לכך עוד נשוב בהמשך\./u);
+  assert.match(accepted, /בעיר הנמל, ואיש/u);
+  assert.doesNotMatch(accepted, /NEEDS REVIEW|לא יוחל/u);
+  assert.equal(accepted.split('^').length - 1, 2);
+  const comments = part(made, 'word/comments.xml');
+  assert.match(comments, /Editor \(Claude\)/u);
+  assert.match(comments, /Citations \(Claude\)/u);
+  assert.match(comments, /NEEDS REVIEW: year/u);
+  assert.match(comments, /no source supports the claim/u);
+  assert.match(comments, /מעבר חלק יותר/u);
+  assert.doesNotMatch(part(made, 'word/document.xml'), /NEEDS REVIEW/u);
+  assert.equal(result.notApplied.length, 1);
+  assert.match(result.notApplied[0]!.what, /לא תואם/u);
+  // no suggestion spans a footnote mark
+  for (const one of part(made, 'word/document.xml').match(/<w:del [\s\S]*?<\/w:del>/gu) ?? []) assert.doesNotMatch(one, /footnoteReference/u);
+  assert.equal(finish(openStore(at.root, at.word), 'w1').wrote, false);
+});
+
+test('a tag that reached a draft is moved to the notes, and the listed fixes are suggestions', () => {
+  const at = project(`${P1} [NEEDS REVIEW: unresolved after rewrite]\n\n[^a]: הערה\n`);
+  assert.equal(separateDraftTags(at.root, 'w1', ['u1']), 1);
+  assert.doesNotMatch(draftOf(at.root), /NEEDS REVIEW/u);
+  assert.deepEqual(separateTags('א [NEEDS REVIEW: source for "[x] y"] ב'), { text: 'א ב', tags: [{ at: 1, body: 'NEEDS REVIEW: source for "[x] y"' }] });
+  docx(at);
+  const result = finish(openStore(at.root, at.word), 'w1', [{ quote: 'עוד נשוב', replacement: 'עוד נחזור', reason: 'מילה מדויקת' }, { quote: 'אין כזה', replacement: 'x', reason: 'r' }]);
+  const made = join(at.root, result.word);
+  assert.match(texts(made, 'accept').join('\n'), /עוד נחזור לכך/u);
+  assert.match(part(made, 'word/comments.xml'), /unresolved after rewrite/u);
+  assert.deepEqual(result.notApplied.map((item) => item.what), ['אין כזה']);
+});
+
+test('an edit of the current Word file becomes suggestions with the instruction as their reason', () => {
+  const at = project();
+  docx(at);
+  const store = openStore(at.root, at.word);
+  const old = join(at.root, '.academic-helper', 'edit', 'old.md');
+  assert.equal(extractText(store, old).word, 'articles/shir.docx');
+  const given = readFileSync(old, 'utf8');
+  assert.match(given, /בלילה\S*\[\^w1\]/u);
+  assert.match(given, /^\[\^w1\]: ראו כהן/mu);
+  const now = `${old}.new`;
+  writeFileSync(now, given.replace('המשורר כתב', 'הפייטן כתב').replace('ואיש לא ציין זאת', 'ואיש לא העיר על כך'));
+  const before = texts(at.word, 'reject');
+  const bytes = readFileSync(at.word);
+
+  const result = compare(store, { old, now, instruction: 'לדייק את הלשון' });
+  assert.deepEqual(readFileSync(at.word), bytes);
+  assert.equal(draftOf(at.root), DRAFT);
+  assert.equal(result.suggestions, 2);
+  assert.deepEqual(result.notApplied, []);
+  const made = join(at.root, result.word);
+  assert.deepEqual(texts(made, 'reject'), before);
+  assert.match(texts(made, 'accept').join('\n'), /הפייטן כתב[\s\S]*ואיש לא העיר על כך/u);
+  assert.match(part(made, 'word/comments.xml'), /לדייק את הלשון/u);
+  assert.equal([...loadState(store).comments.values()].every((c) => c.reviewer === 'editor' && c.status === 'suggested'), true);
+});
+
+test('a failed audit keeps the new wording out, and a new paragraph is a comment, never a silent change', () => {
+  const at = project();
+  docx(at);
+  const store = openStore(at.root, at.word);
+  const old = join(at.root, 'old.md');
+  extractText(store, old);
+  const given = readFileSync(old, 'utf8');
+  const now = join(at.root, 'new.md');
+  writeFileSync(now, given.replace('המשורר כתב', 'הפייטן כתב'));
+  const failed = compare(store, { old, now, instruction: 'לשנות', audit: { results: [{ paragraphIndex: 2, verdict: 'PASS', feedback: '', taggedText: null }, { paragraphIndex: 0, verdict: 'PASS', feedback: '', taggedText: null }] } });
+  assert.equal(failed.suggestions, 1);
+  const again = join(at.root, 'old2.md');
+  extractText(store, again);
+  writeFileSync(now, readFileSync(again, 'utf8').replace(/הדפוס הראשון/u, 'פסקה חדשה לגמרי.\n\nהדפוס השני'));
+  const split = compare(store, { old: again, now, instruction: 'לפצל' });
+  assert.equal(split.suggestions, 0);
+  assert.equal(split.notApplied.length, 1);
+  const made = join(at.root, split.word);
+  assert.match(part(made, 'word/comments.xml'), /פסקה חדשה לגמרי/u);
+  const latest = join(at.root, 'old3.md');
+  extractText(store, latest);
+  writeFileSync(now, readFileSync(latest, 'utf8').replace('הדפוס הראשון', 'הדפוס השלישי'));
+  const row = dumpArticle(made).filter((item) => item.text.trim()).findIndex((item) => item.text.includes('הדפוס'));
+  const stopped = compare(store, { old: latest, now, instruction: 'לשנות', audit: { results: [{ paragraphIndex: row, verdict: 'FAIL', feedback: 'the page does not say this', taggedText: null }] } });
+  assert.equal(stopped.suggestions, 0);
+  assert.doesNotMatch(texts(join(at.root, stopped.word), 'accept').join('\n'), /השלישי/u);
+  assert.match(part(join(at.root, stopped.word), 'word/comments.xml'), /the page does not say this/u);
+});
+
+test('a Word name that is used is never taken again', () => {
+  const at = project();
+  assert.equal(freeWordName(at.root, at.word), at.word);
+  docx(at);
+  const second = join(at.root, 'articles', 'shir-2.docx');
+  assert.equal(freeWordName(at.root, at.word), second);
+  writeFileSync(join(at.root, 'articles', 'shir-2.review-1.docx'), '');
+  assert.equal(freeWordName(at.root, at.word), join(at.root, 'articles', 'shir-3.docx'));
+  assert.equal(freeWordName(at.root, join(at.root, 'articles', 'shir.review-1.docx')), join(at.root, 'articles', 'shir-3.docx'));
+  assert.equal(existsSync(second), false);
+});
