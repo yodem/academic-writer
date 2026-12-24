@@ -34,7 +34,7 @@ Run the self-review checklist from `/academic-writer:write review`. Score the ar
 5. **Writing Quality** — Matches style fingerprint, no grammar issues
 6. **Academic Conventions** — Linking word variety, paragraph length, transitions
 
-Present the scorecard to the researcher.
+Present the scorecard to the researcher. This step only scores; no reviewer agent is started.
 
 **If score is below the self-review threshold defined in `thresholds.json` (default 40/60)**, ask whether to proceed or address issues first (using `AskUserQuestion`).
 **If score meets or exceeds the threshold (default 40/60)**, show the scorecard and continue to DOCX output.
@@ -126,4 +126,4 @@ PY
 
 Report completion to the researcher — word count, citation count, section count, language, and a
 per-check summary of quality-gate outcomes. Exact template: see
-`references/docx-generation.md#closing-report-template`.
+`references/docx-generation.md#closing-report-template`. Then tell them that `/academic-writer:write review` puts the reviewers' comments and suggestions into the Word file.

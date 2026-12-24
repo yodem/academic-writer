@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { projectDir, projectDirOr } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
-export type ActivityFlow = 'write' | 'edit' | 'edit-section' | 'proofread' | 'revise';
+export type ActivityFlow = 'write' | 'edit' | 'edit-section' | 'proofread' | 'revise' | 'review';
 export type ActivityKind = 'run_start' | 'run_end' | 'step_start' | 'step_end' | 'unit_drafted' | 'audit_verdict' | 'redraft' | 'gate' | 'file_written' | 'subagent_start' | 'subagent_stop';
 export type ActivityEvent = {
   v: 1; ts: string; run: string; flow: ActivityFlow; kind: ActivityKind;
@@ -19,6 +19,7 @@ export const FLOW_STEPS: Record<ActivityFlow, string[]> = {
   revise: ['read', 'update-draft', 'update-stores'],
   edit: ['edit'],
   'edit-section': ['edit'],
+  review: ['prepare', 'review', 'check', 'word'],
 };
 
 function runsRoot(project?: string): string | undefined {

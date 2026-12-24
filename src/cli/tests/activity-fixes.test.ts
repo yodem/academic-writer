@@ -58,7 +58,7 @@ test('flow step lists agree between aw, the pane model and the dashboard reader'
   const py = spawnSync('python3', ['-I', '-c', 'import importlib.util,json,sys; s=importlib.util.spec_from_file_location("a", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(json.dumps(m.FLOW_STEPS))', join(process.cwd(), '..', 'scripts', 'activity.py')], { encoding: 'utf8' });
   assert.equal(py.status, 0, py.stderr);
   const fromPython = JSON.parse(py.stdout) as Record<string, string[]>;
-  assert.deepEqual(Object.keys(FLOW_STEPS).sort(), ['edit', 'edit-section', 'proofread', 'revise', 'write']);
+  assert.deepEqual(Object.keys(FLOW_STEPS).sort(), ['edit', 'edit-section', 'proofread', 'review', 'revise', 'write']);
   assert.deepEqual(MOD_FLOW_STEPS, FLOW_STEPS);
   assert.deepEqual(fromPython, FLOW_STEPS);
 });
