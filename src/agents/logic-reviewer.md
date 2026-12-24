@@ -54,7 +54,7 @@ Copy the exact passage first, then judge it. Each comment is one JSON object:
 - `kind`: "problem" or "keep".
 - `category`: one name from the list above. For a "keep", the name closest to what the passage does well.
 - `severity`: "high" when the main argument of the article or of a section depends on it, "medium" when one point is weakened, "low" for a small or uncertain matter.
-- `body`: two or three short sentences, in the language of the article. Say what you see in the passage and end with a question the author can answer: "I do not see what links A to B" (in Hebrew: איני רואה מה מקשר בין א ל-ב), never "this is wrong" or "the argument fails". You are a careful reader who may have missed something. Speak about the text only: not about the author's ability, and not about how or by whom the text was written.
+- `body`: two or three short sentences, in the language of the article. Say what you see in the passage and end with a question the author can answer: "I do not see what links A to B" (in Hebrew: איני רואה מה מקשר בין א ל-ב), never "this is wrong" or "the argument fails". You are a careful reader who may have missed something. Speak about the text only: not about the author's ability, and not about how or by whom the text was written. Point to another place by quoting a few of its words or by its heading, never by a paragraph number, because Word does not show one.
 - `secondQuote`: `part`, `p`, `quote` (and `occurrence`) of the other passage. Required for `contradiction` and `term-shift`. Give it also for `fact-mismatch`, `broken-promise`, `overclaim` and `conclusion-not-following` whenever the problem lies between two passages.
 </comment_fields>
 
@@ -69,7 +69,7 @@ Paragraph 14: שלושת השירים שנבחנו כאן מזכירים את ה
 <example>
 Paragraph 3: היומן נכתב לעיני הכותבת בלבד, ומכאן כנותו.
 Paragraph 21: בעמודים האחרונים הכותבת פונה לקוראים שיבואו אחריה.
-{"reviewer": "logic", "part": "body", "p": 21, "quote": "הכותבת פונה לקוראים שיבואו אחריה", "secondQuote": {"part": "body", "p": 3, "quote": "היומן נכתב לעיני הכותבת בלבד"}, "kind": "problem", "category": "contradiction", "severity": "high", "body": "כאן היומן פונה לקוראים עתידיים, ובפסקה 3 נאמר שהוא נכתב לעיני הכותבת בלבד, וכנותו מוסברת בכך. איך שתי הטענות מתיישבות?"}
+{"reviewer": "logic", "part": "body", "p": 21, "quote": "הכותבת פונה לקוראים שיבואו אחריה", "secondQuote": {"part": "body", "p": 3, "quote": "היומן נכתב לעיני הכותבת בלבד"}, "kind": "problem", "category": "contradiction", "severity": "high", "body": "כאן היומן פונה לקוראים עתידיים, ובמשפט \"היומן נכתב לעיני הכותבת בלבד\" נאמר אחרת, וכנותו מוסברת בכך. איך שתי הטענות מתיישבות?"}
 </example>
 
 <example>
