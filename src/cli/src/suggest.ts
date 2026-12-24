@@ -8,7 +8,7 @@
 // Article and comment text is the author's data: it goes to files and the result, never to activity events.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { addComments, importRead, knownForRead, loadState, markApplied, markFile, openStore, reviewFolder, shapeProblems, splitName, textsOf, type NewComment, type Paragraph, type ReadResult, type Store, type StoredComment } from './comments.ts';
+import { addComments, importRead, knownForRead, loadState, markApplied, markFile, openStore, reviewFolder, shapeProblems, splitName, textsOf, writable, type NewComment, type Paragraph, type ReadResult, type Store, type StoredComment } from './comments.ts';
 import { inProject, projectDir } from './paths.ts';
 import { runScript } from './python.ts';
 import { dumpArticle, parseAnswer, settleWord, wordOwnerFile, type Take, type WordChoice } from './review-run.ts';
@@ -216,7 +216,7 @@ function write(store: Store, open: Open, batch: Batch, asked = false): Written {
   const second = addComments(store, again, texts);
   const state = loadState(store);
   const ids = new Set([...first.added, ...first.unchanged, ...second.added, ...second.unchanged]);
-  const take = [...ids].flatMap((id): StoredComment[] => { const c = state.comments.get(id); return c && c.wordId === undefined && c.status === 'open' && c.p !== null ? [c] : []; });
+  const take = [...ids].flatMap((id): StoredComment[] => { const c = state.comments.get(id); return c && writable(c) ? [c] : []; });
   const shown = (path: string): string => slashed(relative(store.project, path));
   if (!take.length) return { word: shown(open.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed, ...(warnings.length ? { warnings } : {}) };
   const author = (c: StoredComment): string => `${c.reviewer === 'citations' ? 'Citations' : 'Editor'} (Claude)`;
@@ -235,7 +235,7 @@ function write(store: Store, open: Open, batch: Batch, asked = false): Written {
   const { result, out, record } = applyNext(store, open.word, file, 'suggest');
   for (const item of result.skipped) { const c = state.comments.get(item.id); missed.push({ what: c?.quote ?? item.id, why: `${item.what} not written: ${item.reason}`, ...(c?.replacement === undefined ? {} : { wanted: c.replacement }) }); }
   if (!result.wrote) return { word: shown(open.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed, ...(warnings.length ? { warnings } : {}) };
-  record((from) => markApplied(store, result, textsOf(dumpArticle(out)), from));
+  record((from) => markApplied(store, result, textsOf(dumpArticle(out)), from, texts));
   return { word: shown(out), wrote: true, suggestions: result.written.filter((item) => item.revisionIds.length).length, comments: result.written.length, notApplied: missed, ...(warnings.length ? { warnings } : {}) };
 }
 

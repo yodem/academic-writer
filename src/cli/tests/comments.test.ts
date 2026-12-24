@@ -449,3 +449,105 @@ test('the command line returns 4 for a partly refused add and 2 for a bad call, 
   } finally { process.stdout.write = out; process.stderr.write = err; }
   assert.ok(said.every((line) => line.startsWith('ERROR comments: ')));
 });
+
+// ---------------------------------------------------------------- a comment in Word is never lost
+
+const WORDS = 'הראשון השני השלישי הרביעי החמישי';
+const line = (text: string, p = 0): Paragraph => ({ p, part: 'body', style: '', heading: null, text });
+const note = (quote: string, over: Partial<NewComment> = {}): NewComment => ({ reviewer: 'grammar', kind: 'problem', category: 'agreement', severity: 'medium', part: 'body', p: 0, quote, body: `על ${quote}`, ...over });
+/** One article whose comments are in Word; `add` gives what each reviewer said. */
+function reviewed(add: NewComment[], rows = [line(WORDS), line('פסקה אחרת לגמרי', 1)]): { store: Store; ids: string[]; rows: Paragraph[] } {
+  const store = setup();
+  const { added, refused } = addComments(store, add, textsOf(rows));
+  assert.deepEqual(refused, []);
+  markApplied(store, applied(store, 1, added.map((id) => ({ id }))), textsOf(rows));
+  return { store, ids: added, rows };
+}
+const replied = (store: Store, id: string, body: string, over: Partial<ReadResult['threads'][number]> = {}): ReadResult['threads'][number] => {
+  const c = only(store, id);
+  return thread({ id, wordId: c.wordId, paraId: c.paraId ?? null, author: c.author, date: c.date ?? null, body: c.wordBody ?? c.body, p: 0, quote: c.quote, replies: body ? [answer(body)] : [], ...over });
+};
+
+test('a reply under a comment whose words are gone brings it back as open, at the place where Word holds the thread', () => {
+  for (const [name, now, over, place] of [
+    ['the words changed and Word still holds them', 'הראשון אחר השלישי הרביעי החמישי', { quote: 'אחר' }, [0, 'אחר']],
+    ['Word holds an empty place', 'הראשון השלישי הרביעי החמישי', { quote: '' }, [0, '']],
+    ['the thread is there and its place is not', 'הראשון השלישי הרביעי החמישי', { quote: '', p: null }, [0, '']],
+    ['the whole paragraph is gone too', '', { quote: '', p: null }, [null, '']],
+  ] as const) {
+    const { store, ids: [id] } = reviewed([note('השני')]);
+    respond(store, { outcomes: [{ id: id!, outcome: 'ask-author', reply: 'מה הכוונה?' }] }, textsOf([line(WORDS)]));
+    const after = textsOf([line(now), line('פסקה אחרת לגמרי', 1)]);
+    const got = importRead(store, read(store, { threads: [replied(store, id!, 'למחוק', over)] }), after);
+    assert.deepEqual(got.orphaned, [], name);
+    const c = only(store, id!);
+    assert.deepEqual([c.status, c.p, c.quote, c.was?.[0]?.quote], ['open', ...place, 'השני'], name);
+    assert.deepEqual(shapeProblems('comment', c), [], name);
+    assert.deepEqual(pending(loadState(store)).map((one) => one.id), [id], name);
+    const count = lines(store).length;
+    importRead(store, read(store, { threads: [replied(store, id!, 'למחוק', { ...over, body: c.body })] }), after);
+    assert.equal(lines(store).length, count, `${name}: read once`);
+  }
+});
+
+test('a comment in Word that lost its words before keeps its status, also in a store that recorded it as lost', () => {
+  const { store, ids: [id] } = reviewed([note('השני')]);
+  appendFileSync(eventsFile(store), `${JSON.stringify({ v: 1, id: 'old', ts: new Date().toISOString(), type: 'anchor', comment: id, anchor: null })}\n`);
+  assert.equal(only(store, id!).status, 'open');
+  assert.equal(statusOf(store).orphaned.length, 0);
+});
+
+test('a reply in a thread that is marked resolved is answered, and closed only after that', () => {
+  const { store, ids: [id], rows } = reviewed([note('השני')]);
+  const closed = (): ReadResult => read(store, { threads: [replied(store, id!, 'ומה עם זה?', { resolved: true })] });
+  for (let n = 0; n < 2; n += 1) { importRead(store, closed(), textsOf(rows)); assert.equal(only(store, id!).status, 'open'); }
+  respond(store, { outcomes: [{ id: id!, outcome: 'answer', reply: 'כך' }] }, textsOf(rows));
+  importRead(store, closed(), textsOf(rows));
+  assert.equal(only(store, id!).status, 'resolved');
+});
+
+test('text deleted with its thread leaves an unanswered reply open; deleting only the thread closes it', () => {
+  for (const [now, status] of [['הראשון השלישי הרביעי החמישי', 'open'], [WORDS, 'resolved']] as const) {
+    const { store, ids: [id, quiet], rows } = reviewed([note('השני'), note('השלישי')]);
+    const own = importRead(store, read(store, { threads: [replied(store, id!, 'למחוק'), replied(store, quiet!, ''), thread({ wordId: '40', paraId: '000000F0', p: 0, quote: 'השני' })] }), textsOf(rows)).added[0]!;
+    importRead(store, read(store, { missing: [id!, quiet!, own] }), textsOf([line(now), rows[1]!]));
+    assert.deepEqual([id!, own, quiet!].map((one) => only(store, one).status), [status, status, 'resolved']);
+    if (status !== 'open') continue;
+    respond(store, { outcomes: [id!, own].map((one) => ({ id: one, outcome: 'answer', reply: 'נמחק' })) }, textsOf([line(now)]));
+    importRead(store, read(store, { missing: [id!, quiet!, own] }), textsOf([line(now)]));
+    assert.deepEqual([id!, own].map((one) => only(store, one).status), ['resolved', 'resolved']);
+  }
+});
+
+test('our own suggestion takes the comments on its words along, and rejecting it brings them back', () => {
+  const store = setup(); const rows = [line(WORDS)];
+  const own = importRead(store, read(store, { threads: [thread({ p: 0, quote: 'השני השלישי', wordId: '30', paraId: '000000F1' })] }), textsOf(rows), store.article).added[0]!;
+  const { added } = addComments(store, [
+    note('השני', { replacement: 'השניה' }), note('השני השלישי', { body: 'חלק מן המילים' }), note('הראשון השני', { body: 'ספק' }), note('השלישי', { body: 'ליד' }),
+    note('הרביעי', { replacement: '' }), note('הרביעי', { body: 'נמחק' }),
+  ], textsOf(rows));
+  const [edit, open, doubted, beside, cut, gone] = added as [string, string, string, string, string, string];
+  markVerdicts(store, [{ id: doubted, verdict: 'doubt', reason: 'חלש' }]);
+  const now = [line('הראשון השניה השלישי  החמישי')];
+  const result = applied(store, 1, [{ id: edit, revisionIds: ['1', '2'] }, { id: cut, revisionIds: ['3'] }]);
+  assert.deepEqual(markApplied(store, result, textsOf(now), undefined, textsOf(rows)).orphaned, []);
+  const seen = (): unknown[] => [open, doubted, beside, gone, own].map((id) => { const c = only(store, id); return [c.status, c.quote]; });
+  assert.deepEqual(seen(), [['open', 'השניה השלישי'], ['doubted', 'הראשון השניה'], ['open', 'השלישי'], ['open', ''], ['open', 'השניה השלישי']]);
+  for (const id of added) assert.deepEqual(shapeProblems('comment', only(store, id)), []);
+  // Word can hold less of the new words than the store knows
+  const mine = thread({ id: own, p: 0, quote: ' השלישי', wordId: '30', paraId: '000000F1' });
+  importRead(store, read(store, { threads: [mine], suggestions: [edit, cut].map((id) => ({ id, state: 'pending' as const })) }), textsOf(now));
+  assert.equal(only(store, own).quote, 'השניה השלישי');
+  importRead(store, read(store, { threads: [{ ...mine, quote: 'השני השלישי' }], suggestions: [edit, cut].map((id) => ({ id, state: 'rejected' as const })) }), textsOf(rows));
+  assert.deepEqual(seen(), [['open', 'השני השלישי'], ['doubted', 'הראשון השני'], ['open', 'השלישי'], ['open', 'הרביעי'], ['open', 'השני השלישי']]);
+});
+
+test('a second passage goes along with our own suggestion too', () => {
+  const store = setup(); const rows = [line(WORDS), line('ועוד פסקה כאן', 1)];
+  const { added } = addComments(store, [note('הרביעי', { replacement: 'השביעי' }), { ...by('logic'), p: 1, quote: 'ועוד פסקה', secondQuote: { part: 'body', p: 0, quote: 'השלישי הרביעי' } }], textsOf(rows));
+  const now = [line(WORDS.replace('הרביעי', 'השביעי')), rows[1]!];
+  markApplied(store, applied(store, 1, [{ id: added[0], revisionIds: ['1'] }]), textsOf(now), undefined, textsOf(rows));
+  assert.deepEqual([only(store, added[1]!).status, only(store, added[1]!).secondQuote?.quote], ['open', 'השלישי השביעי']);
+  markFile(store, store.article, textsOf(rows));
+  assert.equal(only(store, added[1]!).secondQuote?.quote, 'השלישי הרביעי');
+});

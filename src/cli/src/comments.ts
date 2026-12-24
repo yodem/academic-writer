@@ -17,7 +17,9 @@ import { finishWrites } from './writes.ts';
 export type Reviewer = 'logic' | 'flow' | 'citations' | 'hebrew' | 'grammar' | 'proofread' | 'editor' | 'author';
 export type CommentStatus = 'open' | 'suggested' | 'accepted' | 'rejected' | 'answered' | 'needs-author' | 'declined' | 'resolved' | 'orphaned' | 'doubted';
 export type Paragraph = { p: number; part: string; style: string; heading: number | null; text: string; notes?: string[] };
-export type Place = { part: string; p: number; quote: string; occurrence?: number; file?: string; prefix?: string; suffix?: string; textHash?: string };
+/** Words a comment stood on before they were changed, with what surrounded them. */
+export type Words = { quote: string; prefix: string; suffix: string };
+export type Place = { part: string; p: number; quote: string; occurrence?: number; file?: string; prefix?: string; suffix?: string; textHash?: string; was?: Words[] };
 export type Edit = { part: string; p: number; quote: string; occurrence?: number; replacement: string; prefix?: string; suffix?: string };
 export type NewComment = {
   reviewer: Reviewer; kind: 'problem' | 'keep'; category: string; severity: 'high' | 'medium' | 'low';
@@ -25,7 +27,8 @@ export type NewComment = {
 };
 export type Outcome = { id: string; outcome: 'suggest' | 'answer' | 'ask-author' | 'decline'; reply: string; edits?: Edit[]; touchesCitation?: boolean };
 export type Reply = { wordId?: string; paraId?: string | null; author: string; date?: string | null; body: string; own: boolean; wordBody?: string };
-type Anchor = { part: string; p: number | null; quote: string; prefix: string; suffix: string; occurrence: number; textHash: string; secondQuote?: Place };
+/** An empty `quote` with `was`: the words are gone, and `was` tells which they were, the latest first. */
+type Anchor = { part: string; p: number | null; quote: string; prefix: string; suffix: string; occurrence: number; textHash: string; secondQuote?: Place; was?: Words[] };
 export type StoredComment = Omit<NewComment, 'p' | 'occurrence'> & Anchor & {
   id: string; author?: string; date?: string | null; wordId?: string; paraId?: string | null; parent: null; wordBody?: string;
   revisionIds?: string[]; revisionAuthor?: string; revisionDate?: string; wordResolved?: boolean;
@@ -205,15 +208,96 @@ function reanchor(was: Pick<Anchor, 'part' | 'quote' | 'prefix' | 'suffix'>, dum
   const tier = tiers.find((list) => list.length > 0);
   return tier?.length === 1 ? tier[0].anchor : null;
 }
-/** Both passages of a comment in changed text; null when either is lost. A second passage in a file whose text was not given stays as it is. */
-function reanchorComment(comment: StoredComment, texts: Texts, expected: number): Anchor | null {
-  const anchor = reanchor(comment, texts.own, expected);
-  const second = comment.secondQuote;
-  if (!anchor || !second) return anchor;
+type Spot = Words & { was?: Words[] };
+/** The older words to remember when a place gets another quote. With `around`, also when only what surrounds the words changed, so that they are known again when that is undone. */
+const wordsBefore = (old: Spot, quote: string, around?: Words): { was?: Words[] } => {
+  const other = old.quote !== quote || (around !== undefined && (old.prefix !== around.prefix || old.suffix !== around.suffix));
+  const was = [...(old.quote && other ? [{ quote: old.quote, prefix: old.prefix, suffix: old.suffix }] : []), ...(old.was ?? [])];
+  return was.length ? { was } : {};
+};
+/** A place by its words as they are now or, when a suggestion that had changed them was rejected, by its earlier ones. */
+function findWords(old: Spot, part: string, dump: Dump, expected: number): PlacedAnchor | null {
+  const was = old.was ?? [];
+  for (const [i, words] of [old, ...was].entries()) {
+    const found = words.quote ? reanchor({ part, ...words }, dump, expected) : null;
+    if (found) return { ...found, ...(was.length > i ? { was: was.slice(i) } : {}) };
+  }
+  return null;
+}
+const secondWords = (second: Place): Spot => ({ quote: second.quote, prefix: second.prefix ?? '', suffix: second.suffix ?? '', ...(second.was ? { was: second.was } : {}) });
+/** The second passage in changed text; null when it is lost. One in a file whose text was not given stays as it is. */
+function secondNow(second: Place, texts: Texts): Place | null {
   const dump = second.file === undefined ? texts.own : texts.others.get(second.file);
-  if (!dump) return { ...anchor, secondQuote: second };
-  const moved = reanchor({ part: second.part, quote: second.quote, prefix: second.prefix ?? '', suffix: second.suffix ?? '' }, dump, second.p);
-  return moved && { ...anchor, secondQuote: { ...moved, ...(second.file === undefined ? {} : { file: second.file }) } };
+  if (!dump) return second;
+  const moved = findWords(secondWords(second), second.part, dump, second.p);
+  return moved && { ...moved, ...(second.file === undefined ? {} : { file: second.file }) };
+}
+type Range = { start: number; end: number };
+const spanIn = (dump: Dump, at: Anchor): Range | undefined => {
+  const located = at.p === null || !at.quote ? undefined : locate(dump, { ...at, p: at.p });
+  return located && !isRefusal(located) ? located.found : undefined;
+};
+/** Where a comment that has a thread in Word stands. Word holds the thread, so its paragraph is the place. The words the store knows are kept when they
+ * are there: Word can hold less of them than a suggestion made of them. */
+function placeInWord(comment: StoredComment, texts: Texts, word: Anchor | undefined): Anchor {
+  const found = findWords(comment, comment.part, texts.own, word?.p ?? comment.p ?? Infinity);
+  if (!word) return found ?? withoutWords(comment, texts.own, null);
+  const mine = found?.p === word.p && found.part === word.part ? found : null;
+  if (!word.quote) return mine ?? withoutWords(comment, texts.own, word.p);
+  const [a, b] = [mine && spanIn(texts.own, mine), spanIn(texts.own, word)];
+  if (mine && a && b && a.start < b.end && b.start < a.end && a.end - a.start >= b.end - b.start) return mine;
+  return { ...word, ...wordsBefore(comment, word.quote) };
+}
+/** The place of a comment whose words are gone: the paragraph, as far as it can still be told, and the words it stood on. */
+function withoutWords(comment: StoredComment, dump: Dump, p: number | null): Anchor {
+  const { part, prefix, suffix } = comment;
+  const rows = [...dump.values()].filter((row) => row.part === part);
+  const only = (holds: (text: string) => boolean): Paragraph | undefined => { const fit = rows.filter((row) => holds(row.text)); return fit.length === 1 ? fit[0] : undefined; };
+  const around = (text: string): boolean => [prefix, suffix].some((side) => side.trim() !== '' && text.includes(side));
+  const old = comment.p === null ? undefined : dump.get(placeKey(part, comment.p));
+  const row = p !== null ? dump.get(placeKey(part, p)) : (prefix + suffix).trim() === '' ? undefined
+    : only((text) => text.includes(prefix + suffix)) ?? (old && around(old.text) ? old : only(around));
+  return { part, p: p ?? row?.p ?? null, quote: '', prefix, suffix, occurrence: 1, textHash: row ? hashText(row.text) : '', ...wordsBefore(comment, '') };
+}
+
+type Change = Range & { replacement: string };
+/** The part of a change that is new: whole words that open or close both sides are left out. */
+function core(span: Span): Change {
+  const [was, now] = [span.quote, span.replacement].map((text) => text.split(/(\s+)/u));
+  let head = 0; let tail = 0;
+  while (head < Math.min(was.length, now.length) && was[head] === now[head]) head += 1;
+  while (tail < Math.min(was.length, now.length) - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
+  const size = (words: string[]): number => words.join('').length;
+  return { start: span.start + size(was.slice(0, head)), end: span.end - size(was.slice(was.length - tail)), replacement: now.slice(head, now.length - tail).join('') };
+}
+/** Text that our own edits changed: `edits` stand in `before`, and each of them was written. */
+export type Rewritten = { before: Texts; edits: Edit[] };
+/** Where a place goes when our own suggestions change its paragraph: to the new words, or to none when they are taken out. Undefined when no edit is in that paragraph or the text is not what the edits give. */
+function carried(at: { part: string; p: number; quote: string; occurrence?: number }, { before, edits }: Rewritten, now: Texts): PlacedAnchor | undefined {
+  const key = placeKey(at.part, at.p);
+  const after = now.own.get(key); const here = edits.filter((edit) => placeKey(edit.part, edit.p) === key);
+  const old = locate(before.own, at);
+  if (!after || !here.length || isRefusal(old) || proposedParagraphs(here, before)[0]?.text !== after.text) return undefined;
+  const changes = [...new Map(spansOf('', here, before).map(core).map((change) => [JSON.stringify(change), change])).values()];
+  let { start, end } = old.found;
+  for (const change of changes) if (change.start < old.found.end && old.found.start < change.end) { start = Math.min(start, change.start); end = Math.max(end, change.end); }
+  const moved = (place: number): number => changes.reduce((sum, change) => change.end <= place ? sum + change.replacement.length - (change.end - change.start) : sum, place);
+  const [from, to] = [moved(start), moved(end)];
+  const quote = after.text.slice(from, to);
+  return anchorAt({ paragraph: after, found: { start: from, end: to, quote, occurrence: hitsOf(after.text, quote).indexOf(from) + 1 || 1 } });
+}
+/** Both passages of a comment after our own edits; undefined when none of them stands in a paragraph we changed. */
+function carriedComment(comment: StoredComment, rewritten: Rewritten, texts: Texts): Anchor | undefined {
+  const { secondQuote: second } = comment;
+  const first = comment.p === null || !comment.quote ? undefined : carried({ ...comment, p: comment.p }, rewritten, texts);
+  const other = second && second.file === undefined ? carried(second, rewritten, texts) : undefined;
+  if (!first && !other) return undefined;
+  const place = first ? first.quote ? { ...first, ...wordsBefore(comment, first.quote, first) } : withoutWords(comment, texts.own, first.p) : findWords(comment, comment.part, texts.own, comment.p ?? Infinity);
+  if (!place) return undefined;
+  if (!second) return place;
+  // when its words are taken out, the second passage is the rest of its paragraph
+  const rest = other && (other.quote ? other : { ...other, prefix: '', suffix: '', quote: texts.own.get(placeKey(other.part, other.p))!.text });
+  return { ...place, secondQuote: rest?.quote ? { ...rest, ...wordsBefore(secondWords(second), rest.quote, secondWords(rest)) } : secondNow(second, texts) ?? second };
 }
 
 // ---------------------------------------------------------------- new comments
@@ -355,8 +439,10 @@ export function computeState(events: readonly ReviewEvent[]): ReviewState {
         else if (comment.reviewer === 'author') comment.body = event.body;
         else comment.wordBody = event.body;
       } else if (event.anchor === null) {
-        if (comment.status !== 'orphaned') { beforeOrphan.set(comment.id, comment.status); comment.status = 'orphaned'; }
+        // only an open comment that is not in Word can lose its place: one in Word stands where its thread is, and a doubted one is in the report whatever happens
+        if (comment.status === 'open' && comment.wordId === undefined) { beforeOrphan.set(comment.id, comment.status); comment.status = 'orphaned'; }
       } else {
+        delete comment.was;
         Object.assign(comment, event.anchor);
         if (comment.status === 'orphaned') comment.status = beforeOrphan.get(comment.id) ?? 'open';
       }
@@ -368,6 +454,19 @@ export function computeState(events: readonly ReviewEvent[]): ReviewState {
 export function pending(state: ReviewState): StoredComment[] {
   return [...state.comments.values()].filter((c) => c.status === 'open' && (c.kind === 'problem' || c.replies.some((reply) => !reply.own)));
 }
+
+/** True while the last word in an open thread is a person's. */
+const unansweredReply = (c: StoredComment): boolean => c.status === 'open' && c.replies.length > 0 && !c.replies[c.replies.length - 1]!.own;
+/** Why a comment is open although its thread is not in the Word file: the text it stood on was deleted before the author got an answer. */
+const THREAD_GONE = 'the text under this comment was deleted before it was answered';
+const REWRITTEN = 'its words were changed after it was marked resolved';
+export const threadGone = (c: StoredComment | undefined): boolean => c?.reason === THREAD_GONE;
+/** The words a comment is about: those it stands on, or the last ones it stood on. */
+export const wordsOf = (c: Pick<StoredComment, 'quote' | 'was'>): string => c.quote || (c.was?.[0]?.quote ?? '');
+/** A comment stands on words of the text, and its suggestion was made for the words that are there now. */
+export const wordsStand = (c: StoredComment): boolean => c.p !== null && c.quote !== '' && !(c.replacement !== undefined && c.was?.some((words) => words.quote !== c.quote));
+/** A new comment that can go into Word. */
+export const writable = (c: StoredComment): boolean => c.wordId === undefined && c.status === 'open' && wordsStand(c);
 
 // ---------------------------------------------------------------- the folder, the events file and the lock
 
@@ -670,20 +769,25 @@ export function fileRef(store: Store, path: string): FileRef {
 }
 export const sameFile = (a: FileRef | null, b: FileRef): boolean => a !== null && a.path === b.path && a.sha256 === b.sha256;
 const sameAnchor = (comment: StoredComment, anchor: Anchor): boolean => (['part', 'p', 'quote', 'prefix', 'suffix', 'occurrence', 'textHash'] as const).every((key) => comment[key] === anchor[key])
-  && (['part', 'p', 'occurrence', 'textHash'] as const).every((key) => comment.secondQuote?.[key] === anchor.secondQuote?.[key]);
-/** Finds every live comment again in changed text. `inWord` gives the place where Word itself holds a comment now. */
-function anchorEvents(state: ReviewState, texts: Texts, inWord: Map<string, Anchor> = new Map()): EventBody[] {
+  && (['part', 'p', 'quote', 'occurrence', 'textHash'] as const).every((key) => comment.secondQuote?.[key] === anchor.secondQuote?.[key]);
+/** Finds every live comment again in changed text. `inWord` gives the place where Word itself holds a comment now, `rewritten` what our own suggestions changed. */
+function anchorEvents(state: ReviewState, texts: Texts, { inWord, rewritten }: { inWord?: Map<string, Anchor>; rewritten?: Rewritten } = {}): EventBody[] {
   const events: EventBody[] = [];
   for (const comment of state.comments.values()) {
-    if (comment.reviewer === 'author' || comment.p === null || !['open', 'answered', 'needs-author', 'doubted', 'orphaned'].includes(comment.status)) continue;
-    const place = inWord.get(comment.id);
-    // the words changed, but Word still holds the comment on some: that is its place now
-    const anchor = reanchorComment(comment, texts, place?.p ?? comment.p)
-      ?? (place?.quote && place.textHash ? { ...place, ...(comment.secondQuote ? { secondQuote: comment.secondQuote } : {}) } : null);
+    if (!['open', 'answered', 'needs-author', 'doubted', 'orphaned'].includes(comment.status)) continue;
+    const inThread = comment.wordId !== undefined; const second = comment.secondQuote;
+    let anchor: Anchor | null | undefined = rewritten && carriedComment(comment, rewritten, texts);
     if (!anchor) {
-      // with its own tracked changes in the text the old words are expected to be gone
-      if (comment.status !== 'orphaned' && !comment.revisionIds?.length) events.push({ type: 'anchor', comment: comment.id, anchor: null });
-    } else if (comment.status === 'orphaned' || !sameAnchor(comment, anchor)) events.push({ type: 'anchor', comment: comment.id, anchor });
+      if (!wordsOf(comment) && !inWord?.has(comment.id)) continue; // a comment of the author that marks no words
+      const first = inThread ? placeInWord(comment, texts, inWord?.get(comment.id)) : findWords(comment, comment.part, texts.own, comment.p ?? Infinity);
+      const other = second && secondNow(second, texts);
+      // in Word the thread itself is the place, and a comment whose words our own suggestion took out waits for the author to decide on that
+      if (first && (other !== null || inThread)) anchor = { ...first, ...(second ? { secondQuote: other ?? second } : {}) };
+      else anchor = comment.quote || comment.status === 'orphaned' ? null : undefined;
+    }
+    if (anchor === undefined) continue;
+    if (anchor === null) { if (comment.status === 'open') events.push({ type: 'anchor', comment: comment.id, anchor: null }); }
+    else if (comment.status === 'orphaned' || !sameAnchor(comment, anchor)) events.push({ type: 'anchor', comment: comment.id, anchor });
   }
   return events;
 }
@@ -716,9 +820,15 @@ function refuseUnknown(state: ReviewState, applied: ApplyResult): void {
   const unknown = [...applied.written, ...applied.skipped].map((item) => item.id).filter((id) => !state.comments.has(id));
   if (unknown.length) throw fail(`the result names comments that are not in this review: ${[...new Set(unknown)].join(', ')}`);
 }
+/** What the edits that were written changed: those of this round's outcomes, and those that came with the comments themselves. */
+function rewrittenBy(state: ReviewState, applied: ApplyResult, before: Texts | undefined, outcomes: Outcome[] = []): { rewritten?: Rewritten } {
+  if (!before) return {};
+  const edits = applied.written.filter((item) => item.revisionIds.length).flatMap(({ id }) => outcomes.find((outcome) => outcome.id === id)?.edits ?? (state.comments.has(id) ? ownEdit(state.comments.get(id)!) : []));
+  return { rewritten: { before, edits } };
+}
 /** Records one revise round and the Word file that carries it, in one step, so neither is ever there without the other. `before` is the text the plan was made for, `now` the text of the new file; both are absent from Word when nothing could be written there.
- * Without `before` the outcomes were checked by the command that was stopped. `made` names the file the new one was made from, and the new one as it was written, when the author may have worked in it since. */
-export function recordRevision(store: Store, outcomes: Outcome[], before: Texts | undefined, applied: ApplyResult, now?: Texts, made: { from?: FileRef; file?: FileRef } = {}): { file: FileRef | null; orphaned: string[] } {
+ * Without `before` the outcomes were checked by the command that was stopped. `made` names the file the new one was made from, with its text (`was`) when there is no `before`, and the new one as it was written, when the author may have worked in it since. */
+export function recordRevision(store: Store, outcomes: Outcome[], before: Texts | undefined, applied: ApplyResult, now?: Texts, made: { from?: FileRef; file?: FileRef; was?: Texts } = {}): { file: FileRef | null; orphaned: string[] } {
   const file = applied.wrote ? made.file ?? writtenFile(store, applied) : null;
   return update(store, ({ state, after }) => {
     stillFrom(state, made.from);
@@ -728,7 +838,7 @@ export function recordRevision(store: Store, outcomes: Outcome[], before: Texts 
     const events: EventBody[] = recorded.length ? [{ type: 'responded', outcomes: recorded }] : [];
     if (file) {
       events.push({ type: 'marked', file, written: applied.written, skipped: applied.skipped });
-      if (now) events.push(...anchorEvents(after(events), now));
+      if (now) events.push(...anchorEvents(after(events), now, rewrittenBy(state, applied, before ?? made.was, recorded)));
     }
     return { events, result: { file, orphaned: orphanedBy(events) } };
   });
@@ -748,15 +858,15 @@ export function returnTo(store: Store, path: string): boolean {
   });
 }
 
-/** Records what docx_review.py apply wrote; its output becomes the current file. */
-export function markApplied(store: Store, applied: ApplyResult, texts?: Texts, from?: FileRef): { file: FileRef; written: number; skipped: number; orphaned: string[] } {
+/** Records what docx_review.py apply wrote; its output becomes the current file. `texts` is its text, and `was` the text of the file it was made from. */
+export function markApplied(store: Store, applied: ApplyResult, texts?: Texts, from?: FileRef, was?: Texts): { file: FileRef; written: number; skipped: number; orphaned: string[] } {
   const file = writtenFile(store, applied);
   return update(store, ({ state, events: past, after }) => {
     stillFrom(state, from);
     refuseUnknown(state, applied);
     const before = past.some((event) => event.type === 'marked' && sameFile(event.file, file));
     const events: EventBody[] = before ? [] : [{ type: 'marked', file, written: applied.written, skipped: applied.skipped }];
-    if (texts && !before) events.push(...anchorEvents(after(events), texts));
+    if (texts && !before) events.push(...anchorEvents(after(events), texts, rewrittenBy(state, applied, was)));
     return { events, result: { file, written: applied.written.length, skipped: applied.skipped.length, orphaned: orphanedBy(events) } };
   });
 }
@@ -857,7 +967,7 @@ export function importRead(store: Store, read: ReadResult, texts: Texts, path?: 
     for (const thread of read.threads) {
       const free = all.filter((c) => c.reviewer === 'author' && !matched.has(c.id));
       const known = (thread.id ? state.comments.get(thread.id) : undefined) ?? free.find((c) => thread.paraId !== null && c.paraId === thread.paraId)
-        ?? free.find((c) => c.author === thread.author && (c.date ?? null) === thread.date && plain(c.body) === plain(thread.body) && c.quote === thread.quote);
+        ?? free.find((c) => c.author === thread.author && (c.date ?? null) === thread.date && plain(c.body) === plain(thread.body) && [c, ...(c.was ?? [])].some((words) => words.quote === thread.quote));
       const at = thread.p === null || !thread.quote ? undefined : locate(texts.own, { part: thread.part, p: thread.p, quote: thread.quote, occurrence: thread.occurrence ?? 1 });
       const text = thread.p === null ? undefined : texts.own.get(placeKey(thread.part, thread.p))?.text;
       const anchor: Anchor = at && !isRefusal(at) ? anchorAt(at)
@@ -876,8 +986,9 @@ export function importRead(store: Store, read: ReadResult, texts: Texts, path?: 
       }
       matched.add(known.id);
       if (thread.p !== null && thread.part === known.part) inWord.set(known.id, anchor);
-      // Word keeps the place of the author's own comment, whatever happened to the words
-      if (known.reviewer === 'author' && !sameAnchor(known, anchor)) events.push({ type: 'anchor', comment: known.id, anchor });
+      // the place of the author's own comment is followed also when it is settled
+      const own = known.reviewer === 'author' ? placeInWord(known, texts, inWord.get(known.id)) : undefined;
+      if (own && (wordsOf(known) || thread.p !== null) && !sameAnchor(known, own)) events.push({ type: 'anchor', comment: known.id, anchor: own });
       const fresh = written.filter((reply) => !hasReply(known, reply));
       let rewritten = false;
       /** Another text than the one last seen: the author's own is taken over, and words typed into ours are the author's answer to it. */
@@ -897,18 +1008,33 @@ export function importRead(store: Store, read: ReadResult, texts: Texts, path?: 
       const decision = decisions.get(known.id);
       const verdict = state.decided.has(known.id) ? undefined : decided(known, decision);
       if (thread.resolvedUnknown && known.wordResolved) events.push({ type: 'unlinked', comment: known.id });
-      if (!thread.resolved && (fresh.length || rewritten || (known.wordResolved && !thread.resolvedUnknown))) {
+      // a new reply is always answered; words changed in a thread that the author closed are not
+      if (fresh.length || (rewritten && (!thread.resolved || known.wordResolved)) || (!thread.resolved && known.wordResolved && !thread.resolvedUnknown)) {
         if (verdict) events.push({ type: 'status', comment: known.id, ...verdict });
-        setStatus(known.id, { status: 'open', ...(fresh.length || rewritten ? {} : { reason: 'opened again in Word' }) });
+        setStatus(known.id, { status: 'open', ...(fresh.length ? {} : !rewritten ? { reason: 'opened again in Word' } : thread.resolved ? { reason: REWRITTEN } : {}) });
       } else if (verdict) setStatus(known.id, verdict);
-      else if (thread.resolved && (UNDECIDED.includes(known.status) || (known.status === 'suggested' && decision === undefined))) setStatus(known.id, { status: 'resolved', reason: 'resolved in Word' });
+      else if (threadGone(known)) setStatus(known.id, { status: 'open' });
+      // a mark of resolved never closes a reply that got no answer yet
+      else if (thread.resolved && !unansweredReply(known) && known.reason !== REWRITTEN && (UNDECIDED.includes(known.status) || (known.status === 'suggested' && decision === undefined))) setStatus(known.id, { status: 'resolved', reason: 'resolved in Word' });
     }
     // a comment whose thread is gone, or that never had one, can still have a suggestion that was decided
     for (const comment of all) {
       if (matched.has(comment.id)) continue;
+      // comments that were written as one thread are found there by one of them
+      const sharing = comment.paraId ? all.find((c) => matched.has(c.id) && c.paraId === comment.paraId) : undefined;
+      const place = sharing && inWord.get(sharing.id);
+      if (place && place.part === comment.part) inWord.set(comment.id, place);
       const verdict = state.decided.has(comment.id) ? undefined : decided(comment, decisions.get(comment.id));
       if (verdict) setStatus(comment.id, verdict);
-      else if (read.missing.includes(comment.id) && UNDECIDED.includes(comment.status)) setStatus(comment.id, { status: 'resolved', reason: 'removed in Word' });
+      else if (read.missing.includes(comment.id) && UNDECIDED.includes(comment.status)) {
+        // deleting a passage takes its comments along; what the author said there still gets an answer. Deleting only the comment closes it.
+        const asks = unansweredReply(comment) || (comment.status === 'open' && comment.reviewer === 'author' && !comment.replies.length);
+        const still = findWords(comment, comment.part, texts.own, comment.p ?? Infinity);
+        // a whole paragraph that reads the same elsewhere is not proof that this one is still there
+        const stands = still !== null && (still.p === comment.p || (still.prefix + still.suffix).trim() !== '');
+        if (!asks || !wordsOf(comment) || stands) setStatus(comment.id, { status: 'resolved', reason: 'removed in Word' });
+        else if (!threadGone(comment)) setStatus(comment.id, { status: 'open', reason: THREAD_GONE });
+      }
     }
     // what the author rejected is remembered for good, whatever happens to the comment later
     for (const item of read.suggestions) {
@@ -917,7 +1043,7 @@ export function importRead(store: Store, read: ReadResult, texts: Texts, path?: 
         && !known.some((old) => old.quote === edit.quote && old.replacement === edit.replacement && old.p === edit.p && old.occurrence === edit.occurrence));
       if (edits.length) events.push({ type: 'rejected', comment: item.id, edits: edits.map(({ part, p, quote, occurrence, replacement, prefix, suffix }) => ({ part, p, quote, occurrence, replacement, prefix, suffix })) });
     }
-    events.push(...anchorEvents(after(events), texts, inWord));
+    events.push(...anchorEvents(after(events), texts, { inWord }));
     return { events, result: { added, replies, changed, orphaned: orphanedBy(events) } };
   });
 }

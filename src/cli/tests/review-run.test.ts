@@ -488,3 +488,50 @@ test('a build says when the article went on in another file than the one the rev
   const file = join(store.folder, 'round', 'round.json'); const good = JSON.parse(readFileSync(file, 'utf8')) as object;
   for (const name of ['../article.docx', 'other.docx', 7]) { writeFileSync(file, JSON.stringify({ ...good, file: name })); assert.equal(loadRound(store)!.word, 'articles/article.review-4.docx'); }
 });
+
+/** The part of the report and the numbers of the message must hold every comment of the store once. */
+function countedOnce(store: Store, built: Built & { counts: Record<string, Record<string, number>> }): void {
+  const inStore = Object.fromEntries(Object.entries(byReviewer(store)).filter(([name]) => name !== 'author'));
+  const sum = (row: Record<string, number>): number => Object.entries(row).reduce((n, [name, value]) => name === 'refused' ? n : n + value, 0);
+  const some = (rows: [string, number][]): object => Object.fromEntries(rows.filter(([, n]) => n > 0));
+  assert.deepEqual(some(Object.entries(built.counts).map(([name, row]) => [name, sum(row)])), inStore);
+  const numbers = (text: string): number => [...text.matchAll(/(?<![\d.])\d+/gu)].reduce((n, match) => n + Number(match[0]), 0);
+  const rows = (text: string, from: string): [string, number][] => [...text.split(from)[1]!.split(/\n(?!- )/u)[0]!.matchAll(/^- (\w+): (.*)$/gmu)].map((m) => [m[1]!.toLowerCase().replace('proofreader', 'proofread'), numbers(m[2]!.split(';')[0]!)]);
+  assert.deepEqual(some(rows(built.message, 'Comments per reviewer:')), inStore);
+  assert.deepEqual(some(rows(readFileSync(built.report, 'utf8').replace('per reviewer\n\n', 'per reviewer\n'), '## Comments per reviewer')), inStore);
+}
+test('every comment is counted once, and what stays out of Word keeps its status when our own suggestions change its words', { skip }, () => {
+  const { root, store } = project();
+  const plan = prepare(store, { round: 'all', geminiOnly: false }) as Plan;
+  const rows = dumpOf(plan, root);
+  const low = { severity: 'low' };
+  answerAll(plan, rows, {
+    logic: fence([note('logic', rows, 'ולכן כל שירתו אפלה', 'reasoning-gap')]),
+    hebrew: fence([note('hebrew', rows, 'כל שירתו אפלה', 'wording', { replacement: 'שירתו קודרת' }), note('hebrew', rows, 'שירתו', 'concision', { ...low, body: 'קטנה' }),
+      note('hebrew', rows, 'עוד נשוב לכך', 'wording', { replacement: '' }), note('hebrew', rows, 'נשוב לכך', 'concision', { ...low, body: 'קטנה אחרת' })]),
+    grammar: fence([note('grammar', rows, 'ולכן כל שירתו', 'agreement', { body: 'ספק' }), note('grammar', rows, 'עוד נשוב', 'agreement', { body: 'ספק' }), note('grammar', rows, 'כל שירתו אפלה', 'agreement', { replacement: 'כל שיריו אפלים', body: 'נוסח אחר' }),
+      { ...note('grammar', rows, 'עוד נשוב', 'agreement'), quote: 'מילים שאינן בטקסט' }]),
+  });
+  collect(store); judge(store, 'ספק');
+  const built = build(store) as Built & { counts: Record<string, Record<string, number>> };
+  assert.equal(built.counts['grammar']!['doubted'], 2);
+  assert.equal(built.counts['hebrew']!['held'], 2);
+  assert.equal(statusOf(store).byStatus['orphaned'], undefined);
+  countedOnce(store, built);
+  // and again when there is nothing new to write
+  countedOnce(store, build(store) as never);
+});
+
+test('the store tells why a reviewer did not run, once, and a reviewer that finished stays finished', { skip }, () => {
+  const { root, store } = project();
+  rmSync(join(root, '.academic-helper', 'sources.json'));
+  for (let n = 0; n < 2; n += 1) prepare(store, { round: 'substance', geminiOnly: false });
+  const runs = statusOf(store).reviewers.filter((run) => run.reviewer === 'citations');
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0]!.state, 'failed');
+  assert.match(runs[0]!.reason!, /no sources are set up/u);
+  assert.equal(readFileSync(join(store.folder, 'events.jsonl'), 'utf8').split('"citations"').length, 2);
+  markReviewer(store, { reviewer: 'citations', state: 'finished' });
+  prepare(store, { only: 'citations', geminiOnly: true });
+  assert.equal(statusOf(store).reviewers.find((run) => run.reviewer === 'citations')!.state, 'finished');
+});

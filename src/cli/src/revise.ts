@@ -11,7 +11,7 @@ import { dataDir, inProject, isInside, projectDir, realPath } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
-import { checkPlan, decisionOf, fileRef, loadState, openStore, pending, recordRevision, requireCurrent, requireSameFile, returnTo, shapeProblems, splitName, textsOf, toAudit, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
+import { checkPlan, decisionOf, fileRef, loadState, openStore, pending, recordRevision, requireCurrent, requireSameFile, returnTo, shapeProblems, splitName, textsOf, threadGone, toAudit, wordsOf, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
 import { applyNext, finishedRound, strayCopies, type Next } from './writes.ts';
 import { DISPLAY, auditBatch, auditPrompt, citationCategory, dumpArticle, dumpFile, dumpLines, hebrewShare, issuesOf, ownFile, parseAnswer, python, quotedIn, readText, refuseOpen, remove, sourcesFile, sync, whichWord, writeJson, writeText, type Take, type WordChoice } from './review-run.ts';
 import { around, chaptersIn, type ChapterRows } from './book-chapters.ts';
@@ -186,14 +186,11 @@ function wordFile(store: Store, take: Take | undefined): string | WordChoice {
   return word;
 }
 
-/** Whether the thread of a comment is in the Word file that was just read. */
-function inWord(comment: StoredComment, read: ReadResult): boolean {
-  return read.threads.some((thread) => thread.id === comment.id || (thread.paraId !== null && thread.paraId === comment.paraId) || (comment.reviewer === 'author' && thread.wordId === comment.wordId));
-}
 /** What the responder reads of a comment. */
 function forResponder(c: StoredComment): object {
   return {
     id: c.id, reviewer: c.reviewer, ...(c.author ? { author: c.author } : {}), kind: c.kind, category: c.category, severity: c.severity, part: c.part, p: c.p, quote: c.quote, occurrence: c.occurrence,
+    ...(!c.quote && wordsOf(c) ? { lostQuote: wordsOf(c), note: 'The words in lostQuote are no longer in the text. p is the paragraph they stood in, when that is still known.' } : {}),
     body: c.body, ...(c.replacement === undefined ? {} : { replacement: c.replacement }),
     ...(c.secondQuote ? { secondQuote: { part: c.secondQuote.part, p: c.secondQuote.p, quote: c.secondQuote.quote, ...(c.secondQuote.file ? { file: c.secondQuote.file } : {}) } } : {}),
     replies: c.replies.map(({ author, own, body }) => ({ author, own, body })),
@@ -273,7 +270,8 @@ export function prepareRevision(store: Store, options: { run?: string; take?: Ta
   startRunOnce(run, 'revise', store.project);
   emit(run, 'revise', 'step_start', { step: 'read' }, store.project);
 
-  const open = pending(state).filter((c) => inWord(c, read));
+  // the others are only in the report. One whose thread went away with its text is here too, when the author still waits for an answer.
+  const open = pending(state).filter((c) => c.wordId !== undefined);
   const asked = open.filter((c) => c.rounds < thresholds.review.reviseRounds);
   const atLimit = open.filter((c) => c.rounds >= thresholds.review.reviseRounds);
   const dump = join(folder, 'article.jsonl');
@@ -296,7 +294,7 @@ export function prepareRevision(store: Store, options: { run?: string; take?: Ta
   const count = (name: string): number => decided.filter((item) => item === name).length;
   // what the author wrote, for the question whether some of it is about their style or about the plugin
   const words = [
-    ...asked.filter(said).flatMap((c) => [...(c.reviewer === 'author' ? [{ what: 'comment', quote: c.quote, text: c.body }] : []), ...c.replies.filter((reply) => !reply.own).map((reply) => ({ what: 'reply', quote: c.quote, text: reply.body }))]),
+    ...asked.filter(said).flatMap((c) => [...(c.reviewer === 'author' ? [{ what: 'comment', quote: wordsOf(c), text: c.body }] : []), ...c.replies.filter((reply) => !reply.own).map((reply) => ({ what: 'reply', quote: wordsOf(c), text: reply.body }))]),
     ...state.rejected.slice(before.rejected.length).map((edit) => ({ what: 'rejection', quote: edit.quote, suggested: edit.replacement })),
   ];
   const wordsFile = join(folder, 'author-said.json');
@@ -449,7 +447,7 @@ function ready(store: Store, revision: Revision): object {
   const groups = GROUPS.map((name) => ({ group: name, title: TITLES[name], items: revision.outcomes.filter((outcome) => groupOf(outcome, comments.get(outcome.id), revision) === name).map((outcome) => {
     const c = comments.get(outcome.id);
     return {
-      id: outcome.id, from: c?.reviewer === 'author' ? c.author || 'you' : DISPLAY[c?.reviewer ?? ''] ?? c?.reviewer, about: c?.quote ?? '', comment: c?.body ?? '',
+      id: outcome.id, from: c?.reviewer === 'author' ? c.author || 'you' : DISPLAY[c?.reviewer ?? ''] ?? c?.reviewer, about: c ? wordsOf(c) : '', comment: c?.body ?? '',
       ...(outcome.edits ? { changes: outcome.edits.map(({ quote, replacement }) => ({ from: quote, to: replacement })) } : {}), reply: outcome.reply,
       ...(name === 'unchecked' ? { note: NOT_CHECKED } : {}),
     };
@@ -513,13 +511,15 @@ export function auditAnswer(store: Store, options: { final?: boolean } = {}): ob
 
 const AUTHOR = 'Revision (Claude)';
 function applyInput(outcomes: Outcome[], state: ReviewState): object {
+  // a thread that is gone gets no reply: Word gives its number to another comment. The author reads the reply in the message.
+  const here = outcomes.filter(({ id }) => !threadGone(state.comments.get(id)));
   const thread = (id: string): object => { const c = state.comments.get(id); return { id, wordId: c?.wordId, ...(c?.paraId ? { paraId: c.paraId } : {}) }; };
   return {
     v: 1, comments: [],
     suggestions: outcomes.flatMap(({ id, edits }) => (edits ?? []).map(({ part, p, quote, occurrence, replacement }) => ({ id, author: AUTHOR, part, p, quote, occurrence, replacement }))),
-    replies: outcomes.map(({ id, reply }) => ({ ...thread(id), author: AUTHOR, body: reply })),
+    replies: here.map(({ id, reply }) => ({ ...thread(id), author: AUTHOR, body: reply })),
     // a comment that got a suggestion is solved; one that was only answered stays open for the author
-    resolved: outcomes.filter((outcome) => outcome.outcome === 'suggest').map(({ id }) => ({ ...thread(id), resolved: true })),
+    resolved: here.filter((outcome) => outcome.outcome === 'suggest').map(({ id }) => ({ ...thread(id), resolved: true })),
   };
 }
 /** One new Word file, or the ids of suggestions Word cannot hold; then the file is taken away again, because their comments must not end up resolved. */
@@ -539,7 +539,7 @@ function byHand(outcome: Outcome, hebrew: boolean): Outcome {
   return question(outcome.id, `${hebrew ? 'את השינוי הזה אי אפשר לרשום בקובץ כהצעה, ואפשר להכניס אותו ביד' : 'This change cannot be written into the file as a suggestion; it can be made by hand'}: ${changes}. ${outcome.reply}`);
 }
 
-const about = (c: StoredComment | undefined): string => c?.quote ? `"${c.quote}"` : 'the article as a whole';
+const about = (c: StoredComment | undefined): string => !c || !wordsOf(c) ? 'the article as a whole' : `"${wordsOf(c)}"${c.quote ? '' : ' (no longer in the text)'}`;
 function summary(store: Store, revision: Revision, chosen: Outcome[], word: string, skipped: ApplyResult['skipped'], wrote: boolean): string {
   const { comments } = loadState(store);
   const of = (name: Outcome['outcome']): Outcome[] => chosen.filter((outcome) => outcome.outcome === name);
@@ -620,11 +620,12 @@ export function buildRevision(store: Store, options: { leaveOut?: string[]; conf
     save(store, revision);
   }
   const outcomes = chosen; const { result } = next;
+  const gone = outcomes.filter(({ id }) => threadGone(state.comments.get(id))).map(({ id }) => ({ id, what: 'reply' as const, reason: 'no-parent-comment' }));
   emit(revision.run, 'revise', 'step_start', { step: 'update-draft' }, store.project);
   const now = result.wrote && result.out ? shown(store, result.out) : revision.word;
   const message = next.record((from) => {
     recordRevision(store, outcomes, textsOf(paragraphs), result, result.wrote && result.out ? textsOf(dumpArticle(result.out)) : undefined, { from });
-    const text = summary(store, revision, outcomes, now, result.skipped, result.wrote);
+    const text = summary(store, revision, outcomes, now, [...result.skipped, ...gone], result.wrote);
     revision.done = { word: now, counts: counts(outcomes), message: text };
     save(store, revision);
     return text;

@@ -91,7 +91,9 @@ function finishOne(store: Store, path: string): void {
     // the article went on without that file, or it is another file: it stays, and `strayCopies` names it
     if (!sameFile(loadState(store).file, note.from) || !carries(store, out, result)) { drop(path); return; }
     const untouched = fileRef(store, out).sha256 === file.sha256;
-    recordRevision(store, note.round?.outcomes ?? [], undefined, result, untouched ? textsOf(dumpArticle(out)) : undefined, { from: note.from, file });
+    const source = resolve(store.project, note.from.path);
+    const was = untouched && existsSync(source) && fileRef(store, source).sha256 === note.from.sha256 ? textsOf(dumpArticle(source)) : undefined;
+    recordRevision(store, note.round?.outcomes ?? [], undefined, result, untouched ? textsOf(dumpArticle(out)) : undefined, { from: note.from, file, ...(was ? { was } : {}) });
   }
   if (note.round) writeJson(lastFile(store), { ...note.round, word: file.path } satisfies Last);
   drop(path);

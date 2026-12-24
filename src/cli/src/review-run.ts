@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { emit, startRunOnce } from './activity.ts';
-import { addComments, checkComment, fileRef, importRead, knownForRead, loadState, markApplied, markReviewer, markVerdicts, openStore, readEvents as readStoreEvents, returnTo, shapeProblems, splitName, textsOf, wasRejected, type AddResult, type ApplyResult, type NewComment, type ReadResult, type ReviewState, type Reviewer, type Store, type StoredComment, type Texts } from './comments.ts';
+import { addComments, checkComment, fileRef, importRead, knownForRead, loadState, markApplied, markReviewer, markVerdicts, openStore, readEvents as readStoreEvents, returnTo, shapeProblems, splitName, textsOf, wasRejected, wordsOf, wordsStand, writable, type AddResult, type ApplyResult, type NewComment, type ReadResult, type ReviewState, type Reviewer, type Store, type StoredComment, type Texts } from './comments.ts';
 import { dataDir, inProject, projectDir } from './paths.ts';
 import { pluginRoot } from './pi.ts';
 import { allowedEnv } from './library/backends.ts';
@@ -402,6 +402,14 @@ export function startReview(store: Store, asked: { round?: RoundName; only?: Mem
 }
 /** What a book asks of one chapter: who reads it, under which run, and which of the file's paragraphs are the chapter. */
 export type ChapterRound = { run: string; choice: Choice; part: BookPart; rows: (article: Paragraph[]) => Paragraph[] };
+/** Keeps in the store why a reviewer was left out. One that finished before stays finished. */
+function recordNotRun(store: Store, state: ReviewState, notRun: Choice['notRun']): void {
+  for (const { reviewer, why } of notRun) {
+    const name = stateName(reviewer as Member);
+    const last = [...state.reviewers.values()].find((run) => run.reviewer === name && run.chapter === store.chapter);
+    if (last?.state !== 'finished' && last?.reason !== why) markReviewer(store, { reviewer: name, ...ofChapter(store), state: 'failed', reason: why });
+  }
+}
 export type ReviewPlan = {
   run: string; round: RoundName | null; why: string; word: string; created: boolean; agents: { reviewer: string; agent: string; prompt: string; answer: string }[];
   gemini: string[]; notRun: Choice['notRun']; checks: number; more: string; warnings?: string[];
@@ -418,6 +426,7 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
   const shown = relative(store.project, word.path).replace(/\\/gu, '/');
   const warnings = [...(word.warning ? [word.warning] : []), ...(read.warnings ?? []), ...strayCopies(store)];
   const plan: ReviewPlan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [], gemini: [], notRun: choice.notRun, checks: 0, more: '', ...(warnings.length ? { warnings } : {}) };
+  recordNotRun(store, state, choice.notRun);
   if (!choice.members.length) return plan;
 
   remove(folder);
@@ -702,13 +711,14 @@ export function selectForWord(state: Pick<ReviewState, 'comments'>, paragraphs: 
   const where = (c: StoredComment): number => section.get(keyOf(c.part, c.p ?? -1)) ?? -1;
   const used = new Map<number, number>();
   for (const c of state.comments.values()) if (c.reviewer !== 'author' && c.wordId !== undefined && low(c)) used.set(where(c), (used.get(where(c)) ?? 0) + 1);
-  const fresh = [...state.comments.values()].filter((c) => c.reviewer !== 'author' && c.wordId === undefined && !c.revisionIds?.length && c.status === 'open' && c.p !== null && c.quote)
+  const fresh = [...state.comments.values()].filter((c) => c.reviewer !== 'author' && c.wordId === undefined && !c.revisionIds?.length && c.status === 'open')
     .sort((a, b) => (a.part === b.part ? (a.p ?? 0) - (b.p ?? 0) : a.part === 'body' ? -1 : b.part === 'body' ? 1 : a.part.localeCompare(b.part)));
   const take: StoredComment[] = []; const held: StoredComment[] = []; const notJudged: StoredComment[] = [];
   for (const c of fresh) {
     if (unchecked.has(c.id)) { notJudged.push(c); continue; }
+    if (low(c) && reportOnly(c.reviewer)) { held.push(c); continue; }
+    if (!writable(c)) continue; // its words were taken out or changed by another suggestion that waits in Word
     if (low(c)) {
-      if (reportOnly(c.reviewer)) { held.push(c); continue; }
       const count = used.get(where(c)) ?? 0;
       if (count >= thresholds.review.lowPerSection) { held.push(c); continue; }
       used.set(where(c), count + 1);
@@ -733,19 +743,25 @@ function applyInput(take: StoredComment[], round: Round): object {
 }
 
 type Skipped = ApplyResult['skipped'][number];
-type Counts = { inWord: number; doubted: number; held: number; unchecked: number; skipped: number; refused: number };
-function countsBy(state: ReviewState, held: StoredComment[], notJudged: StoredComment[], skipped: Skipped[], round: Round): Record<string, Counts> {
+/** Where a comment of a reviewer is now. Every one is in exactly one of these. */
+const BUCKETS = ['inWord', 'doubted', 'held', 'unchecked', 'rejectedBefore', 'moved', 'skipped'] as const;
+type Bucket = typeof BUCKETS[number];
+/** Comments of the store by where they are, which together are all of them, and `refused`: what a reviewer wrote and the store did not take. */
+type Counts = Record<Bucket | 'refused', number>;
+function sorted(state: ReviewState, held: StoredComment[], notJudged: StoredComment[], round: Round): Record<Bucket, StoredComment[]> {
+  const ids = (list: StoredComment[] | undefined): Set<string> => new Set(list?.map((c) => c.id));
+  const [small, waits, rejected] = [ids(held), ids(notJudged), ids(round.rejectedBefore)];
+  const bucketOf = (c: StoredComment): Bucket => c.wordId !== undefined || c.revisionIds?.length ? 'inWord' : c.status === 'doubted' ? 'doubted'
+    : small.has(c.id) && c.status === 'open' ? 'held' : c.status === 'open' && waits.has(c.id) && wordsStand(c) ? 'unchecked' : rejected.has(c.id) ? 'rejectedBefore' : c.status === 'orphaned' || !wordsStand(c) ? 'moved' : 'skipped';
+  const out = Object.fromEntries(BUCKETS.map((name) => [name, []])) as unknown as Record<Bucket, StoredComment[]>;
+  for (const c of state.comments.values()) if (c.reviewer !== 'author') out[bucketOf(c)].push(c);
+  return out;
+}
+function countsBy(where: Record<Bucket, StoredComment[]>, round: Round): Record<string, Counts> {
   const counts: Record<string, Counts> = {};
-  const of = (name: string): Counts => counts[name] ??= { inWord: 0, doubted: 0, held: 0, unchecked: 0, skipped: 0, refused: 0 };
+  const of = (name: string): Counts => counts[name] ??= { ...Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])), refused: 0 } as Counts;
   for (const member of Object.keys(round.reviewers)) if (member !== 'scorecard') of(member);
-  for (const c of state.comments.values()) {
-    if (c.reviewer === 'author') continue;
-    if (c.wordId !== undefined) of(c.reviewer).inWord += 1;
-    else if (c.status === 'doubted') of(c.reviewer).doubted += 1;
-  }
-  for (const c of held) of(c.reviewer).held += 1;
-  for (const c of notJudged) of(c.reviewer).unchecked += 1;
-  for (const item of skipped) of(state.comments.get(item.id)?.reviewer ?? 'editor').skipped += 1;
+  for (const bucket of BUCKETS) for (const c of where[bucket]) of(c.reviewer)[bucket] += 1;
   for (const [name, n] of Object.entries(round.refused)) of(name).refused += n;
   return counts;
 }
@@ -758,32 +774,33 @@ function didNotRun(state: ReviewState, round: Round, chapter?: string): { review
   return failed;
 }
 
-function report(store: Store, round: Round, counts: Record<string, Counts>, state: ReviewState, held: StoredComment[], notJudged: StoredComment[], skipped: Skipped[], missing: { reviewer: string; why: string }[]): string {
+function report(store: Store, round: Round, counts: Record<string, Counts>, state: ReviewState, where: Record<Bucket, StoredComment[]>, skipped: Skipped[], missing: { reviewer: string; why: string }[]): string {
   const file = join(store.folder, 'report.md');
-  const line = (c: StoredComment): string => `- ${DISPLAY[c.reviewer] ?? c.reviewer}, ${c.part === 'body' ? `paragraph ${(c.p ?? 0) + 1}` : c.part}, "${c.quote}": ${c.body}${c.replacement === undefined ? '' : ` (suggested: "${c.replacement}")`}`;
+  const line = (c: StoredComment): string => `- ${DISPLAY[c.reviewer] ?? c.reviewer}, ${c.part !== 'body' ? c.part : c.p === null ? 'no paragraph' : `paragraph ${c.p + 1}`}, "${wordsOf(c)}": ${c.body}${c.replacement === undefined ? '' : ` (suggested: "${c.replacement}")`}`;
   const block = (title: string, rows: string[]): string => rows.length ? `\n## ${title}\n\n${rows.join('\n')}\n` : '';
-  const all = [...state.comments.values()];
+  const told = new Set(skipped.map((item) => item.id));
   writeText(file, `# Review report\n\nWord file: ${round.word}\n`
-    + block('Comments per reviewer', Object.entries(counts).map(([name, n]) => `- ${DISPLAY[name] ?? name}: ${n.inWord} in Word, ${n.doubted} doubted, ${n.held} low left here, ${n.unchecked} not checked, ${n.skipped} not written, ${n.refused} refused`))
+    + block('Comments per reviewer', Object.entries(counts).map(([name, n]) => `- ${DISPLAY[name] ?? name}: ${n.inWord} in Word, ${n.doubted} doubted, ${n.held} low left here, ${n.unchecked} not checked, ${n.rejectedBefore} rejected before, ${n.moved} whose words changed, ${n.skipped} not written${n.refused ? `; besides these, ${n.refused} that quoted no place in the text and were not kept` : ''}`))
     + block('Did not run', missing.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`))
-    + block('Doubted by the second reader (not in Word)', all.filter((c) => c.status === 'doubted').map((c) => `${line(c)}\n  Why doubted: ${c.reason ?? ''}`))
-    + block(`Small points (not in Word): all of those from the ${thresholds.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(' and ')} reviewers, and from the others those beyond the limit for a section`, held.map(line))
-    + block('Not checked yet by the second reader (not in Word)', notJudged.map(line))
+    + block('Doubted by the second reader (not in Word)', where.doubted.map((c) => `${line(c)}\n  Why doubted: ${c.reason ?? ''}`))
+    + block(`Small points (not in Word): all of those from the ${thresholds.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(' and ')} reviewers, and from the others those beyond the limit for a section`, where.held.map(line))
+    + block('Not checked yet by the second reader (not in Word)', where.unchecked.map(line))
     + block('Rejected before: you already said no to this change (not in Word)', (round.rejectedBefore ?? []).map(line))
-    + block('Could not be written into Word', skipped.map((item) => { const c = state.comments.get(item.id); return `- ${item.what} (${item.reason}${item.detail ? `: ${item.detail}` : ''})${c ? `\n  ${line(c).slice(2)}` : ''}`; }))
-    + block('Comments whose words are no longer in the text', all.filter((c) => c.status === 'orphaned').map(line))
+    + block('Could not be written into Word', [...skipped.map((item) => { const c = state.comments.get(item.id); return `- ${item.what} (${item.reason}${item.detail ? `: ${item.detail}` : ''})${c ? `\n  ${line(c).slice(2)}` : ''}`; }), ...where.skipped.filter((c) => !told.has(c.id)).map(line)])
+    + block('Comments whose words are no longer in the text, or were changed by another suggestion (not in Word)', where.moved.map(line))
     + block('Notes that quote no passage', round.chat.map((text) => `- ${text}`)));
   return file;
 }
 
 export const REPORT_ONLY = `Small points from the ${thresholds.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(' and ')} reviewers are listed in the report only, not in the Word file.`;
-function summary(word: string, wrote: boolean, counts: Record<string, Counts>, missing: { reviewer: string; why: string }[], reportFile: string): string {
+function summary(word: string, wrote: boolean, counts: Record<string, Counts>, missing: { reviewer: string; why: string }[], reportFile: string, asText: number): string {
   const lines = ['Comments per reviewer:'];
   for (const [name, n] of Object.entries(counts)) {
-    const extra = [[n.doubted, 'doubted by the second reader'], [n.held, 'small ones left in the report'], [n.unchecked, 'not checked yet'], [n.skipped, 'could not be written']].filter(([count]) => count).map(([count, what]) => `${count} ${what}`);
+    const extra = [[n.doubted, 'doubted by the second reader'], [n.held, 'small ones left in the report'], [n.unchecked, 'not checked yet'], [n.rejectedBefore, 'you already said no to'], [n.moved, 'whose words are gone or changed, in the report'], [n.skipped, 'could not be written']].filter(([count]) => count).map(([count, what]) => `${count} ${what}`);
     lines.push(`- ${DISPLAY[name] ?? name}: ${n.inWord} in the Word file${extra.length ? ` (${extra.join(', ')})` : ''}`);
   }
   if (Object.entries(counts).some(([name, n]) => n.held > 0 && reportOnly(name))) lines.push(REPORT_ONLY);
+  if (asText) lines.push(`Suggestions that could not be written as a tracked change: ${asText}. Their wording is in the comment.`);
   if (missing.length) lines.push('Did not run:', ...missing.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`), 'Run the same command again to run only what did not finish.');
   lines.push(`Word file: ${word}${wrote ? '' : ' (nothing new to add, so no new file was written)'}`, `Report: ${reportFile}`,
     'Next: open the Word file, accept or reject each suggestion, reply to the comments you want to discuss, save and close it, then run /academic-writer:write revise.',
@@ -831,21 +848,24 @@ export function build(store: Store, parts: Store[] = [store]): Built {
     writeJson(file, input);
     const { result, out, record } = applyNext(store, word, file, 'review');
     skipped = result.skipped;
-    if (result.wrote) { record((from) => markApplied(store, result, textsOf(dumpArticle(out)), from)); current = out; wrote = true; }
+    if (result.wrote) { record((from) => markApplied(store, result, textsOf(dumpArticle(out)), from, textsOf(paragraphs))); current = out; wrote = true; }
   }
   // skipped items of earlier runs stay listed, so nothing drops out of the report
   const earlier = readStoreEvents(store.folder).events.flatMap((event) => event.type === 'marked' ? event.skipped : []);
   const all = [...new Map([...earlier, ...skipped].map((item) => [JSON.stringify(item), item])).values()];
   const after = loadState(store);
-  const counts = countsBy(after, held, notJudged, all, round);
+  const where = sorted(after, held, notJudged, round);
+  const counts = countsBy(where, round);
+  const inWord = new Set(where.inWord.map((c) => c.id));
+  const asText = new Set(all.filter((item) => item.what === 'suggestion' && inWord.has(item.id) && !after.comments.get(item.id)?.revisionIds?.length).map((item) => item.id)).size;
   const missing = [...rounds.flatMap((one, i) => didNotRun(after, one, parts[i]!.chapter)), ...round.notRun];
   const shown = relative(store.project, current).replace(/\\/gu, '/');
-  const reportFile = report(store, { ...round, word: shown }, counts, after, held, notJudged, all, missing);
+  const reportFile = report(store, { ...round, word: shown }, counts, after, where, all, missing);
   rounds.forEach((one, i) => saveRound(parts[i]!, { ...one, word: shown, ...(again.length ? { rejectedBefore: round.rejectedBefore ?? [] } : {}) }));
   emit(round.run, flowOf(round), 'step_end', { step: 'word' }, store.project);
   // a book ends its own run, after its last chapter
   if (!round.book) emit(round.run, 'review', 'run_end', { exit: 'OK' }, store.project);
-  return { wrote, word: shown, counts, skipped: all.length, notRun: missing, report: reportFile, message: [...moved, summary(shown, wrote, counts, missing, reportFile)].join('\n') };
+  return { wrote, word: shown, counts, skipped: all.length, notRun: missing, report: reportFile, message: [...moved, summary(shown, wrote, counts, missing, reportFile, asText)].join('\n') };
 }
 
 // ---------------------------------------------------------------- command line

@@ -478,7 +478,7 @@ def test_a_waiting_suggestion_still_waits_when_a_program_rewrote_the_dates(tmp_p
 
 def random_author(tmp_path, seed):
     """One article, random suggestions, and an author who does random things in Word. Returns what was read, what is true,
-    and whether words were typed beside the places."""
+    whether words were typed beside the places, and the replies the author wrote that the reading does not hold once as theirs."""
     r = random.Random(seed)
     few = 'אמר הבית גדול קטן את של כי לא רק עוד ספר חכם, נהר. מאוד'.split()
     many = ['מ' + ''.join(chr(0x5d0 + (i * 7 + j * j * i) % 27) for j in range(4)) + str(i) for i in range(400)]
@@ -531,8 +531,15 @@ def random_author(tmp_path, seed):
             for edit, state in zip(item['edits'], answer['edits']):
                 if state != 'pending':
                     edit['state'] = state
+    s = random.Random(-seed - 1)  # of its own, so the rest of each author stays what it was
+    paras = [t['paraId'] for t in read(out, known)['threads']]
+    said = ['תגובה {} {}'.format(seed, n) for n in range(s.randint(0, 4))] if paras else []
+    for n, body in enumerate(said):
+        person_comment(out, 9000 + n, 'Dana', body, on=s.randrange(2), parent_para=s.choice(paras), para_id='{:08X}'.format(0x7000 + n))
     word_saves(out, r.random() < .5)
-    return states(read(out, known)), truth, typing
+    got = read(out, known)
+    heard = [t['body'] for t in got['threads'] if t['id'] is None] + [a['body'] for t in got['threads'] for a in t['replies'] if not a['own']]
+    return states(got), truth, typing, [body for body in said if heard.count(body) != 1]
 
 
 def test_random_authors_never_get_a_wrong_decision(tmp_path):
@@ -540,7 +547,8 @@ def test_random_authors_never_get_a_wrong_decision(tmp_path):
     for seed in range(int(os.environ.get('AW_REVIEW_AUTHORS', '300'))):
         folder = tmp_path / str(seed)
         folder.mkdir()
-        got, truth, typing = random_author(folder, seed)
+        got, truth, typing, unheard = random_author(folder, seed)
+        assert unheard == [], seed
         for name, state in got.items():
             assert state in ((truth[name], 'changed') if typing else (truth[name],)), (seed, name)
 

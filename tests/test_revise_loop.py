@@ -6,6 +6,7 @@ rewritten the way Word saves it. `aw` is bundled from src/cli and runs the real 
 """
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -641,3 +642,151 @@ def test_a_rejected_change_comes_back_only_when_the_author_asks_for_it(article):
         _, done = edit(article, "ראה אור", "התפרסם")
         assert done["suggestions"] == 1 and done["word"] == "a.review-{}.docx".format(n)
         decide_changes(article.folder / done["word"], "reject")
+
+
+# ---------------------------------------------------------------- no reply of the author is ever lost
+
+def delete_words(path, paragraph, threads_too=()):
+    """The author empties a paragraph. The marks of the comments in ``threads_too`` go with the text, as when tracking is off."""
+    def change(name, tree):
+        if name != "word/document.xml":
+            return
+        p = list(tree.iter(W + "p"))[paragraph]
+        for el in list(p.iter(W + "t", W + "delText")):
+            el.getparent().remove(el)
+        for el in list(tree.iter(W + "commentRangeStart", W + "commentRangeEnd", W + "commentReference")):
+            if el.get(W + "id") in threads_too:
+                el.getparent().remove(el)
+    rewrite(path, change)
+
+
+def remove_threads(path, bodies):
+    """Whole threads leave the file, replies included."""
+    seen = [t for t in review.read(str(path))["threads"] if t["body"] in bodies]
+    gone = {i for t in seen for i in [t["wordId"]] + [r["wordId"] for r in t["replies"]]}
+
+    def change(name, tree):
+        if name == "word/comments.xml":
+            for el in [c for c in tree if c.get(W + "id") in gone]:
+                tree.remove(el)
+        elif name == "word/document.xml":
+            for el in list(tree.iter(W + "commentRangeStart", W + "commentRangeEnd", W + "commentReference")):
+                if el.get(W + "id") in gone:
+                    el.getparent().remove(el)
+    rewrite(path, change)
+
+
+def open_comments(article, got):
+    """What the responder is given now, by id."""
+    return {c["id"]: c for c in prompt_file(got["responder"]["prompt"], "The open comments")} if got["responder"] else {}
+
+
+def heard(comments):
+    return sorted(r["body"] for c in comments.values() for r in c["replies"] if not r["own"])
+
+
+def random_replies(aw, folder, seed):
+    """Random comments, a revise round whose suggestions change words under them, and an author who replies under any thread, decides, and deletes text."""
+    r = random.Random(seed)
+    article = Article(aw, folder)
+    (folder / ".academic-helper" / "sources.json").unlink()
+    paragraphs = [" ".join("מ{}{:03d}".format("אבגדהוזחטי"[(7 * p + i) % 10], 100 * p + i) for i in range(r.randint(6, 12))) for p in range(4)]
+    article.first = build(folder / "a.docx", [para(run(t)) for t in paragraphs])
+
+    def words(p):
+        tokens = paragraphs[p].split(" ")
+        i = r.randrange(len(tokens))
+        return " ".join(tokens[i:i + r.randint(1, 4)])
+
+    remarks = []
+    for n in range(r.randint(4, 7)):
+        p = r.randrange(4)
+        remark = dict(reviewer="flow", category="order", kind="problem", severity="medium", part="body", p=p, quote=words(p), body="הערה {}".format(n))
+        if r.random() < .5:
+            q = r.choice([x for x in range(4) if x != p])
+            remark["secondQuote"] = {"part": "body", "p": q, "quote": words(q)}
+        else:
+            remark.update(category="transition")
+        remarks.append(remark)
+    article.save("dump.jsonl", review.dump(article.first))
+    added = article.ok("comments", "add", "--article", "a.docx", "--comments", article.save("new.json", remarks), "--paragraphs", "dump.jsonl")
+    assert added["refused"] == [], seed
+    result, word = apply(article.first, plan(comments=[dict(id=i, author="Flow (Claude)", part="body", p=c["p"], quote=c["quote"], body=c["body"]) for i, c in zip(added["added"], remarks)]), folder / "a.review-1.docx")
+    article.ok("comments", "mark", "--article", "a.docx", "--result", article.save("result.json", result))
+    person_comment(word, 500, "Dana", "הערה שלי", on=r.randrange(4))
+    word_saves(word)
+
+    # one suggestion for each paragraph at most; the other comments are answered or asked about
+    outcomes, used = [], set()
+    asked = open_comments(article, article.revise("prepare"))
+    for c in asked.values():
+        p = r.randrange(4)
+        if p not in used and r.random() < .7:
+            used.add(p)
+            quote = r.choice([words(p), paragraphs[p]])
+            outcomes.append(suggest(c["id"], "הוחלף", (p, quote, r.choice(["נוסח חדש", quote.split(" ")[0] + " ועוד", ""]))))
+        else:
+            outcomes.append(says(c["id"], r.choice(["answer", "ask-author", "decline"]), "תשובה"))
+    state = next((folder / ".academic-helper" / "reviews").glob("*/revise"))
+    article.answer(state / "answers" / "responder.txt", {"outcomes": outcomes})
+    assert article.revise("check")["ready"], seed
+    word = folder / article.revise("build", "--confirm-unchecked", "all")["word"]
+    assert "orphaned" not in {c["status"] for c in article.comments().values()}, seed
+
+    there, said = review.read(str(word))["threads"], []
+    assert len(there) == len(asked), seed
+    replied = r.sample(there, r.randint(1, len(there)))
+    for n, thread in enumerate(replied):
+        person_comment(word, 600 + n, "Dana", "תגובה {}".format(n), on=r.randrange(4), parent_para=thread["paraId"], para_id="{:08X}".format(0x7000 + n))
+        said.append("תגובה {}".format(n))
+    if r.random() < .5:
+        decide_changes(word, r.choice(["accept", "reject"]))
+    if r.random() < .5:
+        delete_words(word, r.randrange(4), [t["wordId"] for t in there if r.random() < .5])
+    word_saves(word)
+    first = open_comments(article, article.revise("prepare"))
+    # nothing was answered yet, and now some of the text goes away with the threads on it
+    emptied = r.randrange(4)
+    taken = {t["body"] for t in review.read(str(word))["threads"] if t["p"] == emptied}
+    delete_words(word, emptied)
+    remove_threads(word, taken)
+    return article, said, first, open_comments(article, article.revise("prepare"))
+
+
+def test_no_reply_of_the_author_is_ever_lost(aw, tmp_path):
+    """Every reply reaches the responder, whatever happened to the words it speaks of. AW_REVISE_AUTHORS sets how many authors are tried."""
+    for seed in range(int(os.environ.get("AW_REVISE_AUTHORS", "12"))):
+        _, said, first, second = random_replies(aw, tmp_path / str(seed) / "proj", seed)
+        assert heard(first) == said, seed
+        assert heard(second) == said, seed
+        for c in list(first.values()) + list(second.values()):
+            assert c["quote"] or c["lostQuote"], seed
+
+
+def test_our_own_suggestion_over_the_words_of_an_answered_comment_does_not_hide_the_reply_under_it(article):
+    article.review_copy()
+    (article.folder / ".academic-helper" / "sources.json").unlink()
+    got = article.revise("prepare")
+    ids = article.ids
+    article.answer(got["responder"]["answer"], {"outcomes": [
+        suggest(ids["gap"], "קוצר", (3, "לסיכום, השירה", "השירה")), says(ids["source"], "answer", "כך."), says(ids["flow"], "ask-author", "האם להשאיר?")]})
+    article.revise("check")
+    word = article.folder / article.revise("build", "--confirm-unchecked", "all")["word"]
+    assert threads(word)[REMARKS["flow"][5]]["quote"] == ""  # all the words under it wait to be deleted
+    assert article.comments()[ids["flow"]]["status"] == "needs-author"
+    person_comment(word, 80, "Dana", "כן, להשאיר", parent_para=threads(word)[REMARKS["flow"][5]]["paraId"], para_id="00000ABC")
+    word_saves(word)
+    asked = open_comments(article, article.revise("prepare"))
+    assert list(asked) == [ids["flow"]] and heard(asked) == ["כן, להשאיר"]
+    assert (asked[ids["flow"]]["p"], asked[ids["flow"]]["lostQuote"]) == (3, "לסיכום")
+    # the text goes, and the thread with it: the answer is told to the author, and nothing is written under another comment
+    delete_words(word, 3)
+    remove_threads(word, {REMARKS["flow"][5]})
+    word_saves(word)
+    got = article.revise("prepare")
+    assert heard(open_comments(article, got)) == ["כן, להשאיר"]
+    article.answer(got["responder"]["answer"], {"outcomes": [says(ids["flow"], "answer", "המשפט כבר נמחק.")]})
+    article.revise("check")
+    built = article.revise("build")
+    assert built["wrote"] is False and "could not be placed" in built["message"] and "המשפט כבר נמחק." in built["message"]
+    assert article.revise("prepare")["open"]["total"] == 0
