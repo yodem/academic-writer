@@ -39,7 +39,7 @@ const ARTICLE = `# מבוא
 `;
 
 type Plan = { run: string; round: string | null; why: string; word: string; created: boolean; checks: number; gemini: string[]; notRun: { reviewer: string; why: string }[]; agents: { reviewer: string; agent: string; prompt: string; answer: string }[] };
-type Built = { wrote: boolean; word: string; message: string; report: string; notRun: { reviewer: string }[] };
+type Built = { wrote: boolean; word: string; message: string; report: string; notRun: { reviewer: string }[]; counts: Record<string, { held: number }> };
 
 function project(name = 'article.md', text = ARTICLE): { root: string; store: Store; article: string } {
   const root = mkdtempSync(join(tmpdir(), 'aw-run-'));
@@ -232,6 +232,21 @@ test('a change the author already rejected is set aside on both routes and in th
   assert.match(readFileSync((build(store) as Built).report, 'utf8').split('## Rejected before')[1]!, /קיצור מתבקש/u);
 });
 
+test('a small Hebrew problem is in the report and not in Word, and the message says so', { skip }, () => {
+  const { root, store } = project();
+  const plan = prepare(store, { only: 'hebrew', geminiOnly: false }) as Plan;
+  const rows = dumpOf(plan, root);
+  answerAll(plan, rows, { hebrew: fence([note('hebrew', rows, 'עוד נשוב לכך', 'concision', { severity: 'low', body: 'הערה קטנה' }), note('hebrew', rows, 'איש לא ציין זאת', 'concision', { body: 'הערה רגילה' })]) });
+  collect(store);
+  judge(store);
+  const built = build(store) as Built;
+  const comments = xml(join(root, built.word), 'word/comments.xml');
+  assert.ok(comments.includes('הערה רגילה') && !comments.includes('הערה קטנה'));
+  assert.equal(built.counts['hebrew']!.held, 1);
+  assert.match(built.message, /listed in the report only/u);
+  assert.match(readFileSync(built.report, 'utf8').split('## Small points')[1]!, /הערה קטנה/u);
+});
+
 test('an article that is open in Word is left alone', { skip }, async () => {
   const { root, store, article } = project();
   const plan = prepare(store, { only: 'flow', geminiOnly: false }) as Plan;
@@ -362,7 +377,7 @@ test('the auditor’s verdicts become comments on the failing words, or on the f
 
 test('small points beyond the limit of a section stay out of Word, and so does what nobody judged', () => {
   const rows: Paragraph[] = [{ p: 0, part: 'body', style: '', heading: null, text: 'א ב ג ד ה ו ז ח' }];
-  const comment = (n: number, severity: string): [string, never] => [`c-${n}`, { id: `c-${n}`, reviewer: 'hebrew', kind: 'problem', severity, status: 'open', part: 'body', p: 0, quote: 'א' } as never];
+  const comment = (n: number, severity: string): [string, never] => [`c-${n}`, { id: `c-${n}`, reviewer: 'grammar', kind: 'problem', severity, status: 'open', part: 'body', p: 0, quote: 'א' } as never];
   const many = Array.from({ length: thresholds.review.lowPerSection + 3 }, (_, n) => comment(n, 'low'));
   const state = { comments: new Map([...many, comment(90, 'high'), comment(91, 'medium')]), file: null, reviseRounds: 0, reviewers: new Map() };
   const picked = selectForWord(state, rows, new Set(['c-91']));
@@ -370,6 +385,15 @@ test('small points beyond the limit of a section stay out of Word, and so does w
   assert.equal(picked.held.length, 3);
   assert.deepEqual(picked.take.filter((c) => c.severity !== 'low').map((c) => c.id), ['c-90']);
   assert.deepEqual(picked.waiting.map((c) => c.id), ['c-91']);
+});
+
+test('small problems of the Hebrew and flow reviewers stay in the report, their notes to keep and every other reviewer do not', () => {
+  const rows: Paragraph[] = [{ p: 0, part: 'body', style: '', heading: null, text: 'א ב ג ד ה ו ז ח' }];
+  const comment = (reviewer: string, severity: string, kind = 'problem'): [string, never] => [`${reviewer}-${severity}-${kind}`, { id: `${reviewer}-${severity}-${kind}`, reviewer, kind, severity, status: 'open', part: 'body', p: 0, quote: 'א' } as never];
+  const state = { comments: new Map([comment('hebrew', 'low'), comment('flow', 'low'), comment('grammar', 'low'), comment('logic', 'low'), comment('hebrew', 'medium'), comment('flow', 'high'), comment('flow', 'low', 'keep')]), file: null, reviseRounds: 0, reviewers: new Map() };
+  const picked = selectForWord(state, rows, new Set());
+  assert.deepEqual(picked.held.map((c) => c.id), ['hebrew-low-problem', 'flow-low-problem']);
+  assert.deepEqual(picked.take.map((c) => c.id), ['grammar-low-problem', 'logic-low-problem', 'hebrew-medium-problem', 'flow-high-problem', 'flow-low-keep']);
 });
 
 test('the citation reviewer is left out, with the reason, when there are no sources', () => {

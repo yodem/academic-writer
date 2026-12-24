@@ -219,6 +219,7 @@ test('an agent that failed is asked again in the next run, and only that one', {
   const { message } = finish(b);
   assert.match(message, /Flow/u);
   assert.match(message, /1 chapter\(s\)/u);
+  assert.match(message, /Hebrew and Flow reviewers are listed in the report only/u);
   start(b);
   const again = next(b);
   assert.equal(again.chapter!.title, TITLES[0]);

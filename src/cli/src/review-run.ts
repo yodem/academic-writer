@@ -646,7 +646,9 @@ export function checkerApply(store: Store): { kept: number; doubted: number } {
 // ---------------------------------------------------------------- build the Word file
 
 const keyOf = (part: string, p: number): string => `${part}#${p}`;
-/** What goes into the new file, and the low-severity problems over the cap of their section, which stay in the report. */
+/** The reviewers whose small problems are read in the report and never go into Word. */
+const reportOnly = (reviewer: string): boolean => (thresholds.review.lowInReportOnly as string[]).includes(reviewer);
+/** What goes into the new file, and what stays in the report: every low-severity problem of a `lowInReportOnly` reviewer, and the others' over the cap of their section. */
 export function selectForWord(state: Pick<ReviewState, 'comments'>, paragraphs: Paragraph[], unchecked: Set<string>): { take: StoredComment[]; held: StoredComment[]; waiting: StoredComment[] } {
   const section = new Map<string, number>();
   sectionsOf(paragraphs).forEach((item, index) => { for (const row of item.targets) section.set(keyOf(row.part, row.p), index); });
@@ -660,6 +662,7 @@ export function selectForWord(state: Pick<ReviewState, 'comments'>, paragraphs: 
   for (const c of fresh) {
     if (unchecked.has(c.id)) { notJudged.push(c); continue; }
     if (low(c)) {
+      if (reportOnly(c.reviewer)) { held.push(c); continue; }
       const count = used.get(where(c)) ?? 0;
       if (count >= thresholds.review.lowPerSection) { held.push(c); continue; }
       used.set(where(c), count + 1);
@@ -718,7 +721,7 @@ function report(store: Store, round: Round, counts: Record<string, Counts>, stat
     + block('Comments per reviewer', Object.entries(counts).map(([name, n]) => `- ${DISPLAY[name] ?? name}: ${n.inWord} in Word, ${n.doubted} doubted, ${n.held} low left here, ${n.unchecked} not checked, ${n.skipped} not written, ${n.refused} refused`))
     + block('Did not run', missing.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`))
     + block('Doubted by the second reader (not in Word)', all.filter((c) => c.status === 'doubted').map((c) => `${line(c)}\n  Why doubted: ${c.reason ?? ''}`))
-    + block('Small points beyond the limit for a section (not in Word)', held.map(line))
+    + block(`Small points (not in Word): all of those from the ${thresholds.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(' and ')} reviewers, and from the others those beyond the limit for a section`, held.map(line))
     + block('Not checked yet by the second reader (not in Word)', notJudged.map(line))
     + block('Rejected before: you already said no to this change (not in Word)', (round.rejectedBefore ?? []).map(line))
     + block('Could not be written into Word', skipped.map((item) => { const c = state.comments.get(item.id); return `- ${item.what} (${item.reason}${item.detail ? `: ${item.detail}` : ''})${c ? `\n  ${line(c).slice(2)}` : ''}`; }))
@@ -727,12 +730,14 @@ function report(store: Store, round: Round, counts: Record<string, Counts>, stat
   return file;
 }
 
+export const REPORT_ONLY = `Small points from the ${thresholds.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(' and ')} reviewers are listed in the report only, not in the Word file.`;
 function summary(word: string, wrote: boolean, counts: Record<string, Counts>, missing: { reviewer: string; why: string }[], reportFile: string): string {
   const lines = ['Comments per reviewer:'];
   for (const [name, n] of Object.entries(counts)) {
     const extra = [[n.doubted, 'doubted by the second reader'], [n.held, 'small ones left in the report'], [n.unchecked, 'not checked yet'], [n.skipped, 'could not be written']].filter(([count]) => count).map(([count, what]) => `${count} ${what}`);
     lines.push(`- ${DISPLAY[name] ?? name}: ${n.inWord} in the Word file${extra.length ? ` (${extra.join(', ')})` : ''}`);
   }
+  if (Object.entries(counts).some(([name, n]) => n.held > 0 && reportOnly(name))) lines.push(REPORT_ONLY);
   if (missing.length) lines.push('Did not run:', ...missing.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`), 'Run the same command again to run only what did not finish.');
   lines.push(`Word file: ${word}${wrote ? '' : ' (nothing new to add, so no new file was written)'}`, `Report: ${reportFile}`,
     'Next: open the Word file, accept or reject each suggestion, reply to the comments you want to discuss, save and close it, then run /academic-writer:write revise.',

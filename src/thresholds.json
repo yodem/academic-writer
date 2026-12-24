@@ -403,6 +403,10 @@
     "neighbourParagraphs": 1,
     "reviseRounds": 3,
     "lowPerSection": 5,
+    "lowInReportOnly": [
+      "hebrew",
+      "flow"
+    ],
     "auditParagraphs": 10,
     "articleNameChars": 60,
     "lockWaitMs": 10000,
@@ -410,7 +414,7 @@
     "lockStaleMs": 600000,
     "sectionWords": 1500,
     "sectionNeighbours": 1,
-    "_reviewersComment": "aw review. The language reviewers read the article in sections of about sectionWords words, with sectionNeighbours paragraphs of context on each side; logic and flow read it whole. aw review build puts at most lowPerSection low-severity problems of one section into Word; the rest stay in the report. auditParagraphs is how many paragraphs the citation reviewer reads in one batch.",
+    "_reviewersComment": "aw review. The language reviewers read the article in sections of about sectionWords words, with sectionNeighbours paragraphs of context on each side; logic and flow read it whole. aw review build puts at most lowPerSection low-severity problems of one section into Word; the rest stay in the report. From the reviewers in lowInReportOnly no low-severity problem goes into Word at all: in the measured run nearly all of them were a matter of taste (adr/0008). auditParagraphs is how many paragraphs the citation reviewer reads in one batch.",
     "bookSectionWords": 4000,
     "bookOpeningWords": 200,
     "bookContextParagraphs": 10,

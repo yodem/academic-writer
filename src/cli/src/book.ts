@@ -14,7 +14,7 @@ import { addComments, fileRef, isRefusal, loadState, locate, markVerdicts, split
 import { around, bookAt, fail, hashOf, keepText, loadBook, look, moveStores, offered, sameText, saveBook, shown, toSaved, type Book, type BookAt, type Chapter, type Look, type Run } from './book-chapters.ts';
 import { checkSchema, type JsonSchema } from './library/jsonschema.ts';
 import { dataDir, projectDir } from './paths.ts';
-import { DISPLAY, LANGUAGE, SUBSTANCE, auditable, build, checkerApply, checkerInput, collect, dumpLines, finished, forChecker, gemini, hebrewShare, loadRound, newRun, parseAnswer, prepare, readText, readVerdicts, remove, retryOf, saveRound, sync, unavailable, waiting, writeJson, writeText, type Built, type Choice, type Collected, type Member, type RoundName } from './review-run.ts';
+import { DISPLAY, LANGUAGE, REPORT_ONLY, SUBSTANCE, auditable, build, checkerApply, checkerInput, collect, dumpLines, finished, forChecker, gemini, hebrewShare, loadRound, newRun, parseAnswer, prepare, readText, readVerdicts, remove, retryOf, saveRound, sync, unavailable, waiting, writeJson, writeText, type Built, type Choice, type Collected, type Member, type RoundName } from './review-run.ts';
 import { sectionsOf, type Paragraph } from './review.ts';
 
 const settings = thresholds.review;
@@ -610,7 +610,7 @@ function finalMessage(work: Work, run: Run, given: string): string {
   const { at } = work; const lines: string[] = [];
   if (run.stopped) lines.push(`The run stopped: ${run.stopped}. Everything finished so far is saved and is in Word.`);
   for (const [id, item] of Object.entries(run.built)) lines.push(`${id ? `${work.chapters.find((chapter) => chapter.id === id)?.title ?? id}: ` : ''}${item.inWord} comment(s) in ${item.word}. Report: ${shown(at.project, item.report)}`);
-  if (!Object.keys(run.built).length) lines.push('Nothing new to add to Word.');
+  lines.push(Object.keys(run.built).length ? REPORT_ONLY : 'Nothing new to add to Word.');
   const scores = Object.entries(run.scores).flatMap(([id, score]) => { const chapter = work.chapters.find((one) => one.id === id); return chapter ? [`- ${chapter.title}: ${score}`] : []; });
   if (scores.length) lines.push('Scorecard of each chapter:', ...scores);
   const missing = [...new Set(Object.values(run.built).flatMap((item) => item.notRun.map(({ reviewer, why }) => `- ${DISPLAY[reviewer] ?? reviewer}: ${why}`)))];
