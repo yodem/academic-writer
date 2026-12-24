@@ -7,7 +7,9 @@ A script, not a test file. PROJECT_FOLDER is the project of the run: the origina
 markdown), its review copies, and .academic-helper/reviews/<article>/events.jsonl. For every review folder:
 
 - rejecting every suggestion in the last review copy gives the text of the original, notes included;
-- every comment has an outcome, and at least one of them is the author's own, answered by revise;
+- every comment that is in the Word file has an outcome, and at least one of them is the author's own, answered
+  by revise. What was kept out of Word (doubted, small points in the report) needs none, and neither does a keep note;
+- every comment and reply that a person wrote in the last copy was read, and every reply got an answer;
 - each of the six reviewers finished, or is recorded as not run with a reason, in every chapter reviewed.
 
 It is for a run in which nobody accepted a suggestion. It reads Word files with code of its own, not with
@@ -117,6 +119,20 @@ def text_problems(original, last):
     return out, changes
 
 
+def person_comments(path, ours):
+    """(author, text) of every comment and reply in the file that nobody of `ours` signed."""
+    with zipfile.ZipFile(path) as word:
+        if "word/comments.xml" not in word.namelist():
+            return []
+        root = ElementTree.fromstring(word.read("word/comments.xml"))
+    return [(c.get(W + "author", ""), words("\n".join("".join((t.text or "") if t.tag == W + "t" else LETTERS.get(t.tag, "") for t in p.iter()) for p in c.iter(W + "p"))))
+            for c in root.iter(W + "comment") if c.get(W + "author", "") not in ours]
+
+
+def words(text):
+    return " ".join(unicodedata.normalize("NFC", text).split())
+
+
 # ---------------------------------------------------------------- the store
 
 def read_events(folder):
@@ -137,14 +153,18 @@ def state_of(events):
     for e in events:
         kind = e["type"]
         if kind == "added":
-            comments.setdefault(e["comment"]["id"], dict(e["comment"], answered=False, written=False, lost=False))
+            comments.setdefault(e["comment"]["id"], dict(e["comment"], answered=False, written=False, lost=False, asks=False,
+                                                                    word=e["comment"]["reviewer"] == "author"))
         elif kind == "responded":
             for outcome in e["outcomes"]:
                 if outcome["id"] in comments:
-                    comments[outcome["id"]].update(status=AFTER_OUTCOME[outcome["outcome"]], answered=True, written=False)
+                    comments[outcome["id"]].update(status=AFTER_OUTCOME[outcome["outcome"]], answered=True, written=False, asks=False)
         elif kind == "marked":
             files.append(e["file"])
             done = {i["id"] for i in e["written"] if i["revisionIds"]}
+            for item in e["written"]:
+                if item["wordId"] is not None and item["id"] in comments:
+                    comments[item["id"]]["word"] = True
             for i in done & set(comments):
                 comments[i]["written"] = True
                 if comments[i]["status"] == "open":
@@ -160,7 +180,9 @@ def state_of(events):
         elif e.get("comment") in comments:
             comment = comments[e["comment"]]
             if kind == "status":
-                comment["status"] = e["status"]
+                comment.update(status=e["status"], reason=e.get("reason"))
+            elif kind == "reply" and not e["reply"]["own"]:
+                comment["asks"] = True
             elif kind == "anchor":
                 comment["lost"] = e["anchor"] is None
     return comments, files, runs
@@ -169,7 +191,11 @@ def state_of(events):
 def comment_problems(comments):
     out = []
     for c in comments.values():
+        if not c["word"]:
+            continue
         name = "%s (%s)" % (c["id"], c["reviewer"])
+        if c["asks"] and c.get("reason") != "removed in Word":  # the author may take a thread away
+            out.append("a reply of the author under %s got no answer" % name)
         if c["status"] == "orphaned" or c["lost"]:
             out.append("%s lost its place in the text" % name)
         elif c["status"] == "open":
@@ -180,6 +206,21 @@ def comment_problems(comments):
     if not any(c["reviewer"] == "author" and c["answered"] for c in comments.values()):
         out.append("no comment of the author got an outcome from revise")
     return out
+
+
+def unread_problems(events, last):
+    """What a person wrote in the last copy and the store does not hold."""
+    ours, held = set(), set()
+    for e in events:
+        if e["type"] == "marked":
+            ours |= {i["author"] for i in e["written"]}
+        elif e["type"] == "added" and e["comment"]["reviewer"] == "author":
+            held |= {words(one["body"]) for one in [e["comment"]] + e["comment"].get("replies", [])}
+        elif e["type"] == "reply":
+            held.add(words(e["reply"]["body"]))
+        elif e["type"] == "edited":
+            held.add(words(e["body"]))
+    return ["what %s wrote in a comment in %s was never read" % (author or "somebody", last.name) for author, text in person_comments(last, ours) if text and text not in held]
 
 
 def reviewer_problems(runs):
@@ -219,7 +260,8 @@ def find_original(project, files):
 
 
 def check(project, folder):
-    comments, files, runs = state_of(read_events(folder))
+    events = read_events(folder)
+    comments, files, runs = state_of(events)
     copies = [f for f in files if f["round"] > 0]
     if not copies or not (project / copies[-1]["path"]).is_file():
         raise NotARun("%s: there is no review copy" % folder.name)
@@ -227,7 +269,7 @@ def check(project, folder):
     problems, changes = text_problems(find_original(project, files), last)
     if not changes and any(c["written"] and c["status"] == "suggested" for c in comments.values()):
         problems.append("%s holds no suggestion although the record says it does" % last.name)
-    return problems + comment_problems(comments) + reviewer_problems(runs), len(comments), changes
+    return problems + comment_problems(comments) + unread_problems(events, last) + reviewer_problems(runs), len(comments), changes
 
 
 def main(argv):

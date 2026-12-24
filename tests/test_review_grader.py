@@ -445,6 +445,36 @@ def test_what_went_wrong_at_the_end_fails(tmp_path, last, message):
     assert done.returncode == 1 and message in done.stdout
 
 
+def test_a_comment_that_was_kept_out_of_word_needs_no_outcome(tmp_path):
+    small = event(30, "added", comment=dict(comment("c-s", "flow", "x", "הבית", severity="low"), status="open"))
+    done = check(tmp_path, finished_run(tmp_path) + [small, event(31, "anchor", comment="c-s", anchor=None)])
+    assert done.returncode == 0, done.stdout
+
+
+def reply(n, cid, body):
+    return event(n, "reply", comment=cid, reply={"wordId": "9", "paraId": None, "author": "Dana", "date": "x", "body": body, "own": False})
+
+
+def test_a_reply_of_the_author_that_got_no_answer_fails(tmp_path):
+    events = finished_run(tmp_path)
+    late = [reply(30, "c-l", "ומה עם זה?"), event(31, "status", comment="c-l", status="resolved", reason="resolved in Word")]
+    done = check(tmp_path, events + late)
+    assert done.returncode == 1 and "a reply of the author under c-l (logic) got no answer" in done.stdout
+    answered = event(32, "responded", outcomes=[{"id": "c-l", "outcome": "answer", "reply": "x"}])
+    assert check(tmp_path, events + late + [answered]).returncode == 0
+
+
+def test_a_reply_in_the_last_copy_that_was_never_read_fails(tmp_path):
+    events = finished_run(tmp_path)
+    with zipfile.ZipFile(tmp_path / "article.review-2.docx", "a") as out:
+        out.writestr("word/comments.xml", "<w:comments %s>%s</w:comments>" % (NS, "".join(
+            '<w:comment w:id="%d" w:author="%s"><w:p>%s</w:p></w:comment>' % (n, author, run_xml(text)) for n, author, text in ((1, "x", "שלנו"), (2, "Dana", "ומה עם זה?")))))
+    done = check(tmp_path, events)
+    assert done.returncode == 1 and "what Dana wrote in a comment in article.review-2.docx was never read" in done.stdout
+    read = [reply(30, "c-l", "ומה  עם זה?"), event(31, "responded", outcomes=[{"id": "c-l", "outcome": "answer", "reply": "x"}])]
+    assert check(tmp_path, events + read).returncode == 0
+
+
 def test_a_record_of_suggestions_and_a_copy_without_any_fails(tmp_path):
     events = finished_run(tmp_path)
     shutil.copy(tmp_path / "article.docx", tmp_path / "article.review-2.docx")
