@@ -71,12 +71,12 @@ Before your first article, `/academic-writer:write` checks that your voice profi
 
 6. Gemini drafts each section in dependency order, in your style, with the introduction and conclusion last. Automatic checks reject any draft that cites a source not on your list, quotes text not in the verified evidence, or breaks your style rules or length limits.
 7. Claude checks every paragraph's citations. Failed paragraphs are rewritten; any that still fail after the allowed attempts are marked `[NEEDS REVIEW]` and named in the final report.
-8. A synthesis pass adds transitions between paragraphs. It never rewrites a paragraph and never changes a citation.
-9. You get a `.docx` with Word footnotes. Claude tells you where it is.
+8. A synthesis pass prepares transitions between paragraphs. It never changes a citation.
+9. You get a `.docx` with Word footnotes, and a review copy of it where those transitions, punctuation fixes and citation notes wait as suggestions and comments for you to accept or reject. Claude tells you where it is.
 
 **Then:**
 
-10. Open it in Word, add comments or tracked changes, save, and run `/academic-writer:write revise`. It groups your comments, asks you to confirm each group, updates the article and makes a new Word file.
+10. Open it in Word, add comments or tracked changes, save and close, and run `/academic-writer:write revise`. It gives every open comment one answer (a suggestion, a reply, a question or a reason why not), asks you to confirm, and makes a new Word file. For readers' comments first, run `/academic-writer:write review`.
 
 ---
 
@@ -85,11 +85,11 @@ Before your first article, `/academic-writer:write` checks that your voice profi
 | Command | When to use it |
 |---|---|
 | `/academic-writer:write` | Start another article. |
-| `/academic-writer:write revise` | Fold your Word comments back into the article. |
+| `/academic-writer:write revise` | Answer the comments in your Word file, with suggestions you accept or reject. |
 | `/academic-writer:write edit` | Larger revisions: several passages, tone, structure, evidence. |
 | `/academic-writer:write edit-section` | A quick fix to one section. |
 | `/academic-writer:write proofread` | A final typo, language and editorial pass before submission. |
-| `/academic-writer:write review` | A six-dimension scorecard of the finished article. |
+| `/academic-writer:write review` | Readers' comments in your Word file (argument first, then language) and a six-part scorecard. `--book` for a whole book. |
 | `/academic-writer:write research` | Check a claim or explore a topic in your sources. |
 | `/academic-writer:setup health` | Check that everything still works, with a fix for anything missing. |
 | `/academic-writer:setup help` | The short command list. |
@@ -102,5 +102,5 @@ To change your field or turn Trove or NotebookLM on or off, ask in plain words (
 
 1. **Citations come from your sources.** Drafts may quote only verified passages, code checks reject unknown sources and unverified quotes, and Claude audits every paragraph. Anything still unresolved is marked for you, never passed silently.
 2. **Your thesis is yours.** The plugin records it exactly as you wrote it and does not draft until you approve the outline.
-3. **Your original files are not overwritten.** Proofreading writes a separate corrected copy; revise makes a new Word file.
+3. **Your original files are not overwritten.** Proofreading writes a separate corrected copy; review and revise make a new Word file each time, and every change in it is a suggestion you can refuse. A comment cannot sit inside a footnote, and no comment does not prove the argument is sound.
 4. **You know what leaves your computer.** Conversation and the text Claude reads go to Anthropic; with Gemini on, drafted text and the source passages it uses go to Google. Details: the Privacy section of the [README](../README.md#privacy).

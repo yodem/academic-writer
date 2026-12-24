@@ -1,10 +1,10 @@
 ---
 name: write
-description: "One entry point for the article workflow, run one phase at a time. Use when the author wants to brainstorm a research question, write a new article from scratch, edit a drafted article or one section of it, fold Word comments and tracked changes back in, proofread a finished article, score it before submission, check a claim against their sources, prepare a talk, abstract or chapter proposal, make a podcast or audio episode from their sources, or see the progress of a running article, or when the author asks for help with an assignment, quiz or exam."
+description: "One entry point for the article workflow, run one phase at a time. Use when the author wants to brainstorm a research question, write a new article from scratch, edit a drafted article or one section of it, answer the Word comments and tracked changes, proofread a finished article, review or score an article or a whole book and leave comments in its Word file, check a claim against their sources, prepare a talk, abstract or chapter proposal, make a podcast or audio episode from their sources, or see the progress of a running article, or when the author asks for help with an assignment, quiz or exam."
 user-invocable: true
 argument-hint: "<phase> [args]"
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, Agent, Workflow, AskUserQuestion, mcp__notebooklm-mcp__notebook_create, mcp__notebooklm-mcp__source_add, mcp__notebooklm-mcp__studio_create, mcp__notebooklm-mcp__studio_status, mcp__notebooklm-mcp__download_artifact]
-metadata: {author: "Yotam Fromm", version: "0.3.0"}
+metadata: {author: "Yotam Fromm", version: "0.4.0"}
 ---
 
 # Academic Writer: the article workflow
@@ -19,9 +19,9 @@ This skill is a router. Pick one phase, read its file, and follow it. Load one p
 | `ideate` | Brainstorm: turn a vague topic into a sharp research question and save a research brief | `phases/ideate.md` |
 | `edit` | Revise a drafted article across several passages: tone, structure, argument order or evidence | `phases/edit.md` |
 | `edit-section` | Quick revision of one section or passage of an existing article | `phases/edit-section.md` |
-| `revise` | Read Word comments and tracked changes on a generated draft and update the article: `<file.docx> [--editor [original.docx]]` | `phases/revise.md` |
+| `revise` | Answer the comments and tracked changes in a Word file with suggestions and replies: `<file.docx> [--book <file or folder>] [--editor [original.docx]]` | `phases/revise.md` |
 | `proofread` | Proofread a finished article for typos, wrong words and grammar, with a corrected copy and a report | `phases/proofread.md` |
-| `review` | Score a completed article on six dimensions before submission | `phases/review.md` |
+| `review` | Readers' comments and suggestions in the Word file, and a six-part score: `<article> [--round substance\|language\|all] [--book <file or folder>]` | `phases/review.md` |
 | `research` | Check a claim or ask what the author's sources say, with verified quotations only | `phases/research.md` |
 | `present` | Turn a finished article into a talk outline, abstract with keywords, chapter proposal or study materials | `phases/present.md` |
 | `podcast` | Turn a topic or article into a cited, fact-checked audio episode from the author's Trove sources | `phases/podcast.md` |

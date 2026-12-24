@@ -37,6 +37,8 @@ researcher on a local machine; the plugin should never assume team workflows.
 | `src/mod/` | Claude Code mod (TSX) that draws the live activity pane; its logic is unit tested, the pane itself is checked by hand |
 | `src/scripts/courses/nightly.py` | `courses.py nightly status\|set --time HH:MM\|off\|run-now [--dry]`: the optional nightly launchd plist (cron line off macOS) and an on-demand run |
 | `src/scripts/home.py`, `home_migrate.py` | The home folder, `workspaces.json`, profile merge (`home.md` then workspace overrides) and the previewed, backed-up migration of the old registry |
+| `src/cli/src/{comments,review-run,review,revise,suggest,book}.ts` | The article's comment store and `aw review`, `book`, `revise`, `suggest` (see `docs/adr/0008-review-comments.md`) |
+| `src/scripts/docx_review.py` | Reads a Word file as paragraphs and writes suggestions, comments and replies into a new copy, never over a file |
 | `src/scripts/activity.py`, `src/schemas/activity-event.schema.json` | Reader and schema for `runs/<id>/activity.jsonl`, written by `aw` and the SubagentStop hook (no model call) |
 | `src/scripts/setup_checks.py` | One source for health, setup and the dashboard's Setup page (`--json`) |
 | `src/thresholds.json` | Single source of truth for all numeric quality gates |
@@ -54,10 +56,21 @@ researcher on a local machine; the plugin should never assume team workflows.
 |---|---|
 | `src/agents/architect.md` | Generates thesis options or structured article outline |
 | `src/agents/auditor.md` | Citation hard gate — verifies claims against sources.json |
+| `src/agents/logic-reviewer.md`, `flow-reviewer.md` | The argument, and order and transitions, of a whole article |
+| `src/agents/hebrew-reviewer.md`, `grammar-reviewer.md`, `proofread-reviewer.md` | Language, read in sections |
+| `src/agents/comment-checker.md` | Second reader that judges the reviewers' comments before they go into Word |
+| `src/agents/comment-responder.md` | Gives each open comment one outcome in `write revise` |
+| `src/agents/book-reader.md`, `book-reviewer.md` | Notes on each chapter, then the comparison of the chapters of a book |
 | `src/agents/podcast-auditor.md` | Splits each spoken line of a podcast script into clauses and checks every clause against its quoted passages |
 | `src/agents/podcast-claim-checker.md` | Opus re-check, clause by clause, of the negated and interpretive turns the podcast auditor flagged |
 | `src/agents/card-writer.md` | Reads a lesson's source pack and returns paragraph breaks, lecture topics, card ideas and cards as JSON |
 | `src/agents/card-auditor.md` | Checks each Anki card against its source paragraphs before it can be loaded |
+
+## Writing and review pipeline
+
+1. `write new`: architect and author agree the outline; `aw draft` writes under code gates; the auditor checks each unit (the hard gate).
+2. `aw synthesize` saves paragraph-level transition edits and leaves the drafts as they are. The skill creates the DOCX, and `aw suggest finish` writes those edits, punctuation fixes and citation notes as tracked suggestions and comments in a review copy.
+3. From then on the Word file is the article. `write review` adds comments, the author answers in Word, `write revise` writes the next copy. Every change is a suggestion with a reason; reviewers never write, code does.
 
 ## Conventions
 
@@ -76,9 +89,9 @@ Slash commands are auto-generated from skills with `user-invocable: true`. The `
 | Command | Skill | Purpose |
 |---|---|---|
 | `/academic-writer:write new` | write (phase `new`; bare `write` runs it) | Start a new article from scratch |
-| `/academic-writer:write edit` | write (phase `edit`) | Revise a drafted article |
+| `/academic-writer:write edit` | write (phase `edit`) | Revise a drafted article (with a Word file: as tracked suggestions) |
 | `/academic-writer:write edit-section` | write (phase `edit-section`) | Revise one section only |
-| `/academic-writer:write proofread` | write (phase `proofread`) | Run the `aw proofread` find, verify, memo, and apply pipeline |
+| `/academic-writer:write proofread` | write (phase `proofread`) | A Word file: the proofreader's suggestions and comments (`review --only proofread`). Markdown: the `aw proofread` find, verify, memo and apply pipeline, on a copy |
 | `/academic-writer:library ocr` | ocr | OCR a scanned PDF/image (or directory) into clean text, page by page: free readers when Surya and Tesseract agree, then Claude, then Gemini for pages Claude cannot read |
 | `/academic-writer:setup intro` | setup (phase `intro`) | Open the bundled HTML guide (`src/guide/index.html`) in the browser |
 | `/academic-writer:courses` | courses | Set up terms and course resources, validate them, sync LMS readings, and run the daily scan |
@@ -93,11 +106,11 @@ Slash commands are auto-generated from skills with `user-invocable: true`. The `
 | `/academic-writer:library ingest-book` | ingest-book | Upload a whole book (multi-volume, scanned, EPUB) with a navigable hinted table of contents |
 | `/academic-writer:library library-eval` | library-eval | Compare Trove and PageIndex on the author's own article: anonymised A/B pairs judged on a private page, then the unblinded report |
 | `/academic-writer:write ideate` | write (phase `ideate`) | Frame a research question |
-| `/academic-writer:write review` | write (phase `review`) | Score an article before submission |
+| `/academic-writer:write review` | write (phase `review`) | Reviewers leave comments and suggestions in the Word file, plus a scorecard; `--book` for a whole book |
 | `/academic-writer:setup health` | setup (phase `health`) | Check integration health |
 | `/academic-writer:setup help` | setup (phase `help`) | Short command list and first steps (list generated by `scripts/gen-guide.py`) |
 | `/academic-writer:setup voice` | setup (phase `voice`) | Manage the shared voice store: migrate, pick exemplars, derive writing moves, sync |
-| `/academic-writer:write revise` | write (phase `revise`) | Read Word comments and tracked changes; update the draft and feedback stores |
+| `/academic-writer:write revise` | write (phase `revise`) | Give every open comment an outcome in the next Word copy; `--book` for a book, `--editor` to learn an editor's conventions |
 | `/academic-writer:write podcast` | write (phase `podcast`) | Turn a topic or article into a cited, fact-checked audio episode from your Trove sources |
 | `/academic-writer:write watch` | write (phase `watch`) | Show what Academic Writer is doing right now: current step, progress and anything the checker rejected |
 

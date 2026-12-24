@@ -13,4 +13,4 @@ The four listed skills are `write`, `setup`, `library` and `courses`. No forward
 
 ## Routing eval
 
-`evals/skill-routing/prompts.json` holds 10 prompts, each with the router skill and phase it should select. Target: 9 of 10 select the expected skill. Run each prompt in a fresh headless session and compare the skill and phase file read (`scripts/skill_budget.py reads`).
+`evals/skill-routing/prompts.json` holds 14 prompts, each with the router skill and phase it should select. Target: 12 of 14 select the expected skill. Run each prompt in a fresh headless session and compare the skill and phase file read (`scripts/skill_budget.py reads`).

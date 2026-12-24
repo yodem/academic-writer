@@ -92,10 +92,13 @@ W3 Draft        aw draft (background) → .academic-helper/drafts/<unitId>.md
 W4 Audit        one auditor subagent per unit, in parallel; FAIL/PARTIAL →
                 aw draft --unit <id> --feedback-file …; after rewriteCycles.max
                 attempts the paragraph ships tagged [NEEDS REVIEW: …]
-W5 Synthesize   aw synthesize: paragraph-level transition edits only, citations untouched
+W5 Synthesize   aw synthesize: paragraph-level transition edits, saved; the drafts are not touched
 W6 Output       abstract and self-review (references/write-completion.md);
                 aw docx → .academic-helper/runs/<id>/article.json → scripts/generate-docx.py
-Handoff         author comments in Word → /academic-writer:write revise
+                aw suggest finish → <name>.review-1.docx: those edits and punctuation fixes as
+                suggestions, citation notes as comments
+Handoff         author comments in Word → /academic-writer:write revise (aw revise prepare|check|audit|build)
+Optional        /academic-writer:write review (aw review prepare|collect|checker|build), --book (aw book)
 ```
 
 The auditor is the only mandatory hard gate and always runs. Nothing replaces the auditor or the author's approval.

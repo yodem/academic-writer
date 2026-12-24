@@ -1,11 +1,12 @@
 ---
-last-reviewed: 2026-12-22
+last-reviewed: 2026-12-24
 covers:
   - src/skills
   - src/agents
   - src/cli/src
   - src/hooks/src/lifecycle
   - src/hooks/hooks.json
+  - src/scripts/docx_review.py
   - src/scripts/courses
   - src/scripts/anki
   - src/scripts/pageindex
@@ -22,9 +23,13 @@ Draft by Claude, 2026-11-24, from the tree, CLAUDE.md and CHANGELOG. Plugin vers
 - Skills (`src/skills/`): four user-facing routers, `write`, `setup`, `library`, `courses`, each with phase files
   under `phases/`. A phase is a command: `/academic-writer:write edit`. See adr/0002.
 - Agents (`src/agents/`): `architect` (thesis options, outline), `auditor` (citation hard gate against
-  `sources.json`), and `card-writer` and `card-auditor` (Anki cards of one lesson).
-- `aw` CLI (`src/cli/src/`, TypeScript, bundled by esbuild): `draft`, `synthesize`, `evidence`, `proofread`, `revise`,
-  `ocr`, `docx`, `voice`, `library/` (Trove default, optional PageIndex, retrieval ledger, blind eval).
+  `sources.json`); the readers of an article, `logic-reviewer`, `flow-reviewer`, `hebrew-reviewer`,
+  `grammar-reviewer`, `proofread-reviewer`, with `comment-checker` (second reader) and `comment-responder` (revise);
+  `book-reader` and `book-reviewer` (whole books); `card-writer` and `card-auditor` (Anki cards of one lesson); and
+  the two podcast checkers. Reviewers only read; code writes the Word file. See adr/0008.
+- `aw` CLI (`src/cli/src/`, TypeScript, bundled by esbuild): `draft`, `synthesize`, `evidence`, `proofread`, `review`,
+  `book`, `comments`, `revise`, `suggest`, `edit`, `ocr`, `docx`, `voice`, `library/` (Trove default, optional
+  PageIndex, retrieval ledger, blind eval).
 - Hooks (`src/hooks/src/lifecycle/`, registry `src/hooks/hooks.json`): session env, subagent start/stop (activity
   events), gate enforcement, voice pull, stop notice. Every hook skips silently without `.academic-helper/profile.md`.
 - Python scripts (`src/scripts/`): DOCX generation and diff, citation guard, voice scoring, `gate.py`, `home.py`,
@@ -45,14 +50,24 @@ Draft by Claude, 2026-11-24, from the tree, CLAUDE.md and CHANGELOG. Plugin vers
    quote gate, citation floor, argument graph).
 3. The auditor gets one batch per unit and checks citations against `sources.json` and external sources; a failed
    unit is redrafted with feedback (max `rewriteCycles`), else marked `[NEEDS REVIEW]`.
-4. `aw synthesize` applies transition edits; the skill builds the DOCX; the researcher comments in Word and
-   `write revise` reads the comments and tracked changes back.
+4. `aw synthesize` saves transition edits without touching the drafts; the skill builds the DOCX and `aw suggest
+   finish` writes those edits, the punctuation fixes and the citation notes into a review copy as suggestions and
+   comments.
+5. `write review` (`aw review`, or `aw book` for a whole book) adds reviewers' comments; the researcher answers them
+   in Word; `write revise` (`aw revise`) gives each open comment one outcome in the next copy.
 Sources come from Trove (default) or a PageIndex library per project (`.academic-helper/library.json`).
 
 ## State and storage
 - Per project: `.academic-helper/` (profile.md overrides, runs, activity.jsonl, library.json).
 - Home folder chosen at setup: `home.md`, `workspaces.json`, term registry. Plugin data: `${CLAUDE_PLUGIN_DATA}`
   (keys, caches, voice store, PageIndex venv).
+
+## Review comments
+- One store per article in `.academic-helper/reviews/<article>-<hash>/`: `events.jsonl`, the files of the round, a
+  report. `comments.ts` owns it and finds each comment again after the text changes.
+- `docx_review.py` reads a Word file as numbered paragraphs, writes suggestions, comments, replies and resolved
+  marks into a new copy, and reads back what the author did. No file is written over.
+- Limits: no comment inside a footnote (it sits on the note's mark); a paragraph move is proposed, not made.
 
 ## Constraints
 - No global pollution outside the exceptions above; safe in any project.
