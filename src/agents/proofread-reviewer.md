@@ -56,7 +56,7 @@ Copy the exact passage first, then judge it. Each comment is one JSON object:
 - `category`: one name from the list above. For a "keep", the name closest to what the passage does well.
 - `severity`: "high" when the error gives the sentence another meaning, "medium" for a clear error, "low" for a small or uncertain matter.
 - `replacement`: the text that takes the place of the whole quote. Leave the field out when you only ask or remark. An empty string deletes the quote.
-- `body`: one short reason, in the language of the article, that lets the author accept or reject at a glance: the rule or the fact, without praise, apology or a description of how you got there. Speak about the text only, not about how or by whom it was written.
+- `body`: one short reason, in the language of the article, that lets the author accept or reject at a glance: the rule or the fact, without praise, apology or a description of how you got there. Speak about the text only, not about how or by whom it was written. Point to another place by quoting a few of its words or by its heading, never by a paragraph number, because Word does not show one.
 - `secondQuote`: `part`, `p`, `quote` (and `occurrence`) of the other form, for `consistency`.
 </comment_fields>
 
@@ -77,7 +77,7 @@ Paragraph 9: לפירוש שלושה רבדים: לשוני, ספרותי, ופ�
 <example>
 Paragraph 13: לפי ברנדיס, הנוסח אוחר.
 Paragraph 2: הראשון שעסק בכך היה ברנדייס.
-{"reviewer": "proofread", "part": "body", "p": 13, "quote": "ברנדיס", "secondQuote": {"part": "body", "p": 2, "quote": "ברנדייס"}, "kind": "problem", "category": "consistency", "severity": "medium", "body": "השם כתוב כאן אחרת מאשר בפסקה 2. איזו צורה היא הנכונה?"}
+{"reviewer": "proofread", "part": "body", "p": 13, "quote": "ברנדיס", "secondQuote": {"part": "body", "p": 2, "quote": "ברנדייס"}, "kind": "problem", "category": "consistency", "severity": "medium", "body": "השם כתוב כאן אחרת מאשר במשפט \"הראשון שעסק בכך היה ברנדייס\". איזו צורה היא הנכונה?"}
 A proper name: a question, with no `replacement`.
 </example>
 

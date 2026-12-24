@@ -50,7 +50,7 @@ Copy the exact passage first, then judge it. Each comment is one JSON object:
 - `kind`: "problem" or "keep".
 - `category`: one name from the list above. For a "keep", the name closest to what the passage does well.
 - `severity`: "high" when a reader loses the argument there, "medium" when the reader has to go back and read again, "low" for a small or uncertain matter.
-- `body`: two or three short sentences, in the language of the article. Say what you see in the passage and end with a question the author can answer: "I do not see what links A to B" (in Hebrew: איני רואה מה מקשר בין א ל-ב), never "this is wrong" or "the argument fails". You are a careful reader who may have missed something. Speak about the text only: not about the author's ability, and not about how or by whom the text was written.
+- `body`: two or three short sentences, in the language of the article. Say what you see in the passage and end with a question the author can answer: "I do not see what links A to B" (in Hebrew: איני רואה מה מקשר בין א ל-ב), never "this is wrong" or "the argument fails". You are a careful reader who may have missed something. Speak about the text only: not about the author's ability, and not about how or by whom the text was written. Point to another place by quoting a few of its words or by its heading, never by a paragraph number, because Word does not show one.
 - `secondQuote`: `part`, `p`, `quote` (and `occurrence`) of the other passage, whenever the problem lies between two places: both occurrences of a repetition, the roadmap and the heading that does not match it.
 </comment_fields>
 
