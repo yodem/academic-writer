@@ -52,10 +52,11 @@ export function pipelineFor(step: string): Pipeline {
   if (step.startsWith('proofread.')) return 'proofread';
   if (step === 'voice.moves') return 'voiceMoves';
   if (step === 'revise.classify') return 'revise';
+  if (step.startsWith('review.')) return 'review';
   return 'write';
 }
-/** proofread and write add up over every command of a run id; the one-call budgets reuse fixed run ids, so they count one command only. */
-const CUMULATIVE: Pipeline[] = ['proofread', 'write'];
+/** proofread, write and review (all its reviewers together) add up over every command of a run id; the one-call budgets reuse fixed run ids, so they count one command only. */
+const CUMULATIVE: Pipeline[] = ['proofread', 'write', 'review'];
 
 const historyPrices = thresholds.historyPrices as unknown as Record<string, Omit<Price, 'from'> | string>;
 /** The date whose prices old rows are counted at: they were written before the 2027 rise. */

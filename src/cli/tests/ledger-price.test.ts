@@ -277,3 +277,9 @@ test('releasing a lock that is gone is no error and does not hide the result', (
   const warned = mock.method(process.stderr, 'write', () => { rmSync(join(dir, 'charges.lock'), { recursive: true, force: true }); return true; });
   try { assert.throws(() => new Budget('lock-gone', budgetFor('write')).reserve(4, 'write.draft'), /CAP_REACHED/); } finally { warned.mock.restore(); }
 });
+
+test('review adds up over its reviewers and commands of one run id, up to 1.50 dollars', () => {
+  new Budget('reviewers', budgetFor('review')).reserve(1, 'review.logic');
+  assert.throws(() => new Budget('reviewers', budgetFor('review')).reserve(0.51, 'review.check'), /CAP_REACHED.*budget\.review\.maxUsd = \$1\.5/);
+  new Budget('reviewers', budgetFor('review')).reserve(0.5, 'review.hebrew');
+});
