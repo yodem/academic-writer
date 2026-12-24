@@ -5552,10 +5552,10 @@ var require_ponyfill_es2018 = __commonJS({
         const readable = pair === null || pair === void 0 ? void 0 : pair.readable;
         assertRequiredField(readable, "readable", "ReadableWritablePair");
         assertReadableStream(readable, `${context} has member 'readable' that`);
-        const writable = pair === null || pair === void 0 ? void 0 : pair.writable;
-        assertRequiredField(writable, "writable", "ReadableWritablePair");
-        assertWritableStream(writable, `${context} has member 'writable' that`);
-        return { readable, writable };
+        const writable2 = pair === null || pair === void 0 ? void 0 : pair.writable;
+        assertRequiredField(writable2, "writable", "ReadableWritablePair");
+        assertWritableStream(writable2, `${context} has member 'writable' that`);
+        return { readable, writable: writable2 };
       }
       class ReadableStream2 {
         constructor(rawUnderlyingSource = {}, rawStrategy = {}) {
@@ -6219,10 +6219,10 @@ var require_ponyfill_es2018 = __commonJS({
         if (stream._backpressure) {
           const backpressureChangePromise = stream._backpressureChangePromise;
           return transformPromiseWith(backpressureChangePromise, () => {
-            const writable = stream._writable;
-            const state = writable._state;
+            const writable2 = stream._writable;
+            const state = writable2._state;
             if (state === "erroring") {
-              throw writable._storedError;
+              throw writable2._storedError;
             }
             return TransformStreamDefaultControllerPerformTransform(controller, chunk);
           });
@@ -6292,7 +6292,7 @@ var require_ponyfill_es2018 = __commonJS({
         if (controller._finishPromise !== void 0) {
           return controller._finishPromise;
         }
-        const writable = stream._writable;
+        const writable2 = stream._writable;
         controller._finishPromise = newPromise((resolve23, reject) => {
           controller._finishPromise_resolve = resolve23;
           controller._finishPromise_reject = reject;
@@ -6300,16 +6300,16 @@ var require_ponyfill_es2018 = __commonJS({
         const cancelPromise = controller._cancelAlgorithm(reason);
         TransformStreamDefaultControllerClearAlgorithms(controller);
         uponPromise(cancelPromise, () => {
-          if (writable._state === "errored") {
-            defaultControllerFinishPromiseReject(controller, writable._storedError);
+          if (writable2._state === "errored") {
+            defaultControllerFinishPromiseReject(controller, writable2._storedError);
           } else {
-            WritableStreamDefaultControllerErrorIfNeeded(writable._writableStreamController, reason);
+            WritableStreamDefaultControllerErrorIfNeeded(writable2._writableStreamController, reason);
             TransformStreamUnblockWrite(stream);
             defaultControllerFinishPromiseResolve(controller);
           }
           return null;
         }, (r2) => {
-          WritableStreamDefaultControllerErrorIfNeeded(writable._writableStreamController, r2);
+          WritableStreamDefaultControllerErrorIfNeeded(writable2._writableStreamController, r2);
           TransformStreamUnblockWrite(stream);
           defaultControllerFinishPromiseReject(controller, r2);
           return null;
@@ -23088,12 +23088,12 @@ function parsePageSpec(spec) {
   return [...out].sort((a, b) => a - b);
 }
 function formatPageRanges(pages) {
-  const sorted = [...new Set(pages)].sort((a, b) => a - b);
+  const sorted2 = [...new Set(pages)].sort((a, b) => a - b);
   const parts = [];
-  for (let index = 0; index < sorted.length; ) {
+  for (let index = 0; index < sorted2.length; ) {
     let end2 = index;
-    while (end2 + 1 < sorted.length && sorted[end2 + 1] === sorted[end2] + 1) end2 += 1;
-    parts.push(end2 === index ? String(sorted[index]) : `${sorted[index]}-${sorted[end2]}`);
+    while (end2 + 1 < sorted2.length && sorted2[end2 + 1] === sorted2[end2] + 1) end2 += 1;
+    parts.push(end2 === index ? String(sorted2[index]) : `${sorted2[index]}-${sorted2[end2]}`);
     index = end2 + 1;
   }
   return parts.join(",");
@@ -47011,16 +47011,16 @@ async function chooseTier(options, pinned) {
   }
   const usable = options.python ? found.filter((info) => info.command === options.python) : found;
   const structure = choosePython(usable, install.minPython, pinned.tiers.structure.locked_with_python);
-  const core = choosePython(usable, install.minPythonCore, pinned.tiers.core.locked_with_python);
+  const core2 = choosePython(usable, install.minPythonCore, pinned.tiers.core.locked_with_python);
   const notes = [];
   if (options.tier === "structure") {
     if (!structure) throw new LibraryError("config", `ERROR library install: the full helper (for books with no table of contents) needs Python ${install.minPython} or newer, and none was found. Install a newer Python (python.org or Homebrew) and run this again, or install the basic helper with --tier core.`);
     return { tier: "structure", requested: "structure", python: structure.python, exact: structure.exact, notes };
   }
   if (options.tier === "core" || !structure) {
-    if (!core) throw new LibraryError("config", `ERROR library install: no Python ${install.minPythonCore} or newer was found on this computer. Install Python from python.org (or Homebrew) and run this again.`);
+    if (!core2) throw new LibraryError("config", `ERROR library install: no Python ${install.minPythonCore} or newer was found on this computer. Install Python from python.org (or Homebrew) and run this again.`);
     if (options.tier === void 0) notes.push(`No Python ${install.minPython} or newer was found, so only the basic helper is installed: it indexes books that have a table of contents. A book without one needs a newer Python (run the install again afterwards) or a computer that has it.`);
-    return { tier: "core", requested: options.tier ?? null, python: core.python, exact: core.exact, notes };
+    return { tier: "core", requested: options.tier ?? null, python: core2.python, exact: core2.exact, notes };
   }
   return { tier: "structure", requested: null, python: structure.python, exact: structure.exact, notes };
 }
@@ -49391,9 +49391,37 @@ var review_comment_schema_default = {
           type: "string",
           pattern: "^[0-9a-f]{64}$",
           description: "Filled in by the store: textHash of the paragraph of this place."
+        },
+        was: {
+          $ref: "#/$defs/words"
         }
       },
       description: "A second passage. A reviewer gives part, p, quote and, when needed, occurrence and file."
+    },
+    words: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: [
+          "quote",
+          "prefix",
+          "suffix"
+        ],
+        properties: {
+          quote: {
+            type: "string",
+            minLength: 1
+          },
+          prefix: {
+            type: "string"
+          },
+          suffix: {
+            type: "string"
+          }
+        }
+      },
+      description: "Filled in by the store: the words the place stood on before they were changed, the latest first, with what surrounded them. When a suggestion that changed them is rejected, the place is found again by these."
     },
     edit: {
       type: "object",
@@ -49602,7 +49630,7 @@ var review_comment_schema_default = {
         },
         quote: {
           type: "string",
-          description: "Exact text of the paragraph. Empty only for an author's comment that marks no text."
+          description: "Exact text of the paragraph. Empty for an author's comment that marks no text, and for a comment whose words are no longer in the text: `was` then holds them."
         },
         prefix: {
           type: "string",
@@ -49624,6 +49652,9 @@ var review_comment_schema_default = {
         replacement: {
           type: "string",
           description: "The text that takes the place of the whole quote. An empty string deletes the quote."
+        },
+        was: {
+          $ref: "#/$defs/words"
         },
         secondQuote: {
           $ref: "#/$defs/place"
@@ -49846,7 +49877,7 @@ var review_comment_schema_default = {
         },
         quote: {
           type: "string",
-          description: "Exact text of the paragraph. Empty only for an author's comment that marks no text."
+          description: "Exact text of the paragraph. Empty for an author's comment that marks no text, and for a comment whose words are no longer in the text: `was` then holds them."
         },
         prefix: {
           type: "string",
@@ -49869,6 +49900,9 @@ var review_comment_schema_default = {
         secondQuote: {
           $ref: "#/$defs/place",
           description: "Where the second passage sits now."
+        },
+        was: {
+          $ref: "#/$defs/words"
         }
       }
     },
@@ -50145,7 +50179,7 @@ var review_comment_schema_default = {
               ]
             }
           },
-          description: "Where the comment sits in changed text; null means that it, or its second passage, was not found, so it is orphaned."
+          description: "Where the comment sits in changed text; null means that it, or its second passage, was not found. Only an open comment that is not in Word is then orphaned: one in Word stands where its thread is, and a doubted one keeps its status."
         },
         {
           type: "object",
@@ -52195,6 +52229,13 @@ function partsOf(store2, round, member, article) {
 function startReview(store2, asked) {
   return settleWord(store2, asked.take, "review") ?? prepare(store2, asked);
 }
+function recordNotRun(store2, state, notRun) {
+  for (const { reviewer, why } of notRun) {
+    const name = stateName(reviewer);
+    const last = [...state.reviewers.values()].find((run) => run.reviewer === name && run.chapter === store2.chapter);
+    if (last?.state !== "finished" && last?.reason !== why) markReviewer(store2, { reviewer: name, ...ofChapter(store2), state: "failed", reason: why });
+  }
+}
 function prepare(store2, asked) {
   const folder = roundFolder(store2);
   const before = loadRound(store2);
@@ -52208,13 +52249,14 @@ function prepare(store2, asked) {
   const shown3 = relative2(store2.project, word.path).replace(/\\/gu, "/");
   const warnings = [...word.warning ? [word.warning] : [], ...read.warnings ?? [], ...strayCopies(store2)];
   const plan2 = { run: "", round: choice.round, why: choice.why, word: shown3, created: word.created, agents: [], gemini: [], notRun: choice.notRun, checks: 0, more: "", ...warnings.length ? { warnings } : {} };
+  recordNotRun(store2, state, choice.notRun);
   if (!choice.members.length) return plan2;
   remove(folder);
   const run = book ? book.run : asked.geminiOnly && before?.geminiOnly && Object.entries(before.reviewers).some(([member]) => !finished2(state, member)) ? before.run : newRun();
   plan2.run = run;
   const dump = join17(folder, "article.jsonl");
   writeText(dump, dumpLines(paragraphs2));
-  const carried = (ids, keep = () => true) => (ids ?? []).filter((id) => {
+  const carried2 = (ids, keep = () => true) => (ids ?? []).filter((id) => {
     const c = state.comments.get(id);
     return c !== void 0 && keep(c);
   });
@@ -52228,9 +52270,9 @@ function prepare(store2, asked) {
     dump,
     reviewers: {},
     notRun: choice.notRun,
-    unchecked: carried(before?.unchecked, (c) => c.status === "open"),
-    gemini: carried(before?.gemini),
-    checks: carried(before?.checks),
+    unchecked: carried2(before?.unchecked, (c) => c.status === "open"),
+    gemini: carried2(before?.gemini),
+    checks: carried2(before?.checks),
     refused: {},
     chat: [],
     ...before?.rejectedBefore?.length ? { rejectedBefore: before.rejectedBefore } : {}
@@ -52510,7 +52552,7 @@ function selectForWord(state, paragraphs2, unchecked) {
   const where = (c) => section.get(keyOf2(c.part, c.p ?? -1)) ?? -1;
   const used = /* @__PURE__ */ new Map();
   for (const c of state.comments.values()) if (c.reviewer !== "author" && c.wordId !== void 0 && low(c)) used.set(where(c), (used.get(where(c)) ?? 0) + 1);
-  const fresh = [...state.comments.values()].filter((c) => c.reviewer !== "author" && c.wordId === void 0 && !c.revisionIds?.length && c.status === "open" && c.p !== null && c.quote).sort((a, b) => a.part === b.part ? (a.p ?? 0) - (b.p ?? 0) : a.part === "body" ? -1 : b.part === "body" ? 1 : a.part.localeCompare(b.part));
+  const fresh = [...state.comments.values()].filter((c) => c.reviewer !== "author" && c.wordId === void 0 && !c.revisionIds?.length && c.status === "open").sort((a, b) => a.part === b.part ? (a.p ?? 0) - (b.p ?? 0) : a.part === "body" ? -1 : b.part === "body" ? 1 : a.part.localeCompare(b.part));
   const take = [];
   const held = [];
   const notJudged = [];
@@ -52519,11 +52561,12 @@ function selectForWord(state, paragraphs2, unchecked) {
       notJudged.push(c);
       continue;
     }
+    if (low(c) && reportOnly(c.reviewer)) {
+      held.push(c);
+      continue;
+    }
+    if (!writable(c)) continue;
     if (low(c)) {
-      if (reportOnly(c.reviewer)) {
-        held.push(c);
-        continue;
-      }
       const count3 = used.get(where(c)) ?? 0;
       if (count3 >= thresholds_default.review.lowPerSection) {
         held.push(c);
@@ -52549,18 +52592,20 @@ function applyInput(take, round) {
     resolved: []
   };
 }
-function countsBy(state, held, notJudged, skipped, round) {
+var BUCKETS = ["inWord", "doubted", "held", "unchecked", "rejectedBefore", "moved", "skipped"];
+function sorted(state, held, notJudged, round) {
+  const ids = (list) => new Set(list?.map((c) => c.id));
+  const [small, waits, rejected] = [ids(held), ids(notJudged), ids(round.rejectedBefore)];
+  const bucketOf = (c) => c.wordId !== void 0 || c.revisionIds?.length ? "inWord" : c.status === "doubted" ? "doubted" : small.has(c.id) && c.status === "open" ? "held" : c.status === "open" && waits.has(c.id) && wordsStand(c) ? "unchecked" : rejected.has(c.id) ? "rejectedBefore" : c.status === "orphaned" || !wordsStand(c) ? "moved" : "skipped";
+  const out = Object.fromEntries(BUCKETS.map((name) => [name, []]));
+  for (const c of state.comments.values()) if (c.reviewer !== "author") out[bucketOf(c)].push(c);
+  return out;
+}
+function countsBy(where, round) {
   const counts = {};
-  const of = (name) => counts[name] ??= { inWord: 0, doubted: 0, held: 0, unchecked: 0, skipped: 0, refused: 0 };
+  const of = (name) => counts[name] ??= { ...Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0])), refused: 0 };
   for (const member of Object.keys(round.reviewers)) if (member !== "scorecard") of(member);
-  for (const c of state.comments.values()) {
-    if (c.reviewer === "author") continue;
-    if (c.wordId !== void 0) of(c.reviewer).inWord += 1;
-    else if (c.status === "doubted") of(c.reviewer).doubted += 1;
-  }
-  for (const c of held) of(c.reviewer).held += 1;
-  for (const c of notJudged) of(c.reviewer).unchecked += 1;
-  for (const item of skipped) of(state.comments.get(item.id)?.reviewer ?? "editor").skipped += 1;
+  for (const bucket of BUCKETS) for (const c of where[bucket]) of(c.reviewer)[bucket] += 1;
   for (const [name, n] of Object.entries(round.refused)) of(name).refused += n;
   return counts;
 }
@@ -52571,34 +52616,35 @@ function didNotRun(state, round, chapter) {
   });
   return failed;
 }
-function report2(store2, round, counts, state, held, notJudged, skipped, missing) {
+function report2(store2, round, counts, state, where, skipped, missing) {
   const file = join17(store2.folder, "report.md");
-  const line = (c) => `- ${DISPLAY[c.reviewer] ?? c.reviewer}, ${c.part === "body" ? `paragraph ${(c.p ?? 0) + 1}` : c.part}, "${c.quote}": ${c.body}${c.replacement === void 0 ? "" : ` (suggested: "${c.replacement}")`}`;
+  const line = (c) => `- ${DISPLAY[c.reviewer] ?? c.reviewer}, ${c.part !== "body" ? c.part : c.p === null ? "no paragraph" : `paragraph ${c.p + 1}`}, "${wordsOf(c)}": ${c.body}${c.replacement === void 0 ? "" : ` (suggested: "${c.replacement}")`}`;
   const block2 = (title, rows) => rows.length ? `
 ## ${title}
 
 ${rows.join("\n")}
 ` : "";
-  const all = [...state.comments.values()];
+  const told = new Set(skipped.map((item) => item.id));
   writeText(file, `# Review report
 
 Word file: ${round.word}
-` + block2("Comments per reviewer", Object.entries(counts).map(([name, n]) => `- ${DISPLAY[name] ?? name}: ${n.inWord} in Word, ${n.doubted} doubted, ${n.held} low left here, ${n.unchecked} not checked, ${n.skipped} not written, ${n.refused} refused`)) + block2("Did not run", missing.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`)) + block2("Doubted by the second reader (not in Word)", all.filter((c) => c.status === "doubted").map((c) => `${line(c)}
-  Why doubted: ${c.reason ?? ""}`)) + block2(`Small points (not in Word): all of those from the ${thresholds_default.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(" and ")} reviewers, and from the others those beyond the limit for a section`, held.map(line)) + block2("Not checked yet by the second reader (not in Word)", notJudged.map(line)) + block2("Rejected before: you already said no to this change (not in Word)", (round.rejectedBefore ?? []).map(line)) + block2("Could not be written into Word", skipped.map((item) => {
+` + block2("Comments per reviewer", Object.entries(counts).map(([name, n]) => `- ${DISPLAY[name] ?? name}: ${n.inWord} in Word, ${n.doubted} doubted, ${n.held} low left here, ${n.unchecked} not checked, ${n.rejectedBefore} rejected before, ${n.moved} whose words changed, ${n.skipped} not written${n.refused ? `; besides these, ${n.refused} that quoted no place in the text and were not kept` : ""}`)) + block2("Did not run", missing.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`)) + block2("Doubted by the second reader (not in Word)", where.doubted.map((c) => `${line(c)}
+  Why doubted: ${c.reason ?? ""}`)) + block2(`Small points (not in Word): all of those from the ${thresholds_default.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(" and ")} reviewers, and from the others those beyond the limit for a section`, where.held.map(line)) + block2("Not checked yet by the second reader (not in Word)", where.unchecked.map(line)) + block2("Rejected before: you already said no to this change (not in Word)", (round.rejectedBefore ?? []).map(line)) + block2("Could not be written into Word", [...skipped.map((item) => {
     const c = state.comments.get(item.id);
     return `- ${item.what} (${item.reason}${item.detail ? `: ${item.detail}` : ""})${c ? `
   ${line(c).slice(2)}` : ""}`;
-  })) + block2("Comments whose words are no longer in the text", all.filter((c) => c.status === "orphaned").map(line)) + block2("Notes that quote no passage", round.chat.map((text4) => `- ${text4}`)));
+  }), ...where.skipped.filter((c) => !told.has(c.id)).map(line)]) + block2("Comments whose words are no longer in the text, or were changed by another suggestion (not in Word)", where.moved.map(line)) + block2("Notes that quote no passage", round.chat.map((text4) => `- ${text4}`)));
   return file;
 }
 var REPORT_ONLY = `Small points from the ${thresholds_default.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(" and ")} reviewers are listed in the report only, not in the Word file.`;
-function summary(word, wrote, counts, missing, reportFile) {
+function summary(word, wrote, counts, missing, reportFile, asText) {
   const lines = ["Comments per reviewer:"];
   for (const [name, n] of Object.entries(counts)) {
-    const extra = [[n.doubted, "doubted by the second reader"], [n.held, "small ones left in the report"], [n.unchecked, "not checked yet"], [n.skipped, "could not be written"]].filter(([count3]) => count3).map(([count3, what]) => `${count3} ${what}`);
+    const extra = [[n.doubted, "doubted by the second reader"], [n.held, "small ones left in the report"], [n.unchecked, "not checked yet"], [n.rejectedBefore, "you already said no to"], [n.moved, "whose words are gone or changed, in the report"], [n.skipped, "could not be written"]].filter(([count3]) => count3).map(([count3, what]) => `${count3} ${what}`);
     lines.push(`- ${DISPLAY[name] ?? name}: ${n.inWord} in the Word file${extra.length ? ` (${extra.join(", ")})` : ""}`);
   }
   if (Object.entries(counts).some(([name, n]) => n.held > 0 && reportOnly(name))) lines.push(REPORT_ONLY);
+  if (asText) lines.push(`Suggestions that could not be written as a tracked change: ${asText}. Their wording is in the comment.`);
   if (missing.length) lines.push("Did not run:", ...missing.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`), "Run the same command again to run only what did not finish.");
   lines.push(
     `Word file: ${word}${wrote ? "" : " (nothing new to add, so no new file was written)"}`,
@@ -52651,7 +52697,7 @@ function build(store2, parts = [store2]) {
     const { result, out, record: record2 } = applyNext(store2, word, file, "review");
     skipped = result.skipped;
     if (result.wrote) {
-      record2((from) => markApplied(store2, result, textsOf(dumpArticle(out)), from));
+      record2((from) => markApplied(store2, result, textsOf(dumpArticle(out)), from, textsOf(paragraphs2)));
       current = out;
       wrote = true;
     }
@@ -52659,14 +52705,17 @@ function build(store2, parts = [store2]) {
   const earlier2 = readEvents2(store2.folder).events.flatMap((event2) => event2.type === "marked" ? event2.skipped : []);
   const all = [...new Map([...earlier2, ...skipped].map((item) => [JSON.stringify(item), item])).values()];
   const after = loadState(store2);
-  const counts = countsBy(after, held, notJudged, all, round);
+  const where = sorted(after, held, notJudged, round);
+  const counts = countsBy(where, round);
+  const inWord2 = new Set(where.inWord.map((c) => c.id));
+  const asText = new Set(all.filter((item) => item.what === "suggestion" && inWord2.has(item.id) && !after.comments.get(item.id)?.revisionIds?.length).map((item) => item.id)).size;
   const missing = [...rounds.flatMap((one, i2) => didNotRun(after, one, parts[i2].chapter)), ...round.notRun];
   const shown3 = relative2(store2.project, current).replace(/\\/gu, "/");
-  const reportFile = report2(store2, { ...round, word: shown3 }, counts, after, held, notJudged, all, missing);
+  const reportFile = report2(store2, { ...round, word: shown3 }, counts, after, where, all, missing);
   rounds.forEach((one, i2) => saveRound(parts[i2], { ...one, word: shown3, ...again.length ? { rejectedBefore: round.rejectedBefore ?? [] } : {} }));
   emit(round.run, flowOf(round), "step_end", { step: "word" }, store2.project);
   if (!round.book) emit(round.run, "review", "run_end", { exit: "OK" }, store2.project);
-  return { wrote, word: shown3, counts, skipped: all.length, notRun: missing, report: reportFile, message: [...moved, summary(shown3, wrote, counts, missing, reportFile)].join("\n") };
+  return { wrote, word: shown3, counts, skipped: all.length, notRun: missing, report: reportFile, message: [...moved, summary(shown3, wrote, counts, missing, reportFile, asText)].join("\n") };
 }
 var RUN_COMMANDS = ["prepare", "collect", "gemini", "checker", "build"];
 var USAGE2 = `expected aw review <command> --article <file.docx or file.md>, one of:
@@ -52812,7 +52861,9 @@ function finishOne(store2, path2) {
       return;
     }
     const untouched = fileRef(store2, out).sha256 === file.sha256;
-    recordRevision(store2, note.round?.outcomes ?? [], void 0, result, untouched ? textsOf(dumpArticle(out)) : void 0, { from: note.from, file });
+    const source = resolve13(store2.project, note.from.path);
+    const was = untouched && existsSync12(source) && fileRef(store2, source).sha256 === note.from.sha256 ? textsOf(dumpArticle(source)) : void 0;
+    recordRevision(store2, note.round?.outcomes ?? [], void 0, result, untouched ? textsOf(dumpArticle(out)) : void 0, { from: note.from, file, ...was ? { was } : {} });
   }
   if (note.round) writeJson(lastFile(store2), { ...note.round, word: file.path });
   drop(path2);
@@ -52955,14 +53006,87 @@ function reanchor(was, dump, expected) {
   const tier = tiers.find((list) => list.length > 0);
   return tier?.length === 1 ? tier[0].anchor : null;
 }
-function reanchorComment(comment, texts, expected) {
-  const anchor = reanchor(comment, texts.own, expected);
-  const second = comment.secondQuote;
-  if (!anchor || !second) return anchor;
+var wordsBefore = (old, quote2, around2) => {
+  const other = old.quote !== quote2 || around2 !== void 0 && (old.prefix !== around2.prefix || old.suffix !== around2.suffix);
+  const was = [...old.quote && other ? [{ quote: old.quote, prefix: old.prefix, suffix: old.suffix }] : [], ...old.was ?? []];
+  return was.length ? { was } : {};
+};
+function findWords(old, part, dump, expected) {
+  const was = old.was ?? [];
+  for (const [i2, words] of [old, ...was].entries()) {
+    const found = words.quote ? reanchor({ part, ...words }, dump, expected) : null;
+    if (found) return { ...found, ...was.length > i2 ? { was: was.slice(i2) } : {} };
+  }
+  return null;
+}
+var secondWords = (second) => ({ quote: second.quote, prefix: second.prefix ?? "", suffix: second.suffix ?? "", ...second.was ? { was: second.was } : {} });
+function secondNow(second, texts) {
   const dump = second.file === void 0 ? texts.own : texts.others.get(second.file);
-  if (!dump) return { ...anchor, secondQuote: second };
-  const moved = reanchor({ part: second.part, quote: second.quote, prefix: second.prefix ?? "", suffix: second.suffix ?? "" }, dump, second.p);
-  return moved && { ...anchor, secondQuote: { ...moved, ...second.file === void 0 ? {} : { file: second.file } } };
+  if (!dump) return second;
+  const moved = findWords(secondWords(second), second.part, dump, second.p);
+  return moved && { ...moved, ...second.file === void 0 ? {} : { file: second.file } };
+}
+var spanIn = (dump, at) => {
+  const located = at.p === null || !at.quote ? void 0 : locate2(dump, { ...at, p: at.p });
+  return located && !isRefusal(located) ? located.found : void 0;
+};
+function placeInWord(comment, texts, word) {
+  const found = findWords(comment, comment.part, texts.own, word?.p ?? comment.p ?? Infinity);
+  if (!word) return found ?? withoutWords(comment, texts.own, null);
+  const mine = found?.p === word.p && found.part === word.part ? found : null;
+  if (!word.quote) return mine ?? withoutWords(comment, texts.own, word.p);
+  const [a, b] = [mine && spanIn(texts.own, mine), spanIn(texts.own, word)];
+  if (mine && a && b && a.start < b.end && b.start < a.end && a.end - a.start >= b.end - b.start) return mine;
+  return { ...word, ...wordsBefore(comment, word.quote) };
+}
+function withoutWords(comment, dump, p) {
+  const { part, prefix, suffix } = comment;
+  const rows = [...dump.values()].filter((row2) => row2.part === part);
+  const only = (holds) => {
+    const fit = rows.filter((row2) => holds(row2.text));
+    return fit.length === 1 ? fit[0] : void 0;
+  };
+  const around2 = (text4) => [prefix, suffix].some((side) => side.trim() !== "" && text4.includes(side));
+  const old = comment.p === null ? void 0 : dump.get(placeKey(part, comment.p));
+  const row = p !== null ? dump.get(placeKey(part, p)) : (prefix + suffix).trim() === "" ? void 0 : only((text4) => text4.includes(prefix + suffix)) ?? (old && around2(old.text) ? old : only(around2));
+  return { part, p: p ?? row?.p ?? null, quote: "", prefix, suffix, occurrence: 1, textHash: row ? hashText(row.text) : "", ...wordsBefore(comment, "") };
+}
+function core(span) {
+  const [was, now] = [span.quote, span.replacement].map((text4) => text4.split(/(\s+)/u));
+  let head = 0;
+  let tail = 0;
+  while (head < Math.min(was.length, now.length) && was[head] === now[head]) head += 1;
+  while (tail < Math.min(was.length, now.length) - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
+  const size = (words) => words.join("").length;
+  return { start: span.start + size(was.slice(0, head)), end: span.end - size(was.slice(was.length - tail)), replacement: now.slice(head, now.length - tail).join("") };
+}
+function carried(at, { before, edits }, now) {
+  const key = placeKey(at.part, at.p);
+  const after = now.own.get(key);
+  const here = edits.filter((edit) => placeKey(edit.part, edit.p) === key);
+  const old = locate2(before.own, at);
+  if (!after || !here.length || isRefusal(old) || proposedParagraphs(here, before)[0]?.text !== after.text) return void 0;
+  const changes = [...new Map(spansOf("", here, before).map(core).map((change) => [JSON.stringify(change), change])).values()];
+  let { start, end: end2 } = old.found;
+  for (const change of changes) if (change.start < old.found.end && old.found.start < change.end) {
+    start = Math.min(start, change.start);
+    end2 = Math.max(end2, change.end);
+  }
+  const moved = (place) => changes.reduce((sum3, change) => change.end <= place ? sum3 + change.replacement.length - (change.end - change.start) : sum3, place);
+  const [from, to] = [moved(start), moved(end2)];
+  const quote2 = after.text.slice(from, to);
+  return anchorAt({ paragraph: after, found: { start: from, end: to, quote: quote2, occurrence: hitsOf(after.text, quote2).indexOf(from) + 1 || 1 } });
+}
+function carriedComment(comment, rewritten, texts) {
+  const { secondQuote: second } = comment;
+  const first = comment.p === null || !comment.quote ? void 0 : carried({ ...comment, p: comment.p }, rewritten, texts);
+  const other = second && second.file === void 0 ? carried(second, rewritten, texts) : void 0;
+  if (!first && !other) return void 0;
+  const place = first ? first.quote ? { ...first, ...wordsBefore(comment, first.quote, first) } : withoutWords(comment, texts.own, first.p) : findWords(comment, comment.part, texts.own, comment.p ?? Infinity);
+  if (!place) return void 0;
+  if (!second) return place;
+  const rest = other && (other.quote ? other : { ...other, prefix: "", suffix: "", quote: texts.own.get(placeKey(other.part, other.p)).text });
+  return { ...place, secondQuote: rest?.quote ? { ...rest, ...wordsBefore(secondWords(second), rest.quote, secondWords(rest)) } : secondNow(second, texts) ?? second };
 }
 var INVISIBLE_ALL = new RegExp(INVISIBLE2.source, "g");
 var bare = (text4) => text4.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "");
@@ -53113,11 +53237,12 @@ function computeState(events) {
         } else if (comment.reviewer === "author") comment.body = event2.body;
         else comment.wordBody = event2.body;
       } else if (event2.anchor === null) {
-        if (comment.status !== "orphaned") {
+        if (comment.status === "open" && comment.wordId === void 0) {
           beforeOrphan.set(comment.id, comment.status);
           comment.status = "orphaned";
         }
       } else {
+        delete comment.was;
         Object.assign(comment, event2.anchor);
         if (comment.status === "orphaned") comment.status = beforeOrphan.get(comment.id) ?? "open";
       }
@@ -53128,6 +53253,13 @@ function computeState(events) {
 function pending2(state) {
   return [...state.comments.values()].filter((c) => c.status === "open" && (c.kind === "problem" || c.replies.some((reply) => !reply.own)));
 }
+var unansweredReply = (c) => c.status === "open" && c.replies.length > 0 && !c.replies[c.replies.length - 1].own;
+var THREAD_GONE = "the text under this comment was deleted before it was answered";
+var REWRITTEN = "its words were changed after it was marked resolved";
+var threadGone = (c) => c?.reason === THREAD_GONE;
+var wordsOf = (c) => c.quote || (c.was?.[0]?.quote ?? "");
+var wordsStand = (c) => c.p !== null && c.quote !== "" && !(c.replacement !== void 0 && c.was?.some((words) => words.quote !== c.quote));
+var writable = (c) => c.wordId === void 0 && c.status === "open" && wordsStand(c);
 var splitName = (file) => {
   const bare2 = basename12(file).normalize("NFC").replace(/\.(docx|md|markdown)$/i, "");
   const review = /^(.+)\.review-(\d+)$/.exec(bare2);
@@ -53447,15 +53579,24 @@ function fileRef(store2, path2) {
   return { path: relativeTo(store2.project, full), sha256: sha256(readFileSync13(full)), round: splitName(full).round };
 }
 var sameFile = (a, b) => a !== null && a.path === b.path && a.sha256 === b.sha256;
-var sameAnchor = (comment, anchor) => ["part", "p", "quote", "prefix", "suffix", "occurrence", "textHash"].every((key) => comment[key] === anchor[key]) && ["part", "p", "occurrence", "textHash"].every((key) => comment.secondQuote?.[key] === anchor.secondQuote?.[key]);
-function anchorEvents(state, texts, inWord3 = /* @__PURE__ */ new Map()) {
+var sameAnchor = (comment, anchor) => ["part", "p", "quote", "prefix", "suffix", "occurrence", "textHash"].every((key) => comment[key] === anchor[key]) && ["part", "p", "quote", "occurrence", "textHash"].every((key) => comment.secondQuote?.[key] === anchor.secondQuote?.[key]);
+function anchorEvents(state, texts, { inWord: inWord2, rewritten } = {}) {
   const events = [];
   for (const comment of state.comments.values()) {
-    if (comment.reviewer === "author" || comment.p === null || !["open", "answered", "needs-author", "doubted", "orphaned"].includes(comment.status)) continue;
-    const place = inWord3.get(comment.id);
-    const anchor = reanchorComment(comment, texts, place?.p ?? comment.p) ?? (place?.quote && place.textHash ? { ...place, ...comment.secondQuote ? { secondQuote: comment.secondQuote } : {} } : null);
+    if (!["open", "answered", "needs-author", "doubted", "orphaned"].includes(comment.status)) continue;
+    const inThread = comment.wordId !== void 0;
+    const second = comment.secondQuote;
+    let anchor = rewritten && carriedComment(comment, rewritten, texts);
     if (!anchor) {
-      if (comment.status !== "orphaned" && !comment.revisionIds?.length) events.push({ type: "anchor", comment: comment.id, anchor: null });
+      if (!wordsOf(comment) && !inWord2?.has(comment.id)) continue;
+      const first = inThread ? placeInWord(comment, texts, inWord2?.get(comment.id)) : findWords(comment, comment.part, texts.own, comment.p ?? Infinity);
+      const other = second && secondNow(second, texts);
+      if (first && (other !== null || inThread)) anchor = { ...first, ...second ? { secondQuote: other ?? second } : {} };
+      else anchor = comment.quote || comment.status === "orphaned" ? null : void 0;
+    }
+    if (anchor === void 0) continue;
+    if (anchor === null) {
+      if (comment.status === "open") events.push({ type: "anchor", comment: comment.id, anchor: null });
     } else if (comment.status === "orphaned" || !sameAnchor(comment, anchor)) events.push({ type: "anchor", comment: comment.id, anchor });
   }
   return events;
@@ -53486,6 +53627,11 @@ function refuseUnknown(state, applied) {
   const unknown = [...applied.written, ...applied.skipped].map((item) => item.id).filter((id) => !state.comments.has(id));
   if (unknown.length) throw fail2(`the result names comments that are not in this review: ${[...new Set(unknown)].join(", ")}`);
 }
+function rewrittenBy(state, applied, before, outcomes = []) {
+  if (!before) return {};
+  const edits = applied.written.filter((item) => item.revisionIds.length).flatMap(({ id }) => outcomes.find((outcome) => outcome.id === id)?.edits ?? (state.comments.has(id) ? ownEdit(state.comments.get(id)) : []));
+  return { rewritten: { before, edits } };
+}
 function recordRevision(store2, outcomes, before, applied, now, made = {}) {
   const file = applied.wrote ? made.file ?? writtenFile(store2, applied) : null;
   return update(store2, ({ state, after }) => {
@@ -53496,7 +53642,7 @@ function recordRevision(store2, outcomes, before, applied, now, made = {}) {
     const events = recorded.length ? [{ type: "responded", outcomes: recorded }] : [];
     if (file) {
       events.push({ type: "marked", file, written: applied.written, skipped: applied.skipped });
-      if (now) events.push(...anchorEvents(after(events), now));
+      if (now) events.push(...anchorEvents(after(events), now, rewrittenBy(state, applied, before ?? made.was, recorded)));
     }
     return { events, result: { file, orphaned: orphanedBy(events) } };
   });
@@ -53513,14 +53659,14 @@ function returnTo(store2, path2) {
     return { events: [{ type: "returned", to: events[until].id, file }], result: true };
   });
 }
-function markApplied(store2, applied, texts, from) {
+function markApplied(store2, applied, texts, from, was) {
   const file = writtenFile(store2, applied);
   return update(store2, ({ state, events: past, after }) => {
     stillFrom(state, from);
     refuseUnknown(state, applied);
     const before = past.some((event2) => event2.type === "marked" && sameFile(event2.file, file));
     const events = before ? [] : [{ type: "marked", file, written: applied.written, skipped: applied.skipped }];
-    if (texts && !before) events.push(...anchorEvents(after(events), texts));
+    if (texts && !before) events.push(...anchorEvents(after(events), texts, rewrittenBy(state, applied, was)));
     return { events, result: { file, written: applied.written.length, skipped: applied.skipped.length, orphaned: orphanedBy(events) } };
   });
 }
@@ -53628,11 +53774,11 @@ function importRead(store2, read, texts, path2) {
       if (states.some((now, i2) => now !== edits[i2].state)) events.push({ type: "decided", comment: item.id, states: states.map((now) => now ?? null) });
       return [item.id, overall(states.filter((_, i2) => !edits[i2].earlier))];
     }));
-    const inWord3 = /* @__PURE__ */ new Map();
+    const inWord2 = /* @__PURE__ */ new Map();
     const matched = /* @__PURE__ */ new Set();
     for (const thread of read.threads) {
       const free = all.filter((c) => c.reviewer === "author" && !matched.has(c.id));
-      const known = (thread.id ? state.comments.get(thread.id) : void 0) ?? free.find((c) => thread.paraId !== null && c.paraId === thread.paraId) ?? free.find((c) => c.author === thread.author && (c.date ?? null) === thread.date && plain(c.body) === plain(thread.body) && c.quote === thread.quote);
+      const known = (thread.id ? state.comments.get(thread.id) : void 0) ?? free.find((c) => thread.paraId !== null && c.paraId === thread.paraId) ?? free.find((c) => c.author === thread.author && (c.date ?? null) === thread.date && plain(c.body) === plain(thread.body) && [c, ...c.was ?? []].some((words) => words.quote === thread.quote));
       const at = thread.p === null || !thread.quote ? void 0 : locate2(texts.own, { part: thread.part, p: thread.p, quote: thread.quote, occurrence: thread.occurrence ?? 1 });
       const text4 = thread.p === null ? void 0 : texts.own.get(placeKey(thread.part, thread.p))?.text;
       const anchor = at && !isRefusal(at) ? anchorAt(at) : { part: thread.part, p: thread.p, quote: thread.quote, prefix: "", suffix: "", occurrence: thread.occurrence ?? 1, textHash: text4 === void 0 ? "" : hashText(text4) };
@@ -53663,8 +53809,9 @@ function importRead(store2, read, texts, path2) {
         continue;
       }
       matched.add(known.id);
-      if (thread.p !== null && thread.part === known.part) inWord3.set(known.id, anchor);
-      if (known.reviewer === "author" && !sameAnchor(known, anchor)) events.push({ type: "anchor", comment: known.id, anchor });
+      if (thread.p !== null && thread.part === known.part) inWord2.set(known.id, anchor);
+      const own = known.reviewer === "author" ? placeInWord(known, texts, inWord2.get(known.id)) : void 0;
+      if (own && (wordsOf(known) || thread.p !== null) && !sameAnchor(known, own)) events.push({ type: "anchor", comment: known.id, anchor: own });
       const fresh = written.filter((reply) => !hasReply(known, reply));
       let rewritten = false;
       const compareText = (one, body, reply) => {
@@ -53685,24 +53832,34 @@ function importRead(store2, read, texts, path2) {
       const decision = decisions.get(known.id);
       const verdict = state.decided.has(known.id) ? void 0 : decided(known, decision);
       if (thread.resolvedUnknown && known.wordResolved) events.push({ type: "unlinked", comment: known.id });
-      if (!thread.resolved && (fresh.length || rewritten || known.wordResolved && !thread.resolvedUnknown)) {
+      if (fresh.length || rewritten && (!thread.resolved || known.wordResolved) || !thread.resolved && known.wordResolved && !thread.resolvedUnknown) {
         if (verdict) events.push({ type: "status", comment: known.id, ...verdict });
-        setStatus(known.id, { status: "open", ...fresh.length || rewritten ? {} : { reason: "opened again in Word" } });
+        setStatus(known.id, { status: "open", ...fresh.length ? {} : !rewritten ? { reason: "opened again in Word" } : thread.resolved ? { reason: REWRITTEN } : {} });
       } else if (verdict) setStatus(known.id, verdict);
-      else if (thread.resolved && (UNDECIDED.includes(known.status) || known.status === "suggested" && decision === void 0)) setStatus(known.id, { status: "resolved", reason: "resolved in Word" });
+      else if (threadGone(known)) setStatus(known.id, { status: "open" });
+      else if (thread.resolved && !unansweredReply(known) && known.reason !== REWRITTEN && (UNDECIDED.includes(known.status) || known.status === "suggested" && decision === void 0)) setStatus(known.id, { status: "resolved", reason: "resolved in Word" });
     }
     for (const comment of all) {
       if (matched.has(comment.id)) continue;
+      const sharing = comment.paraId ? all.find((c) => matched.has(c.id) && c.paraId === comment.paraId) : void 0;
+      const place = sharing && inWord2.get(sharing.id);
+      if (place && place.part === comment.part) inWord2.set(comment.id, place);
       const verdict = state.decided.has(comment.id) ? void 0 : decided(comment, decisions.get(comment.id));
       if (verdict) setStatus(comment.id, verdict);
-      else if (read.missing.includes(comment.id) && UNDECIDED.includes(comment.status)) setStatus(comment.id, { status: "resolved", reason: "removed in Word" });
+      else if (read.missing.includes(comment.id) && UNDECIDED.includes(comment.status)) {
+        const asks = unansweredReply(comment) || comment.status === "open" && comment.reviewer === "author" && !comment.replies.length;
+        const still = findWords(comment, comment.part, texts.own, comment.p ?? Infinity);
+        const stands = still !== null && (still.p === comment.p || (still.prefix + still.suffix).trim() !== "");
+        if (!asks || !wordsOf(comment) || stands) setStatus(comment.id, { status: "resolved", reason: "removed in Word" });
+        else if (!threadGone(comment)) setStatus(comment.id, { status: "open", reason: THREAD_GONE });
+      }
     }
     for (const item of read.suggestions) {
       const known = state.rejected.filter((old) => old.comment === item.id);
       const edits = (state.written.get(item.id) ?? []).filter((edit, i2) => (item.edits?.[i2] ?? item.state) === "rejected" && !known.some((old) => old.quote === edit.quote && old.replacement === edit.replacement && old.p === edit.p && old.occurrence === edit.occurrence));
       if (edits.length) events.push({ type: "rejected", comment: item.id, edits: edits.map(({ part, p, quote: quote2, occurrence, replacement, prefix, suffix }) => ({ part, p, quote: quote2, occurrence, replacement, prefix, suffix })) });
     }
-    events.push(...anchorEvents(after(events), texts, inWord3));
+    events.push(...anchorEvents(after(events), texts, { inWord: inWord2 }));
     return { events, result: { added, replies, changed, orphaned: orphanedBy(events) } };
   });
 }
@@ -54279,9 +54436,6 @@ function wordFile(store2, take) {
   if (!existsSync15(word)) throw fail4(`${shown2(store2, article)} has no Word file yet. Run /academic-writer:write review first, or name the Word file that holds your comments.`);
   return word;
 }
-function inWord2(comment, read) {
-  return read.threads.some((thread) => thread.id === comment.id || thread.paraId !== null && thread.paraId === comment.paraId || comment.reviewer === "author" && thread.wordId === comment.wordId);
-}
 function forResponder(c) {
   return {
     id: c.id,
@@ -54294,6 +54448,7 @@ function forResponder(c) {
     p: c.p,
     quote: c.quote,
     occurrence: c.occurrence,
+    ...!c.quote && wordsOf(c) ? { lostQuote: wordsOf(c), note: "The words in lostQuote are no longer in the text. p is the paragraph they stood in, when that is still known." } : {},
     body: c.body,
     ...c.replacement === void 0 ? {} : { replacement: c.replacement },
     ...c.secondQuote ? { secondQuote: { part: c.secondQuote.part, p: c.secondQuote.p, quote: c.secondQuote.quote, ...c.secondQuote.file ? { file: c.secondQuote.file } : {} } } : {},
@@ -54372,7 +54527,7 @@ function prepareRevision(store2, options = {}) {
   const run = options.run ?? `revise-${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/gu, "").replace("T", "-").slice(0, 15)}-${randomBytes4(2).toString("hex")}`;
   startRunOnce(run, "revise", store2.project);
   emit(run, "revise", "step_start", { step: "read" }, store2.project);
-  const open4 = pending2(state).filter((c) => inWord2(c, read));
+  const open4 = pending2(state).filter((c) => c.wordId !== void 0);
   const asked = open4.filter((c) => c.rounds < thresholds_default.review.reviseRounds);
   const atLimit2 = open4.filter((c) => c.rounds >= thresholds_default.review.reviseRounds);
   const dump = join21(folder, "article.jsonl");
@@ -54412,7 +54567,7 @@ function prepareRevision(store2, options = {}) {
   const decided2 = [...state.decided].filter((id) => !before.decided.has(id)).map((id) => decisionOf(state, id));
   const count3 = (name) => decided2.filter((item) => item === name).length;
   const words = [
-    ...asked.filter(said).flatMap((c) => [...c.reviewer === "author" ? [{ what: "comment", quote: c.quote, text: c.body }] : [], ...c.replies.filter((reply) => !reply.own).map((reply) => ({ what: "reply", quote: c.quote, text: reply.body }))]),
+    ...asked.filter(said).flatMap((c) => [...c.reviewer === "author" ? [{ what: "comment", quote: wordsOf(c), text: c.body }] : [], ...c.replies.filter((reply) => !reply.own).map((reply) => ({ what: "reply", quote: wordsOf(c), text: reply.body }))]),
     ...state.rejected.slice(before.rejected.length).map((edit) => ({ what: "rejection", quote: edit.quote, suggested: edit.replacement }))
   ];
   const wordsFile = join21(folder, "author-said.json");
@@ -54558,7 +54713,7 @@ function ready(store2, revision) {
     return {
       id: outcome.id,
       from: c?.reviewer === "author" ? c.author || "you" : DISPLAY[c?.reviewer ?? ""] ?? c?.reviewer,
-      about: c?.quote ?? "",
+      about: c ? wordsOf(c) : "",
       comment: c?.body ?? "",
       ...outcome.edits ? { changes: outcome.edits.map(({ quote: quote2, replacement }) => ({ from: quote2, to: replacement })) } : {},
       reply: outcome.reply,
@@ -54616,6 +54771,7 @@ function auditAnswer(store2, options = {}) {
 }
 var AUTHOR = "Revision (Claude)";
 function applyInput2(outcomes, state) {
+  const here = outcomes.filter(({ id }) => !threadGone(state.comments.get(id)));
   const thread = (id) => {
     const c = state.comments.get(id);
     return { id, wordId: c?.wordId, ...c?.paraId ? { paraId: c.paraId } : {} };
@@ -54624,9 +54780,9 @@ function applyInput2(outcomes, state) {
     v: 1,
     comments: [],
     suggestions: outcomes.flatMap(({ id, edits }) => (edits ?? []).map(({ part, p, quote: quote2, occurrence, replacement }) => ({ id, author: AUTHOR, part, p, quote: quote2, occurrence, replacement }))),
-    replies: outcomes.map(({ id, reply }) => ({ ...thread(id), author: AUTHOR, body: reply })),
+    replies: here.map(({ id, reply }) => ({ ...thread(id), author: AUTHOR, body: reply })),
     // a comment that got a suggestion is solved; one that was only answered stays open for the author
-    resolved: outcomes.filter((outcome) => outcome.outcome === "suggest").map(({ id }) => ({ ...thread(id), resolved: true }))
+    resolved: here.filter((outcome) => outcome.outcome === "suggest").map(({ id }) => ({ ...thread(id), resolved: true }))
   };
 }
 function writeWord(store2, revision, word, outcomes, state) {
@@ -54644,7 +54800,7 @@ function byHand(outcome, hebrew) {
   const changes = (outcome.edits ?? []).map(({ quote: quote2, replacement }) => hebrew ? `\u05D1\u05DE\u05E7\u05D5\u05DD "${quote2}": "${replacement}"` : `instead of "${quote2}": "${replacement}"`).join("; ");
   return question(outcome.id, `${hebrew ? "\u05D0\u05EA \u05D4\u05E9\u05D9\u05E0\u05D5\u05D9 \u05D4\u05D6\u05D4 \u05D0\u05D9 \u05D0\u05E4\u05E9\u05E8 \u05DC\u05E8\u05E9\u05D5\u05DD \u05D1\u05E7\u05D5\u05D1\u05E5 \u05DB\u05D4\u05E6\u05E2\u05D4, \u05D5\u05D0\u05E4\u05E9\u05E8 \u05DC\u05D4\u05DB\u05E0\u05D9\u05E1 \u05D0\u05D5\u05EA\u05D5 \u05D1\u05D9\u05D3" : "This change cannot be written into the file as a suggestion; it can be made by hand"}: ${changes}. ${outcome.reply}`);
 }
-var about = (c) => c?.quote ? `"${c.quote}"` : "the article as a whole";
+var about = (c) => !c || !wordsOf(c) ? "the article as a whole" : `"${wordsOf(c)}"${c.quote ? "" : " (no longer in the text)"}`;
 function summary2(store2, revision, chosen, word, skipped, wrote) {
   const { comments } = loadState(store2);
   const of = (name) => chosen.filter((outcome) => outcome.outcome === name);
@@ -54725,11 +54881,12 @@ function buildRevision(store2, options = {}) {
   }
   const outcomes = chosen;
   const { result } = next;
+  const gone = outcomes.filter(({ id }) => threadGone(state.comments.get(id))).map(({ id }) => ({ id, what: "reply", reason: "no-parent-comment" }));
   emit(revision.run, "revise", "step_start", { step: "update-draft" }, store2.project);
   const now = result.wrote && result.out ? shown2(store2, result.out) : revision.word;
   const message = next.record((from) => {
     recordRevision(store2, outcomes, textsOf(paragraphs2), result, result.wrote && result.out ? textsOf(dumpArticle(result.out)) : void 0, { from });
-    const text4 = summary2(store2, revision, outcomes, now, result.skipped, result.wrote);
+    const text4 = summary2(store2, revision, outcomes, now, [...result.skipped, ...gone], result.wrote);
     revision.done = { word: now, counts: counts(outcomes), message: text4 };
     save(store2, revision);
     return text4;
@@ -55354,7 +55511,7 @@ ${HEBREW.test(comment.quote) ? "\u05D4\u05E6\u05E2\u05D4" : "Suggestion"}: "${re
   const ids = /* @__PURE__ */ new Set([...first.added, ...first.unchanged, ...second.added, ...second.unchanged]);
   const take = [...ids].flatMap((id) => {
     const c = state.comments.get(id);
-    return c && c.wordId === void 0 && c.status === "open" && c.p !== null ? [c] : [];
+    return c && writable(c) ? [c] : [];
   });
   const shown3 = (path2) => slashed(relative6(store2.project, path2));
   if (!take.length) return { word: shown3(open4.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed, ...warnings.length ? { warnings } : {} };
@@ -55378,7 +55535,7 @@ ${HEBREW.test(comment.quote) ? "\u05D4\u05E6\u05E2\u05D4" : "Suggestion"}: "${re
     missed.push({ what: c?.quote ?? item.id, why: `${item.what} not written: ${item.reason}`, ...c?.replacement === void 0 ? {} : { wanted: c.replacement } });
   }
   if (!result.wrote) return { word: shown3(open4.word), wrote: false, suggestions: 0, comments: 0, notApplied: missed, ...warnings.length ? { warnings } : {} };
-  record2((from) => markApplied(store2, result, textsOf(dumpArticle(out)), from));
+  record2((from) => markApplied(store2, result, textsOf(dumpArticle(out)), from, texts));
   return { word: shown3(out), wrote: true, suggestions: result.written.filter((item) => item.revisionIds.length).length, comments: result.written.length, notApplied: missed, ...warnings.length ? { warnings } : {} };
 }
 var runFolder = runFolderOf;
@@ -55704,7 +55861,7 @@ function compare(store2, options) {
   const hebrew = HEBREW.test(old.join(" "));
   const taken = /* @__PURE__ */ new Set();
   const rows = bodyOf(open4);
-  const inWord3 = old.map((_, i2) => {
+  const inWord2 = old.map((_, i2) => {
     const row = map.rows[i2];
     const at = rows.find((item) => item.p === row.p && item.text === row.text) ?? paragraphWith(rows, row.text, taken);
     if (at) taken.add(at.p);
@@ -55716,7 +55873,7 @@ function compare(store2, options) {
     now.forEach((text4, j) => {
       const found = old.findIndex((before, k) => k >= i2 && same(before) === same(text4));
       if (found >= 0) {
-        if (inWord3[found]) landed.set(j, inWord3[found]);
+        if (inWord2[found]) landed.set(j, inWord2[found]);
         i2 = found + 1;
       }
     });
@@ -55727,12 +55884,12 @@ function compare(store2, options) {
       batch.missed.push({ what: region.a.map((i2) => firstWords(old[i2])).join(" / ") || "a new paragraph", why, wanted: wanted2 });
     };
     const wanted = region.b.map((j) => now[j]).join("\n\n");
-    if (region.a.some((i2) => !inWord3[i2])) {
+    if (region.a.some((i2) => !inWord2[i2])) {
       lost("the passage changed in the Word file since its text was taken", wanted);
       continue;
     }
     if (region.a.length !== region.b.length && region.b.length) {
-      const anchor = region.a.length ? inWord3[region.a[0]] : inWord3.filter((_, i2) => same(old[i2]) === same(now[region.b[0] - 1] ?? ""))[0] ?? inWord3.find(Boolean);
+      const anchor = region.a.length ? inWord2[region.a[0]] : inWord2.filter((_, i2) => same(old[i2]) === same(now[region.b[0] - 1] ?? ""))[0] ?? inWord2.find(Boolean);
       if (anchor) remark(batch, anchor, firstWords(anchor.text), { ...note, body: `${note.body}
 ${hebrew ? "\u05E0\u05D5\u05E1\u05D7 \u05DE\u05D5\u05E6\u05E2 (\u05E9\u05D9\u05E0\u05D5\u05D9 \u05D1\u05D7\u05DC\u05D5\u05E7\u05D4 \u05DC\u05E4\u05E1\u05E7\u05D0\u05D5\u05EA)" : "Proposed wording (the paragraphs change)"}:
 ${unmarked(wanted)}` });
@@ -55740,7 +55897,7 @@ ${unmarked(wanted)}` });
       continue;
     }
     region.a.forEach((i2, at) => {
-      const paragraph = inWord3[i2];
+      const paragraph = inWord2[i2];
       const j = region.b[at];
       const text4 = j === void 0 ? "" : now[j];
       if (j !== void 0) landed.set(j, paragraph);
@@ -59441,11 +59598,11 @@ function sum(values) {
 }
 function median(values) {
   if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  const low = sorted[middle - 1];
-  const high = sorted[middle];
-  return sorted.length % 2 === 1 ? high : (low + high) / 2;
+  const sorted2 = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted2.length / 2);
+  const low = sorted2[middle - 1];
+  const high = sorted2[middle];
+  return sorted2.length % 2 === 1 ? high : (low + high) / 2;
 }
 function wilson95(successes, n) {
   if (n <= 0) return null;
@@ -59948,8 +60105,8 @@ function rate2(part, whole4) {
 }
 function percentile(values, p) {
   if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.max(0, Math.ceil(p / 100 * sorted.length) - 1)];
+  const sorted2 = [...values].sort((a, b) => a - b);
+  return sorted2[Math.max(0, Math.ceil(p / 100 * sorted2.length) - 1)];
 }
 var latency = (values) => ({ p50: percentile(values, 50), p90: percentile(values, 90) });
 var sum2 = (values) => values.reduce((total, value) => total + value, 0);

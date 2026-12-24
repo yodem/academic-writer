@@ -202,9 +202,37 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "description": "Filled in by the store: textHash of the paragraph of this place."
+        },
+        "was": {
+          "$ref": "#/$defs/words"
         }
       },
       "description": "A second passage. A reviewer gives part, p, quote and, when needed, occurrence and file."
+    },
+    "words": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "quote",
+          "prefix",
+          "suffix"
+        ],
+        "properties": {
+          "quote": {
+            "type": "string",
+            "minLength": 1
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "suffix": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Filled in by the store: the words the place stood on before they were changed, the latest first, with what surrounded them. When a suggestion that changed them is rejected, the place is found again by these."
     },
     "edit": {
       "type": "object",
@@ -413,7 +441,7 @@
         },
         "quote": {
           "type": "string",
-          "description": "Exact text of the paragraph. Empty only for an author's comment that marks no text."
+          "description": "Exact text of the paragraph. Empty for an author's comment that marks no text, and for a comment whose words are no longer in the text: `was` then holds them."
         },
         "prefix": {
           "type": "string",
@@ -435,6 +463,9 @@
         "replacement": {
           "type": "string",
           "description": "The text that takes the place of the whole quote. An empty string deletes the quote."
+        },
+        "was": {
+          "$ref": "#/$defs/words"
         },
         "secondQuote": {
           "$ref": "#/$defs/place"
@@ -657,7 +688,7 @@
         },
         "quote": {
           "type": "string",
-          "description": "Exact text of the paragraph. Empty only for an author's comment that marks no text."
+          "description": "Exact text of the paragraph. Empty for an author's comment that marks no text, and for a comment whose words are no longer in the text: `was` then holds them."
         },
         "prefix": {
           "type": "string",
@@ -680,6 +711,9 @@
         "secondQuote": {
           "$ref": "#/$defs/place",
           "description": "Where the second passage sits now."
+        },
+        "was": {
+          "$ref": "#/$defs/words"
         }
       }
     },
@@ -956,7 +990,7 @@
               ]
             }
           },
-          "description": "Where the comment sits in changed text; null means that it, or its second passage, was not found, so it is orphaned."
+          "description": "Where the comment sits in changed text; null means that it, or its second passage, was not found. Only an open comment that is not in Word is then orphaned: one in Word stands where its thread is, and a doubted one keeps its status."
         },
         {
           "type": "object",
