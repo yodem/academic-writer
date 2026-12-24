@@ -29,7 +29,7 @@ test('an exact-match edit is saved with its reason and the draft is left as it w
   assert.equal(draft(root), text);
 });
 
-test('an edit whose "before" does not match exactly is saved as unmatched, never dropped', async () => {
+test('an edit whose "before" does not match exactly is skipped, never applied', async () => {
   const text = 'פסקה ראשונה.\n\nפסקה שנייה.';
   const root = freshProject('aw-synth-mismatch-', { U1: text });
   __stubs({ gen: async () => [{ unitId: 'U1', paragraphIndex: 1, before: 'טקסט שלא קיים בפסקה', after: 'צריך היה להיכשל', reason: 'bridge' }] });
@@ -39,7 +39,7 @@ test('an edit whose "before" does not match exactly is saved as unmatched, never
   assert.equal(draft(root), text);
 });
 
-test('the drafts are byte for byte the same after synthesis', async () => {
+test('never rewrites the whole article — every other paragraph is untouched', async () => {
   const text = 'א.\r\n\r\nב.\n\n\nג.[^x]\n\n[^x]: הערה';
   const root = freshProject('aw-synth-scope-', { U1: text });
   __stubs({ gen: async () => [{ unitId: 'U1', paragraphIndex: 1, before: 'ב.', after: 'ב, מתוקן.', reason: 'bridge' }] });
