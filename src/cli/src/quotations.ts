@@ -9,6 +9,17 @@ const PAIRS: Record<string, string> = { '“': '”', '„': '“”', '«': '»
 const letter = (char: string | undefined): boolean => /\p{L}/u.test(char ?? '');
 const space = (char: string | undefined): boolean => char === undefined || /\s/u.test(char);
 
+/**
+ * The marks the author's typography rules ask for around these words (hebrew-editorial-conventions.md, "Quotes"; the same as `_quote_marks_for`
+ * in typography_fixes.py): straight around Hebrew, curly around Latin script. Undefined when the rules leave the marks there are as they are.
+ */
+export function marksByRule(words: string, opening: string): [string, string] | undefined {
+  const hebrew = words.match(/[א-ת]/gu)?.length ?? 0; const latin = words.match(/[A-Za-z]/gu)?.length ?? 0;
+  if (!hebrew && !latin) return undefined;
+  if (hebrew >= latin) return /["״“”„]/u.test(opening) ? ['"', '"'] : undefined;
+  return /["״“”„'‘]/u.test(opening) ? ['“', '”'] : undefined;
+}
+
 /** A letter on both sides makes the mark an abbreviation (ד"ר, רמב"ם, תשכ"ב): it never closes a quotation. */
 const inWord = (text: string, at: number): boolean => letter(text[at - 1]) && letter(text[at + 1]);
 /** An in-word mark after prefix letters only, with a word after it (ב"תשורי"), may open a quotation as well. */

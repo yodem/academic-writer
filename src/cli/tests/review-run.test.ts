@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { loadState, markFile, markReviewer, openStore, statusOf, type Store } from '../src/comments.ts';
 import { __setTransport } from '../src/gemini.ts';
 import { setPathArguments } from '../src/paths.ts';
-import { auditComments, build, checkerApply, checkerInput, chooseReviewers, collect, currentWord, dumpArticle, gemini, loadRound, parseAnswer, prepare, runReviewRunCli, selectForWord, startReview, withoutFiles, wordOwnerFile } from '../src/review-run.ts';
+import { auditComments, build, checkerApply, checkerInput, chooseReviewers, collect, currentWord, dumpArticle, gemini, loadRound, parseAnswer, scorecardComments, prepare, runReviewRunCli, selectForWord, startReview, withoutFiles, wordOwnerFile } from '../src/review-run.ts';
 import { prepareRevision } from '../src/revise.ts';
 import type { Paragraph } from '../src/review.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
@@ -534,4 +534,48 @@ test('the store tells why a reviewer did not run, once, and a reviewer that fini
   markReviewer(store, { reviewer: 'citations', state: 'finished' });
   prepare(store, { only: 'citations', geminiOnly: true });
   assert.equal(statusOf(store).reviewers.find((run) => run.reviewer === 'citations')!.state, 'finished');
+});
+
+test('a record of the round that is cut off stops every command, and a round that could not start keeps the old record', { skip }, () => {
+  const { store, root } = project();
+  const plan = prepare(store, { round: 'substance', geminiOnly: false }) as Plan;
+  const rows = dumpOf(plan, root);
+  answerAll(plan, rows, { logic: fence([note('logic', rows, 'עוד נשוב לכך', 'broken-promise')]) });
+  collect(store);
+  const waiting = loadRound(store)!.unchecked;
+  assert.ok(waiting.length > 0);
+  const data = join(root, '..', 'data');
+  rmSync(join(data, 'voice'), { recursive: true, force: true });
+  mkdirSync(join(data, 'voice', 'rules.md'), { recursive: true }); // a folder cannot be read, so prepare stops half way
+  assert.throws(() => prepare(store, { round: 'language', geminiOnly: false }), /EISDIR|EPERM|EACCES/u);
+  assert.deepEqual(loadRound(store)!.unchecked, waiting);
+  rmSync(join(data, 'voice'), { recursive: true });
+  prepare(store, { round: 'language', geminiOnly: false });
+  assert.ok(waiting.every((id) => loadRound(store)!.unchecked.includes(id)));
+  const file = join(store.folder, 'round', 'round.json');
+  writeFileSync(file, readFileSync(file, 'utf8').slice(0, -40), 'utf8');
+  for (const command of [() => collect(store), () => build(store), () => prepare(store, { geminiOnly: false })]) assert.throws(command, /record of this round is damaged/u);
+});
+
+test('comments that were corrected on the second try are not counted as refused', { skip }, () => {
+  const { store, root } = project();
+  const plan = prepare(store, { round: 'substance', geminiOnly: false }) as Plan;
+  const rows = dumpOf(plan, root);
+  const lost = (reviewer: string, category: string, quote: string): object => ({ ...note(reviewer, rows, 'עוד נשוב לכך', category), quote });
+  answerAll(plan, rows, { logic: fence([lost('logic', 'broken-promise', 'אין מילים כאלה'), lost('logic', 'broken-promise', 'גם אלה אינן')]), flow: fence([lost('flow', 'transition', 'אין מילים כאלה')]) });
+  const { retry } = collect(store) as { retry: { reviewer: string; answer: string }[] };
+  assert.deepEqual(loadRound(store)!.refused, { logic: 2, flow: 1 });
+  collect(store); // the same answers read again are the same refusals
+  assert.deepEqual(loadRound(store)!.refused, { logic: 2, flow: 1 });
+  writeFileSync(retry.find((item) => item.reviewer === 'logic')!.answer, fence([note('logic', rows, 'עוד נשוב לכך', 'broken-promise')]), 'utf8');
+  collect(store, { retry: true });
+  assert.deepEqual(loadRound(store)!.refused, { flow: 1 }); // flow gave no second answer
+});
+
+test('a finding of the scorer that quotes a note lands in that note', () => {
+  const row = (part: string, p: number, text: string): Paragraph => ({ part, p, text, style: '', heading: null });
+  const rows = [row('body', 0, 'ראו כהן על כך.'), row('body', 1, 'סוף דבר.'), row('footnote:2', 0, 'ראו כהן, עמוד 4.')];
+  const at = (...findings: object[]): string[] => scorecardComments({ scores, findings: findings.map((one) => ({ dimension: 'argument_logic', finding: 'מה?', ...one })) }, rows)!.comments.map((c) => `${c.part} ${c.p}`);
+  assert.deepEqual(at({ part: 'footnote:2', p: 0, quote: 'ראו כהן' }, { p: 0, quote: 'ראו כהן' }, { p: 9, quote: 'עמוד 4' }, { p: 9, quote: 'סוף דבר' }), ['footnote:2 0', 'body 0', 'footnote:2 0', 'body 1']);
+  assert.deepEqual(at({ part: 'footnote:7', p: 0, quote: 'ראו כהן' }), []); // two places hold the words, and neither is the one named
 });

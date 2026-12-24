@@ -118,6 +118,24 @@ test('quotations are told apart from abbreviations', () => {
   assert.equal((checkComment({ ...around, replacement: 'טענה כי "השער נפתח"' }, texts) as { code: string }).code, 'inside-quotation');
 });
 
+test('the marks of a quotation are part of it, and only the typography rules may change them, both at once', () => {
+  const code = (text: string, quote: string, replacement: string): string => {
+    const row: Paragraph = { p: 0, part: 'body', style: '', heading: null, text };
+    const checked = checkComment({ ...by('proofread'), category: 'typography', kind: 'problem', p: 0, quote, replacement, occurrence: 1 }, textsOf([row]));
+    return 'code' in checked ? checked.code : 'ok';
+  };
+  const hebrew = 'הוא כתב "השער נפתח" ויצא.'; const latin = 'he wrote "the gate" there';
+  for (const [text, quote, replacement] of [
+    [hebrew, '"השער נפתח"', 'השער נפתח'], [hebrew, 'כתב "השער נפתח"', 'כתב השער נפתח'], [hebrew, '"השער נפתח"', '“השער נפתח”'], [hebrew, '"השער נפתח"', '"השער נפתח'],
+    [hebrew, 'השער נפתח', '«השער נפתח»'], ['הוא כתב “השער נפתח” ויצא.', '“', ''], ['הוא כתב “השער נפתח” ויצא.', '“השער נפתח”', '"השער נסגר"'], ['הוא כתב “השער נפתח” ויצא.', '“השער נפתח”', '"השער נפתח”'],
+    ["כך כתב: 'הגן סגור' ותו לא", "'הגן סגור'", '"הגן סגור"'], [latin, '"the gate"', "'the gate'"], ['הוא כתב "בלי סוף', '"בלי סוף', 'בלי סוף'],
+  ] as const) assert.equal(code(text, quote, replacement), 'inside-quotation', `${quote} > ${replacement}`);
+  for (const [text, quote, replacement] of [
+    ['הוא כתב “השער נפתח” ויצא.', '“השער נפתח”', '"השער נפתח"'], ['הוא כתב ״השער נפתח״ ויצא.', 'כתב ״השער נפתח״', 'כתב "השער נפתח"'],
+    [latin, '"the gate"', '“the gate”'], ['הוא כתב "בלי סוף', '"בלי סוף', '"בלי סוף"'], [hebrew, 'כתב "השער נפתח"', 'טען "השער נפתח"'],
+  ] as const) assert.equal(code(text, quote, replacement), 'ok', `${quote} > ${replacement}`);
+});
+
 const HELD: [text: string, held: string][] = [
   ['הוא כתב “אמר ד"ר לוי כך” ותו לא', 'אמר ד"ר לוי כך'],
   ['הוא כתב "אמר ד"ר לוי כך" ותו לא', 'אמר ד"ר לוי כך'],

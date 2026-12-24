@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { appendEvent, emit, startRunOnce } from '../src/activity.ts';
 import { addComments, loadState, markFile, openStore, textsOf, withStoreLock } from '../src/comments.ts';
 import { appendLedger, appendLine } from '../src/ledger.ts';
-import { setPathArguments } from '../src/paths.ts';
+import { isInside, setPathArguments } from '../src/paths.ts';
 import { appendWork, inWork, removeWork, runFolderOf, writeWork } from '../src/work-files.ts';
 
 const skip = process.platform === 'win32' && 'links need rights on Windows';
@@ -84,4 +84,11 @@ test('the files of a run go through the helper, and a run needs a plain name', {
   for (const name of ['r1', 'edit-x-20261015-1430', 'review-ch-1.2', 'ריצה_1']) assert.ok(runFolderOf(root, name).endsWith(name));
   emit('r2', 'write', 'run_start', {}, root);
   assert.ok(existsSync(join(helper, 'runs', 'r2', 'activity.jsonl')));
+});
+
+test('a name below a file is in no folder, and asking about it is no error', () => {
+  const { root } = project();
+  writeFileSync(join(root, 'a.txt'), 'x');
+  assert.equal(isInside(root, join(root, 'a.txt', 'below')), false);
+  assert.equal(isInside(root, join(root, 'new', 'below')), true);
 });

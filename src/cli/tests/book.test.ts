@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { bookAt, look, onlyOurs, type BookAt } from '../src/book-chapters.ts';
+import { bookAt, chaptersIn, look, onlyOurs, type BookAt } from '../src/book-chapters.ts';
 import { checkerStep, collectStep, confirmBook, geminiChapter, nextStep, prepareBook, runBookCli } from '../src/book.ts';
 import { loadState, openStore, type StoredComment } from '../src/comments.ts';
 import { __setTransport } from '../src/gemini.ts';
@@ -465,6 +465,65 @@ for (const kind of ['file', 'folder'] as const) test(`${kind}: revise answers a 
   assert.match(xml(join(b.root, built.word), 'word/document.xml'), /ייתכן/u);
   // the revision is ours, so the argument round does not start over
   assert.notEqual(list(b).round, 'substance');
+});
+
+test('the second try on a remark about two chapters sees the other chapter too, and is refused while nothing waits for it', { skip }, () => {
+  const b = book('folder'); list(b); start(b);
+  finish(b, { comparison: (step) => [yearRemark(step)] });
+  const store = openStore(b.root, join(b.root, list(b).chapters[2]!.word));
+  assert.throws(() => prepareRevision(store, { run: 'my run' }), /name given with --run/u);
+  const { responder } = prepareRevision(store) as { responder: Agent };
+  assert.throws(() => checkAnswer(store, { retry: true }), /no comment waits for a second answer/u);
+  const [remark] = JSON.parse(readFileSync(/The open comments: (.+)/u.exec(responder.prompt)![1]!, 'utf8')) as { id: string; p: number }[];
+  save(responder.answer, { outcomes: [{ id: remark!.id, outcome: 'suggest', reply: 'תוקן', touchesCitation: false, edits: [{ part: 'body', p: remark!.p, quote: 'אין מילים כאלה', replacement: 'x' }] }] });
+  const { retry } = checkAnswer(store) as { retry: Agent };
+  const other = /The other chapter, where secondQuote\.file is .+?: (.+)/u.exec(retry.prompt);
+  assert.match(readFileSync(other![1]!, 'utf8'), /נבנה בשנת 1870/u);
+  assert.match(retry.prompt, /Edits can be made only in the article file/u);
+  save(retry.answer, { outcomes: [{ id: remark!.id, outcome: 'ask-author', reply: 'איזו שנה נכונה?' }] });
+  const ready = checkAnswer(store, { retry: true }) as { groups: { group: string; count: number }[] };
+  assert.deepEqual(ready.groups.map(({ group, count }) => [group, count]), [['questions', 1]]);
+});
+
+test('a retry on one chapter leaves the remark on two chapters to its own responder', { skip }, () => {
+  const b = book('folder'); list(b); start(b);
+  finish(b, {
+    reviewer: (agent, rows) => agent.reviewer === 'logic' && rows[0]!.text === TITLES[2] ? [{ reviewer: 'logic', kind: 'problem', category: 'reasoning-gap', severity: 'medium', ...place(rows, 'מכאן שהעיר איחרה להיבנות'), body: 'מה הקשר?' }] : undefined,
+    comparison: (step) => [yearRemark(step)],
+  });
+  const store = openStore(b.root, join(b.root, list(b).chapters[2]!.word));
+  const plan = prepareRevision(store) as { responder: Agent };
+  save(plan.responder.answer, { outcomes: [] });
+  const { retry } = checkAnswer(store) as { retry: Agent };
+  save(retry.answer, { outcomes: [] });
+  const last = checkAnswer(store, { retry: true }) as { responder: Agent };
+  assert.ok(last.responder);
+  assert.throws(() => checkAnswer(store, { retry: true }), /no comment waits for a second answer/u);
+  const [remark] = JSON.parse(readFileSync(/The open comments: (.+)/u.exec(last.responder.prompt)![1]!, 'utf8')) as { id: string }[];
+  save(last.responder.answer, { outcomes: [{ id: remark!.id, outcome: 'ask-author', reply: 'איזו שנה נכונה?' }] });
+  const ready = checkAnswer(store) as { groups: { count: number }[] };
+  assert.equal(ready.groups.reduce((sum, group) => sum + group.count, 0), 2);
+});
+
+test('a second passage that leads out of the project is not looked for there', { skip }, () => {
+  const b = book('folder'); list(b); start(b);
+  finish(b, { comparison: (step) => [yearRemark(step)] });
+  const store = openStore(b.root, join(b.root, list(b).chapters[2]!.word));
+  const events = join(store.folder, 'events.jsonl');
+  const away = join(b.root, '..', 'away'); mkdirSync(away);
+  writeFileSync(join(away, 'other.docx'), 'mine');
+  const named = [...loadState(store).comments.values()].find((c) => c.secondQuote?.file)!.secondQuote!.file!;
+  writeFileSync(events, readFileSync(events, 'utf8').replaceAll(JSON.stringify(named), JSON.stringify('../away/ch.docx')), 'utf8');
+  const { responder } = prepareRevision(store) as { responder: Agent };
+  assert.doesNotMatch(responder.prompt, /The other chapter, where/u);
+});
+
+test('long opening pages are a chapter for revise as they are for the review', { skip }, () => {
+  const b = book('file', [`${'מילה '.repeat(thresholds.review.bookOpeningWords)}\n`, ...CHAPTERS]); list(b); start(b);
+  const store = openStore(b.root, join(b.root, 'book.md'));
+  const all = dumpArticle(join(b.root, list(b).chapters[0]!.word));
+  assert.deepEqual(chaptersIn(store, all)!.map((chapter) => chapter.title), ['לפני הפרק הראשון', ...TITLES]);
+  assert.deepEqual(chaptersIn(store, all)![0]!.rows, look(b.at, undefined).chapters[0]!.rows);
 });
 
 test('the author chooses the chapters and the order of the files, and a new file has to be confirmed', { skip }, () => {

@@ -166,10 +166,10 @@ function need(store: Store): Revision {
   if (!revision) throw fail(`the record of this round is damaged or was changed by hand: ${fileOf(store)}. Run "aw revise prepare" again. The comments and the Word files stay as they are.`);
   return revision;
 }
+const named = (path: string): string => basename(path, '.txt');
 /** What is kept of a round: no path and no prompt. */
 function save(store: Store, revision: Revision): void {
   const { word, dump: _dump, answers, audits, ...kept } = revision;
-  const named = (path: string): string => basename(path, '.txt');
   writeJson(fileOf(store), { ...kept, file: basename(word), answers: answers.map(named), audits: audits.map(({ answer, entries }) => ({ name: named(answer), entries })) });
 }
 const shown = (store: Store, path: string): string => relative(store.project, path).replace(/\\/gu, '/');
@@ -217,6 +217,7 @@ function inChapters(asked: StoredComment[], chapters: ChapterRows[]): { groups: 
 /** The other chapter as it stands now: the file the comment names, or, when the author renamed the chapter files since, the one beside it that holds the words. */
 function otherChapter(store: Store, file: string, quotes: string[]): Paragraph[] | undefined {
   const folder = dirname(file);
+  if (!isInside(realPath(store.project), folder)) return undefined;
   const stems = [...new Set([splitName(file).stem, ...(existsSync(folder) ? readdirSync(folder) : []).filter((name) => /^[^~.].*\.docx$/iu.test(name)).map((name) => splitName(name).stem)])];
   let named: Paragraph[] | undefined;
   for (const stem of stems) {
@@ -234,6 +235,17 @@ function lastResponder(store: Store, revision: Revision, state: ReviewState, par
   const dump = join(folderOf(store), 'two-chapters.jsonl');
   writeText(dump, dumpLines(whole ? paragraphs : around(paragraphs, list.flatMap((c) => [c, ...(c.secondQuote && c.secondQuote.file === undefined ? [c.secondQuote] : [])]))));
   const who = responderFor(store, 'last', dump, list);
+  const lines = betweenChapters(store, list, whole);
+  if (revision.settled.some((outcome) => outcome.edits?.length)) {
+    const stay = join(folderOf(store), 'edits-that-stay.json');
+    writeJson(stay, revision.settled.flatMap((outcome) => outcome.edits ?? []).map(({ part, p, quote, replacement }) => ({ part, p, quote, replacement })));
+    lines.push(`The edits of the other comments, which stay and must not be overlapped: ${stay}`);
+  }
+  Object.assign(revision, { asking: revision.later, later: [], answers: [who.answer], problems: [] });
+  return { ...who, prompt: `${who.prompt}\n${lines.join('\n')}` };
+}
+/** What a responder is told about remarks on two chapters, with the other chapter's text in a file of its own. */
+function betweenChapters(store: Store, list: StoredComment[], whole: boolean): string[] {
   const lines = ['The article is one or more chapters of a book. Some of these comments speak of two chapters: look at both places before you answer.'];
   if (!whole) lines.push('The article file holds the headings of the book and the passages around the places, not every chapter whole.');
   [...new Set(list.flatMap((c) => c.secondQuote?.file ?? []))].forEach((file, i) => {
@@ -244,18 +256,13 @@ function lastResponder(store: Store, revision: Revision, state: ReviewState, par
     lines.push(`The other chapter, where secondQuote.file is ${file}: ${text}`);
   });
   if (lines.some((line) => line.startsWith('The other chapter'))) lines.push('Edits can be made only in the article file. When the other chapter is the one to change, ask the author, with the exact words to change there.');
-  if (revision.settled.some((outcome) => outcome.edits?.length)) {
-    const stay = join(folderOf(store), 'edits-that-stay.json');
-    writeJson(stay, revision.settled.flatMap((outcome) => outcome.edits ?? []).map(({ part, p, quote, replacement }) => ({ part, p, quote, replacement })));
-    lines.push(`The edits of the other comments, which stay and must not be overlapped: ${stay}`);
-  }
-  Object.assign(revision, { asking: revision.later, later: [], answers: [who.answer] });
-  return { ...who, prompt: `${who.prompt}\n${lines.join('\n')}` };
+  return lines;
 }
 const LANGUAGE = ['hebrew', 'grammar', 'proofread', 'editor'];
 const said = (c: StoredComment): boolean => c.reviewer === 'author' || c.replies.some((reply) => !reply.own);
 
 export function prepareRevision(store: Store, options: { run?: string; take?: Take } = {}): object {
+  if (options.run !== undefined && !REVISE_RUN.test(options.run)) throw fail('the name given with --run can hold only letters without accents, digits, ".", "_" and "-", up to 80 of them, and cannot start with a full stop');
   const word = wordFile(store, options.take);
   if (typeof word !== 'string') return word;
   inProject(store.project, word, 'revise');
@@ -354,6 +361,7 @@ export function checkAnswer(store: Store, options: { retry?: boolean } = {}): ob
   if (revision.done) throw fail('this round is finished: run "aw revise prepare" to start the next one');
   if (!revision.asked.length) return { ready: true, audit: [], groups: [] };
   if (revision.checked) return ready(store, revision);
+  if (options.retry && !revision.problems.length) throw fail('no comment waits for a second answer: run "aw revise check" without --retry');
   const paragraphs = dumpFile(revision.dump);
   const texts = textsOf(paragraphs);
   const state = loadState(store);
@@ -375,9 +383,12 @@ export function checkAnswer(store: Store, options: { retry?: boolean } = {}): ob
         dump = join(folderOf(store), 'passages-retry.jsonl');
         writeText(dump, dumpLines(around(paragraphs, bad.flatMap(({ id }) => { const c = state.comments.get(id); return c ? [c, ...(c.secondQuote && c.secondQuote.file === undefined ? [c.secondQuote] : [])] : []; }))));
       }
+      // the comments on two chapters are asked about alone, last, and need the other chapter again
+      const last = named(revision.answers[0]!) === 'responder-last';
+      const both = last ? betweenChapters(store, bad.flatMap(({ id }) => state.comments.get(id) ?? []), !revision.book).map((line) => `\n${line}`).join('') : '';
       return { ready: false, usable: good.length, retry: {
         agent: 'academic-writer:comment-responder', answer: retryAnswer,
-        prompt: `${responderPrompt(dump, again, rules, rejections)}\nYour earlier answer for these comments could not be used. What was wrong with each, and the edits of the other comments that stay and must not be overlapped, are in: ${problems}\nGive one new outcome for every comment in the comments file, in the same format.`,
+        prompt: `${responderPrompt(dump, again, rules, rejections)}${both}\nYour earlier answer for these comments could not be used. What was wrong with each, and the edits of the other comments that stay and must not be overlapped, are in: ${problems}\nGive one new outcome for every comment in the comments file, in the same format.`,
       } };
     }
   } else {
@@ -387,6 +398,7 @@ export function checkAnswer(store: Store, options: { retry?: boolean } = {}): ob
     const why = new Map(revision.problems.map((item) => [item.id, item.code]));
     const questions = bad.map(({ id, code }) => question(id, (PLAIN[code === 'no-answer' ? why.get(id) ?? code : code] ?? PLAIN.other)[hebrew ? 0 : 1]));
     revision.outcomes.push(...good, ...questions);
+    revision.problems = [];
   }
   if (revision.later.length) {
     revision.settled = revision.outcomes;

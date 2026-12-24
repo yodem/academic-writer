@@ -20,10 +20,10 @@ export function projectDir(): string { if (!projectArgument) throw new Error('ER
 // Non-throwing variant for `aw library`: --project-dir, else CLAUDE_PROJECT_DIR, else the current directory.
 export function projectDirOr(): string { return resolve(projectArgument ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd()); }
 
-/** Where a path really leads: links followed, for the part of it that exists. Undefined when it goes through a link to nothing. */
+/** Where a path really leads: links followed, for the part of it that exists. Undefined when it goes through a link to nothing, or cannot be told. */
 export function realPath(path: string): string | undefined {
   try { return realpathSync(path); } catch {
-    if (lstatSync(path, { throwIfNoEntry: false })) return undefined;
+    try { if (lstatSync(path, { throwIfNoEntry: false })) return undefined; } catch { return undefined; } // a name below a file, or one that may not be looked at
     const above = dirname(path);
     const real = above === path ? above : realPath(above);
     return real === undefined ? undefined : join(real, basename(path));

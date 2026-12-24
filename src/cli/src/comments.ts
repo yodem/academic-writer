@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import schemaJson from '../../schemas/review-comment.schema.json' with { type: 'json' };
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { checkSchema, type JsonSchema } from './library/jsonschema.ts';
-import { quotationsIn } from './quotations.ts';
+import { marksByRule, quotationsIn } from './quotations.ts';
 import { projectDirOr } from './paths.ts';
 import { appendWork, inWork, makeWorkFolder } from './work-files.ts';
 import { finishWrites } from './writes.ts';
@@ -134,10 +134,10 @@ function findQuote(text: string, quote: string, occurrence: number | undefined):
 
 /** Inner spans of the quotations in a paragraph, without their marks. A mark that is never closed opens none. */
 export const quotationSpans = (text: string): [number, number][] => quotationsIn(text).closed.map(([from, to]) => [from + 1, to - 1]);
-/** What no edit may change: the quotations, and everything after a mark that is never closed. */
+/** What no edit may change: the quotations with their marks, and everything from a mark that is never closed. */
 function guardedSpans(text: string): [number, number][] {
-  const { open } = quotationsIn(text);
-  return [...quotationSpans(text), ...(open === undefined ? [] : [[open + 1, text.length] as [number, number]])];
+  const { closed, open } = quotationsIn(text);
+  return [...closed, ...(open === undefined ? [] : [[open, text.length] as [number, number]])];
 }
 /** BlockText is the style pandoc gives a block quotation. */
 const isBlockQuotation = (paragraph: Paragraph): boolean => /quot|ציטוט|^BlockText$/i.test(paragraph.style);
@@ -147,11 +147,18 @@ const INLINE_CITATION = /[([][^()[\]]*(?:\d|,|@|\^|עמ['׳]|(?<![א-ת])(?:שם
 export function restsOnSource(paragraph: Paragraph): boolean {
   return Boolean(paragraph.notes?.length) || isBlockQuotation(paragraph) || INLINE_CITATION.test(paragraph.text) || guardedSpans(paragraph.text).length > 0;
 }
-/** True when an edit would change words inside a quotation. A longer edit that keeps the quotation word for word is allowed. */
+/** True when an edit would change a quotation or its marks. A longer edit that keeps the quotation as it is is allowed, and so is one that keeps
+ * its words and gives it, on both sides, the marks that the author's typography rules ask for. */
 function changesQuotation(paragraph: Paragraph, start: number, end: number, replacement: string): boolean {
   if (isBlockQuotation(paragraph)) return true;
-  return guardedSpans(paragraph.text).some(([from, to]) => start < to && end > from
-    && !(start <= from && end >= to && replacement.includes(paragraph.text.slice(from, to))));
+  const { text } = paragraph; const { open } = quotationsIn(text);
+  return guardedSpans(text).some(([from, to]) => {
+    if (start >= to || end <= from) return false;
+    if (start > from || end < to) return true;
+    const words = text.slice(from + 1, to - 1);
+    const marks = from === open ? undefined : marksByRule(words, text[from]!);
+    return !replacement.includes(text.slice(from, to)) && !(marks && replacement.includes(`${marks[0]}${words}${marks[1]}`));
+  });
 }
 
 type Dump = Map<string, Paragraph>;
@@ -180,7 +187,7 @@ function checkEdit(dump: Dump, edit: Edit): Edit | Refusal {
   const at = locate(dump, edit);
   if (isRefusal(at)) return at;
   if (edit.replacement === at.found.quote) return { code: 'no-change', message: 'the replacement is the same as the quote' };
-  if (changesQuotation(at.paragraph, at.found.start, at.found.end, edit.replacement)) return { code: 'inside-quotation', message: 'the replacement changes words inside a quotation: say it in the comment instead' };
+  if (changesQuotation(at.paragraph, at.found.start, at.found.end, edit.replacement)) return { code: 'inside-quotation', message: 'the replacement changes a quotation or its marks: say it in the comment instead' };
   const { part, p, quote, occurrence, prefix, suffix } = anchorAt(at);
   return { part, p, quote, occurrence, prefix, suffix, replacement: edit.replacement };
 }

@@ -148,6 +148,13 @@ function stretch(all: Paragraph[], from: number, to: number): Paragraph[] {
 const HOW = 'Open the file in Word, give the title of every chapter the style "Heading 1" (the Styles list on the Home tab), save it and run this again. Or put every chapter in a file of its own, all in one folder, and give the folder.';
 type Found = Pick<Chapter, 'title' | 'rows' | 'all' | 'store' | 'word' | 'created' | 'warning' | 'hash'> & { stem?: string };
 
+/** What stands before the first chapter, and the title it is read under when it is long enough to be read as a chapter of its own. */
+function openingOf(all: Paragraph[], first: number): { rows: Paragraph[]; words: number; title?: string } {
+  const rows = stretch(all, 0, first); const words = wordsIn(rows);
+  if (words < settings.bookOpeningWords) return { rows, words };
+  return { rows, words, title: hebrewShare(rows.map((row) => row.text).join('\n')) ? 'לפני הפרק הראשון' : 'Before the first chapter' };
+}
+
 /** One Word file: a chapter starts at every heading of the top level, the first level that has more than one heading (a book's own title stands alone above it). */
 function chaptersOfFile(at: BookAt, level: number | undefined, used: Set<string>): { found: Found[]; opening: number; level?: number } {
   const store = openStore(at.project, at.path);
@@ -160,9 +167,8 @@ function chaptersOfFile(at: BookAt, level: number | undefined, used: Set<string>
   if (!starts.length) throw fail(headings.length ? `${basename(word.path)} has headings, but not ones that divide it into chapters. ${HOW}` : `${basename(word.path)} has no headings, so there is no telling where a chapter starts. ${HOW}`);
   const end = Number.MAX_SAFE_INTEGER;
   const found = starts.map((row, i): Found => { const rows = stretch(all, row.p, starts[i + 1]?.p ?? end); return { title: row.text.trim(), rows, all, store, word: word.path, created: word.created, warning: word.warning, hash: hashOf(rows) }; });
-  const before = stretch(all, 0, starts[0]!.p); const opening = wordsIn(before);
-  if (opening < settings.bookOpeningWords) return { found, opening, level: top };
-  const title = hebrewShare(before.map((row) => row.text).join('\n')) ? 'לפני הפרק הראשון' : 'Before the first chapter';
+  const { rows: before, words, title } = openingOf(all, starts[0]!.p);
+  if (title === undefined) return { found, opening: words, level: top };
   return { found: [{ title, rows: before, all, store, word: word.path, created: word.created, warning: word.warning, hash: hashOf(before) }, ...found], opening: 0, level: top };
 }
 
@@ -264,7 +270,9 @@ export function chaptersIn(store: Store, all: Paragraph[]): ChapterRows[] | unde
   if (!book || book.chapters.some((chapter) => chapter.stem !== undefined)) return undefined;
   const top = book.level;
   const starts = all.filter((row) => row.part === 'body' && row.heading === top && row.text.trim() && !/^toc/iu.test(row.style));
-  return starts.map((row, i) => ({ id: `at-${row.p}`, title: row.text.trim(), rows: stretch(all, row.p, starts[i + 1]?.p ?? Number.MAX_SAFE_INTEGER) }));
+  const opening = starts[0] && openingOf(all, starts[0].p);
+  const before = opening?.title === undefined ? [] : [{ id: 'at-start', title: opening.title, rows: opening.rows }];
+  return [...before, ...starts.map((row, i) => ({ id: `at-${row.p}`, title: row.text.trim(), rows: stretch(all, row.p, starts[i + 1]?.p ?? Number.MAX_SAFE_INTEGER) }))];
 }
 /** The paragraphs around these places, enough to judge a remark on two of them without reading the book, and every heading. */
 export function around(all: Paragraph[], places: { part: string; p: number | null }[]): Paragraph[] {

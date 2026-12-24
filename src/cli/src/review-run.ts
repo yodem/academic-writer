@@ -79,7 +79,10 @@ function allRounds(store: Store): Round[] {
 /** What is kept of a round. Prompts and paths are not: they are made again from the review folder when the round is read. */
 export function saveRound(store: Store, round: Round): void {
   const { v, run, book, round: name, geminiOnly, word, reviewers, notRun, unchecked, gemini, checks, refused, chat, rejectedBefore } = round;
-  writeJson(roundFile(store), { v, run, ...(book ? { book } : {}), round: name, geminiOnly, file: basename(word), reviewers: Object.keys(reviewers), notRun, unchecked, gemini, checks, refused, chat, ...(rejectedBefore ? { rejectedBefore } : {}) });
+  // written beside and then renamed, so a stop in the middle leaves the old record whole
+  const file = roundFile(store);
+  writeJson(`${file}.new`, { v, run, ...(book ? { book } : {}), round: name, geminiOnly, file: basename(word), reviewers: Object.keys(reviewers), notRun, unchecked, gemini, checks, refused, chat, ...(rejectedBefore ? { rejectedBefore } : {}) });
+  renameSync(`${file}.new`, inReview(file));
 }
 /** The path of one of the article's own Word files, from the name kept in a saved round; undefined for any other name, which could lead elsewhere. */
 export function ownFile(store: Store, name: unknown): string | undefined {
@@ -116,7 +119,7 @@ function readRound(store: Store, raw: unknown): Round | undefined {
 export function loadRound(store: Store): Round | undefined {
   if (!existsSync(roundFile(store))) return undefined;
   let raw: unknown;
-  try { raw = JSON.parse(readText(roundFile(store))); } catch { return undefined; } // cut off while it was written
+  try { raw = JSON.parse(readText(roundFile(store))); } catch { raw = undefined; }
   const round = readRound(store, raw);
   if (!round) throw fail(`the record of this round is damaged or was changed by hand: ${roundFile(store)}. Move that file away and prepare the review again. The comments and the Word files stay as they are.`);
   return round;
@@ -429,7 +432,8 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
   recordNotRun(store, state, choice.notRun);
   if (!choice.members.length) return plan;
 
-  remove(folder);
+  // the record of the last round goes only when the new one takes its place: it says which comments nobody judged
+  for (const name of existsSync(folder) ? readdirSync(folder) : []) if (name !== basename(roundFile(store))) remove(join(folder, name));
   const run = book ? book.run : asked.geminiOnly && before?.geminiOnly && Object.entries(before.reviewers).some(([member]) => !finished(state, member as Member)) ? before.run : newRun();
   plan.run = run;
   const dump = join(folder, 'article.jsonl');
@@ -546,9 +550,12 @@ export function scorecardComments(answer: unknown, paragraphs: Paragraph[]): Sco
     const to = SCORE_COMMENT[String(item.dimension)];
     if (!finding) continue;
     const quote = typeof item.quote === 'string' ? item.quote.trim() : '';
-    const holds = quote ? paragraphs.filter((row) => row.part === 'body' && row.text.includes(quote)) : [];
-    const paragraph = holds.find((row) => row.p === item.p) ?? (holds.length === 1 ? holds[0] : undefined);
-    if (to && paragraph) comments.push({ ...to, kind: 'problem', severity: 'medium', part: 'body', p: paragraph.p, quote, occurrence: 1, body: finding });
+    const holds = quote ? paragraphs.filter((row) => row.text.includes(quote)) : [];
+    const inBody = holds.filter((row) => row.part === 'body');
+    // paragraph numbers start again in every note, so a number without its part is one of the body
+    const paragraph = holds.find((row) => row.part === (item.part ?? 'body') && row.p === item.p)
+      ?? (holds.length === 1 ? holds[0] : inBody.length === 1 && (item.part ?? 'body') === 'body' ? inBody[0] : undefined);
+    if (to && paragraph) comments.push({ ...to, kind: 'problem', severity: 'medium', part: paragraph.part, p: paragraph.p, quote, occurrence: 1, body: finding });
     else chat.push(finding);
   }
   return { scores, total, max: card.scoring.totalMax, grade: [...card.scoring.grades].sort((a, b) => b.min - a.min).find((row) => total >= row.min)?.label ?? '', passed: total >= thresholds.selfReview.passThreshold, comments, chat };
@@ -568,9 +575,12 @@ export function collect(store: Store, options: { retry?: boolean } = {}): Collec
     if (entry.engine !== 'claude') continue;
     const result = { state: 'finished', added: 0, refused: 0 } as { state: string; added: number; refused: number; reason?: string };
     let answered = 0;
+    let waiting = 0; // refused comments that were not answered again
+    const refusedFile = (part: Entry['parts'][number]): string => part.answer.replace(/\.txt$/u, '.refused.json');
+    const refusedOf = (part: Entry['parts'][number]): number => { const list = options.retry && existsSync(refusedFile(part)) ? parseAnswer(readText(refusedFile(part))) : undefined; return Array.isArray(list) ? list.length : 0; };
     for (const part of entry.parts) {
       const path = options.retry ? part.retry : part.answer;
-      if (options.retry && !existsSync(path)) continue;
+      if (options.retry && !existsSync(path)) { waiting += refusedOf(part); continue; }
       const answer = existsSync(path) ? parseAnswer(readText(path)) : undefined;
       let values: unknown[] | undefined;
       if (name === 'citations') {
@@ -583,6 +593,7 @@ export function collect(store: Store, options: { retry?: boolean } = {}): Collec
         if (found) { const { comments: _comments, ...card } = found; scorecard = card; round.chat.push(...card.chat.map((line) => `Scorecard: ${line}`)); writeJson(join(roundFolder(store), 'scorecard.json'), card); }
       } else values = Array.isArray(answer) ? answer : isRecord(answer) && Array.isArray(answer.comments) ? answer.comments : undefined;
       if (!values) {
+        waiting += refusedOf(part);
         result.state = 'failed';
         result.reason = existsSync(path) ? 'its answer was not the expected list' : 'no answer was saved';
         continue;
@@ -592,8 +603,9 @@ export function collect(store: Store, options: { retry?: boolean } = {}): Collec
       result.added += added.added.length;
       result.refused += added.refused.length;
       round.unchecked.push(...added.added);
+      if (!options.retry) remove(refusedFile(part));
       if (added.refused.length && !options.retry && name !== 'citations' && name !== 'scorecard') {
-        const file = path.replace(/\.txt$/u, '.refused.json');
+        const file = refusedFile(part);
         writeJson(file, added.refused.map((item) => ({ reason: item.message, comment: values![item.index] })));
         retry.push({ reviewer: name, agent: part.agent, prompt: `${part.prompt}\nSome comments of your earlier answer could not be placed. They are listed with the reason in: ${file}\nReturn only corrected versions of those comments, in the same format, and leave out one you cannot correct.`, answer: part.retry });
       }
@@ -603,7 +615,9 @@ export function collect(store: Store, options: { retry?: boolean } = {}): Collec
       reviewers[name] = result;
       markReviewer(store, { reviewer: stateName(name), ...ofChapter(store), state: result.state === 'failed' ? 'failed' : 'finished', ...(result.reason ? { reason: result.reason } : {}) });
     }
-    if (result.refused) round.refused[name] = (options.retry ? 0 : round.refused[name] ?? 0) + result.refused;
+    if (!options.retry || answered) {
+      if (result.refused + waiting) round.refused[name] = result.refused + waiting; else delete round.refused[name];
+    }
   }
   round.chat = [...new Set(round.chat)];
   saveRound(store, round);
