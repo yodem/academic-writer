@@ -1,0 +1,273 @@
+// `aw review prepare|collect|gemini|checker|build` run end to end: an invented Hebrew article with footnotes goes from
+// Markdown to Word, canned agent answers stand in for the agents, and the real Word engine writes the comments.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadState, markReviewer, openStore, statusOf, type Store } from '../src/comments.ts';
+import { __setTransport } from '../src/gemini.ts';
+import { setPathArguments } from '../src/paths.ts';
+import { auditComments, build, checkerApply, checkerInput, chooseReviewers, collect, dumpArticle, gemini, parseAnswer, prepare, runReviewRunCli, selectForWord, wordOwnerFile } from '../src/review-run.ts';
+import type { Paragraph } from '../src/review.ts';
+import thresholds from '../../thresholds.json' with { type: 'json' };
+
+const repo = join(import.meta.dirname, '..', '..', '..', '..', '..'); // from dist-test/cli/tests
+process.env.CLAUDE_PLUGIN_ROOT = join(repo, 'src');
+process.env.GOOGLE_API_KEY = 'test-key';
+delete process.env.AW_MAX_USD;
+const noPandoc = spawnSync('pandoc', ['--version']).status !== 0;
+const skip = noPandoc ? 'pandoc is not installed' : false;
+
+const ARTICLE = `# מבוא
+
+המשורר כתב את כל שיריו בלילה, ולכן כל שירתו אפלה.[^1] עוד נשוב לכך.
+
+הדפוס הראשון ראה אור בעיר הנמל של של הצפון. איש לא ציין זאת.[^2]
+
+> ובאו כולם אל אל הבית הישן.
+
+## סיכום
+
+לסיכום, השירה אפלה מפני שנכתבה בלילה, כפי שהוסבר לעיל.
+
+[^1]: ראו כהן, שירי לילה, עמ' 12.
+
+[^2]: לוי, תולדות הדפוס, עמ' 40.
+`;
+
+type Plan = { run: string; round: string | null; why: string; word: string; created: boolean; checks: number; gemini: string[]; notRun: { reviewer: string; why: string }[]; agents: { reviewer: string; agent: string; prompt: string; answer: string }[] };
+type Built = { wrote: boolean; word: string; message: string; report: string; notRun: { reviewer: string }[] };
+
+function project(name = 'article.md', text = ARTICLE): { root: string; store: Store; article: string } {
+  const root = mkdtempSync(join(tmpdir(), 'aw-run-'));
+  const at = join(root, 'proj');
+  mkdirSync(join(at, '.academic-helper'), { recursive: true });
+  mkdirSync(join(at, 'articles'), { recursive: true });
+  writeFileSync(join(at, '.academic-helper', 'profile.md'), '---\ntargetLanguage: Hebrew\n---\n');
+  writeFileSync(join(at, '.academic-helper', 'sources.json'), '[]');
+  writeFileSync(join(at, 'articles', name), text, 'utf8');
+  setPathArguments(['--data-dir', join(root, 'data'), '--project-dir', at]);
+  return { root: at, store: openStore(at, join(at, 'articles', name)), article: join(at, 'articles', name) };
+}
+const fence = (value: unknown): string => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
+const paragraphWith = (rows: Paragraph[], words: string): Paragraph => rows.find((row) => row.text.includes(words))!;
+const note = (reviewer: string, rows: Paragraph[], quote: string, category: string, extra: object = {}): object =>
+  ({ reviewer, part: 'body', p: paragraphWith(rows, quote).p, quote, kind: 'problem', category, severity: 'medium', body: `הערת ${reviewer}: ${quote}`, ...extra });
+const xml = (docx: string, part: string): string => spawnSync('python3', ['-I', '-c', 'import sys,zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))', docx, part], { encoding: 'utf8' }).stdout;
+const dumpOf = (plan: Plan, root: string): Paragraph[] => dumpArticle(join(root, plan.word));
+
+const scores = ['structure', 'argument_logic', 'citation_completeness', 'source_coverage', 'writing_quality', 'academic_conventions'].map((id) => ({ id, score: 7, finding: 'בסדר' }));
+/** Answer every agent of a plan; `answers` overrides by reviewer (a string is saved as it is). */
+function answerAll(plan: Plan, rows: Paragraph[], answers: Record<string, unknown> = {}): void {
+  for (const agent of plan.agents) {
+    let value = answers[agent.reviewer];
+    if (value === undefined && agent.reviewer === 'citations') {
+      const file = /this file: (.+)/u.exec(agent.prompt)![1]!;
+      const failing = paragraphWith(rows, 'איש לא ציין זאת').p;
+      value = fence({ results: [...readFileSync(file, 'utf8').matchAll(/PARAGRAPH_INDEX: (\d+)/gu)].map((m) => Number(m[1]) === failing
+        ? { paragraphIndex: failing, verdict: 'FAIL', feedback: '1. "איש לא ציין זאת" — no footnote supports this claim.', taggedText: null }
+        : { paragraphIndex: Number(m[1]), verdict: 'PASS', feedback: 'ok', taggedText: 'x' }) });
+    }
+    if (value === undefined && agent.reviewer === 'scorecard') value = fence({ scores, findings: [{ dimension: 'argument_logic', finding: 'המסקנה חוזרת על ההנחה.', p: paragraphWith(rows, 'כפי שהוסבר לעיל').p, quote: 'כפי שהוסבר לעיל' }, { dimension: 'structure', finding: 'אין תרשים פרקים.' }] });
+    writeFileSync(mkdirFor(agent.answer), typeof value === 'string' ? value : fence(value ?? []), 'utf8');
+  }
+}
+function mkdirFor(path: string): string { mkdirSync(join(path, '..'), { recursive: true }); return path; }
+function judge(store: Store, doubtBody?: string): void {
+  const input = checkerInput(store) as { needed: boolean; answer: string };
+  if (!input.needed) return;
+  const comments = JSON.parse(readFileSync(join(store.folder, 'round', 'checker-comments.json'), 'utf8')) as { id: string; body: string }[];
+  writeFileSync(mkdirFor(input.answer), fence({ verdicts: comments.map((c) => ({ id: c.id, verdict: c.body === doubtBody ? 'doubt' : 'keep', reason: 'נבדק' })) }), 'utf8');
+  checkerApply(store);
+}
+const byReviewer = (store: Store): Record<string, number> => Object.fromEntries(Object.entries(statusOf(store).byReviewer).map(([name, counts]) => [name, counts['total']!]));
+
+test('two rounds from Markdown to Word, with a failed reviewer that alone runs again and a build that is safe to repeat', { skip }, () => {
+  const { root, store } = project();
+
+  const first = prepare(store, { geminiOnly: false }) as Plan;
+  assert.equal(first.round, 'substance');
+  assert.equal(first.created, true);
+  assert.equal(first.word, 'articles/article.docx');
+  assert.deepEqual([...new Set(first.agents.map((agent) => agent.reviewer))], ['logic', 'flow', 'citations', 'scorecard']);
+  const made = join(root, first.word);
+  assert.match(xml(made, 'word/document.xml'), /<w:bidi\b/u);
+  assert.match(xml(made, 'word/footnotes.xml'), /תולדות הדפוס/u);
+  const rows = dumpOf(first, root);
+  // the block quotation is known as one, so no edit is ever made inside it
+  assert.equal(paragraphWith(rows, 'ובאו כולם').style, 'Quote');
+  // no agent prompt carries the article itself
+  for (const agent of first.agents) assert.ok(!agent.prompt.includes('אפלה'), agent.prompt);
+
+  const logic = [note('logic', rows, 'ולכן כל שירתו אפלה', 'reasoning-gap'), note('logic', rows, 'עוד נשוב לכך', 'broken-promise')];
+  answerAll(first, rows, { logic: fence(logic), flow: 'I could not read /some/file.' });
+  const got = collect(store) as { failed: string[]; scorecard: { total: number; notInWord: string[] } };
+  assert.deepEqual(got.failed, ['flow']);
+  assert.equal(got.scorecard.total, 42);
+  assert.deepEqual(got.scorecard.notInWord, ['אין תרשים פרקים.']);
+  assert.deepEqual(byReviewer(store), { logic: 3, citations: 1 }); // two from logic, one from the scorecard's quoted finding
+
+  // a verdict that is missing is an error, and nothing is marked
+  const input = checkerInput(store) as { answer: string };
+  writeFileSync(input.answer, '{"verdicts": []}', 'utf8');
+  assert.throws(() => checkerApply(store), /no verdict for 4/u);
+  assert.equal(statusOf(store).byStatus['doubted'], undefined);
+  judge(store, 'הערת logic: עוד נשוב לכך');
+
+  const built = build(store) as Built;
+  assert.equal(built.wrote, true);
+  assert.equal(built.word, 'articles/article.review-1.docx');
+  const comments = xml(join(root, built.word), 'word/comments.xml');
+  assert.match(comments, /Logic \(Claude\)/u);
+  assert.match(comments, /Citations \(Claude\)/u);
+  assert.ok(!comments.includes('עוד נשוב לכך'), 'a doubted comment stays out of Word');
+  assert.match(readFileSync(built.report, 'utf8'), /Doubted by the second reader[\s\S]*עוד נשוב לכך/u);
+  assert.deepEqual(built.notRun.map((item) => item.reviewer), ['flow']);
+  assert.match(built.message, /Flow: /u);
+  assert.match(built.message, /does not prove/u);
+
+  const again = prepare(store, { geminiOnly: false }) as Plan;
+  assert.equal(again.round, 'substance');
+  assert.deepEqual(again.agents.map((agent) => agent.reviewer), ['flow']);
+  answerAll(again, rows, { flow: fence({ comments: [note('flow', rows, 'איש לא ציין זאת', 'transition')] }) });
+  assert.deepEqual((collect(store) as { failed: string[] }).failed, []);
+  judge(store);
+  const second = build(store) as Built;
+  assert.equal(second.word, 'articles/article.review-2.docx');
+
+  const retried = build(store) as Built;
+  assert.equal(retried.wrote, false);
+  assert.equal(retried.word, 'articles/article.review-2.docx');
+  assert.ok(!existsSync(join(root, 'articles', 'article.review-3.docx')));
+
+  // the argument comments wait in Word, so no round starts by itself
+  const waits = prepare(store, { geminiOnly: false }) as Plan;
+  assert.equal(waits.round, null);
+  assert.deepEqual(waits.agents, []);
+  assert.match(waits.why, /write revise/u);
+
+  const language = prepare(store, { round: 'language', geminiOnly: false }) as Plan;
+  assert.deepEqual([...new Set(language.agents.map((agent) => agent.reviewer))], ['hebrew', 'grammar', 'proofread']);
+  assert.ok(language.checks >= 1, 'the doubled word is found by code');
+  const proofread = language.agents.find((agent) => agent.reviewer === 'proofread')!;
+  const section = /The section to review: (.+)/u.exec(proofread.prompt)![1]!;
+  assert.ok(existsSync(section));
+  const newRows = dumpArticle(join(root, language.word));
+  answerAll(language, newRows, {
+    hebrew: fence([note('hebrew', newRows, 'עוד נשוב לכך', 'concision', { replacement: 'נשוב לכך' })]),
+    grammar: fence([note('grammar', newRows, 'עוד נשוב לכך', 'agreement'), { ...note('grammar', newRows, 'עוד נשוב לכך', 'agreement'), quote: 'מילים שאינן בטקסט' }]),
+  });
+  const collected = collect(store) as { retry: { reviewer: string; answer: string; prompt: string }[]; reviewers: Record<string, { refused: number }> };
+  assert.equal(collected.reviewers['grammar']!.refused, 1);
+  assert.deepEqual(collected.retry.map((item) => item.reviewer), ['grammar']);
+  const refusedFile = /They are listed with the reason in: (.+)/u.exec(collected.retry[0]!.prompt)![1]!;
+  assert.match(readFileSync(refusedFile, 'utf8'), /not in that paragraph/u);
+  writeFileSync(collected.retry[0]!.answer, fence([note('grammar', newRows, 'איש לא ציין זאת', 'tense')]), 'utf8');
+  const fixed = collect(store, { retry: true }) as { reviewers: Record<string, { added: number }>; retry: unknown[] };
+  assert.equal(fixed.reviewers['grammar']!.added, 1);
+  assert.deepEqual(fixed.retry, []);
+  judge(store);
+  const third = build(store) as Built;
+  assert.equal(third.word, 'articles/article.review-3.docx');
+  const body = xml(join(root, third.word), 'word/document.xml');
+  assert.match(body, /<w:del /u);
+  assert.match(xml(join(root, third.word), 'word/comments.xml'), /Proofreader \(automatic check\)/u);
+
+  // the activity record holds steps and nothing of the text
+  const runs = join(root, '.academic-helper', 'runs');
+  const record = readdirSync(runs).map((run) => readFileSync(join(runs, run, 'activity.jsonl'), 'utf8')).join('');
+  assert.match(record, /"flow":"review".*"step":"word"/u);
+  assert.ok(!/[א-ת]/u.test(record));
+});
+
+test('Gemini lanes are collected by code, and a doubt lands on the comment at its place in the list', { skip }, async () => {
+  const { root, store } = project();
+  const plan = prepare(store, { only: 'logic', geminiOnly: true }) as Plan;
+  assert.deepEqual(plan.gemini, ['logic']);
+  assert.deepEqual(plan.agents, []);
+  const rows = dumpOf(plan, root);
+  const found = ['עוד נשוב לכך', 'איש לא ציין זאת'].map((quote) => ({ part: 'body', p: paragraphWith(rows, quote).p, quote, kind: 'problem', category: 'unsupported-claim', severity: 'medium', body: `שאלה על ${quote}` }));
+  __setTransport(async (request) => ({
+    text: JSON.stringify(request.step === 'review.check' ? { verdicts: [{ n: 0, verdict: 'keep', reason: 'כן' }, { n: 1, verdict: 'doubt', reason: 'לא' }] } : { comments: found }),
+    finishReason: 'STOP', usage: { in: 100, out: 10 },
+  }));
+  const result = await gemini(store);
+  assert.deepEqual(result.reviewers['logic'], { state: 'finished', added: 2, doubted: 1, refused: 0 });
+  const states = [...loadState(store).comments.values()].map((c) => [c.quote, c.status]);
+  assert.deepEqual(states, [['עוד נשוב לכך', 'open'], ['איש לא ציין זאת', 'doubted']]);
+  assert.deepEqual(checkerInput(store), { needed: false }); // Gemini's comments had their second reader already
+  const built = build(store) as Built;
+  assert.match(xml(join(root, built.word), 'word/comments.xml'), /Logic \(Gemini\)/u);
+});
+
+test('an article that is open in Word is left alone', { skip }, async () => {
+  const { root, store, article } = project();
+  const plan = prepare(store, { only: 'flow', geminiOnly: false }) as Plan;
+  const word = join(root, plan.word);
+  writeFileSync(join(root, 'articles', `~$${'article.docx'.slice(1)}`), '');
+  assert.ok(wordOwnerFile(word));
+  assert.throws(() => prepare(store, { only: 'flow', geminiOnly: false }), /open in Word/u);
+  const err: string[] = [];
+  const write = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string) => { err.push(chunk); return true; }) as typeof process.stderr.write;
+  try { assert.equal(await runReviewRunCli(['build', '--article', article]), 3); } finally { process.stderr.write = write; }
+  assert.match(err.join(''), /open in Word/u);
+});
+
+test('without pandoc a Word file still works, and it is used where it stands', { skip }, () => {
+  const source = project();
+  prepare(source.store, { only: 'logic', geminiOnly: false });
+  const { root } = project('other.md', 'טקסט');
+  copyFileSync(join(source.root, 'articles', 'article.docx'), join(root, 'articles', 'given.docx'));
+  const store = openStore(root, join(root, 'articles', 'given.docx'));
+  const plan = prepare(store, { only: 'logic', geminiOnly: false }) as Plan;
+  assert.equal(plan.created, false);
+  assert.equal(plan.word, 'articles/given.docx');
+});
+
+test('an answer is read bare, wrapped or fenced, and a plain line is no answer', () => {
+  assert.deepEqual(parseAnswer('[]'), []);
+  assert.deepEqual(parseAnswer('{"comments": []}'), { comments: [] });
+  assert.deepEqual(parseAnswer('```json\n[1]\n```\n'), [1]);
+  assert.equal(parseAnswer('The file is missing.'), undefined);
+  assert.equal(parseAnswer(''), undefined);
+});
+
+test('the auditor’s verdicts become comments on the failing words, or on the first sentence', () => {
+  const rows: Paragraph[] = [{ p: 0, part: 'body', style: '', heading: null, text: 'המשפט הראשון. הבית נבנה בשנת 1890 בלי היתר.' }, { p: 1, part: 'body', style: '', heading: null, text: 'פסקה שנייה. ועוד משפט.' }];
+  const got = auditComments({ results: [
+    { paragraphIndex: 0, verdict: 'FAIL', feedback: '1. "הבית נבנה בשנת 1890" — page mismatch: the source says p. 12. 2. The second claim has no footnote.', taggedText: null },
+    { paragraphIndex: 1, verdict: 'PARTIAL', feedback: 'library unavailable', taggedText: null },
+  ] }, [0, 1], rows)!;
+  assert.deepEqual(got.comments.map((c) => [c.p, c.quote, c.category, c.severity]), [
+    [0, 'הבית נבנה בשנת 1890', 'page-mismatch', 'high'], [0, 'המשפט הראשון.', 'missing-citation', 'high'], [1, 'פסקה שנייה.', 'unverified', 'medium']]);
+  // a paragraph left out or answered twice is not a pass
+  assert.equal(auditComments({ results: [{ paragraphIndex: 0, verdict: 'PASS' }] }, [0, 1], rows), undefined);
+  assert.equal(auditComments({ results: [{ paragraphIndex: 0, verdict: 'PASS' }, { paragraphIndex: 0, verdict: 'PASS' }] }, [0, 1], rows), undefined);
+});
+
+test('small points beyond the limit of a section stay out of Word, and so does what nobody judged', () => {
+  const rows: Paragraph[] = [{ p: 0, part: 'body', style: '', heading: null, text: 'א ב ג ד ה ו ז ח' }];
+  const comment = (n: number, severity: string): [string, never] => [`c-${n}`, { id: `c-${n}`, reviewer: 'hebrew', kind: 'problem', severity, status: 'open', part: 'body', p: 0, quote: 'א' } as never];
+  const many = Array.from({ length: thresholds.review.lowPerSection + 3 }, (_, n) => comment(n, 'low'));
+  const state = { comments: new Map([...many, comment(90, 'high'), comment(91, 'medium')]), file: null, reviseRounds: 0, reviewers: new Map() };
+  const picked = selectForWord(state, rows, new Set(['c-91']));
+  assert.equal(picked.take.filter((c) => c.severity === 'low').length, thresholds.review.lowPerSection);
+  assert.equal(picked.held.length, 3);
+  assert.deepEqual(picked.take.filter((c) => c.severity !== 'low').map((c) => c.id), ['c-90']);
+  assert.deepEqual(picked.waiting.map((c) => c.id), ['c-91']);
+});
+
+test('the citation reviewer is left out, with the reason, when there are no sources', () => {
+  const { root, store } = project();
+  writeFileSync(join(root, '.academic-helper', 'sources.json'), '[]');
+  const bare = mkdtempSync(join(tmpdir(), 'aw-nosources-'));
+  const choice = chooseReviewers(loadState(store), bare, { geminiOnly: false });
+  assert.deepEqual(choice.members, ['logic', 'flow', 'scorecard']);
+  assert.deepEqual(choice.notRun.map((item) => item.reviewer), ['citations']);
+  // once the argument round finished, the language round is next
+  for (const reviewer of ['logic', 'flow', 'editor'] as const) markReviewer(store, { reviewer, state: 'finished' });
+  assert.deepEqual(chooseReviewers(loadState(store), bare, { geminiOnly: false }).members, ['hebrew', 'grammar', 'proofread']);
+});

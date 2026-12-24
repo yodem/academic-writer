@@ -13,7 +13,8 @@ def test_workflow_is_retired_and_skill_invokes_cli():
     assert "model: sonnet" in router
     assert "effort: medium" in router
     assert "aw proofread" in skill
-    assert "build-tracked-docx.py" in skill
+    # a Word result goes through the review path with the proofreader alone (tests/test_review_phase.py runs it)
+    assert "--only proofread" in skill and "phases/review.md" in skill
     assert len(skill.splitlines()) <= 200
 
 

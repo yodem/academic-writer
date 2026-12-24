@@ -34,6 +34,7 @@ export const FLOW_STEPS: Record<string, string[]> = {
   'edit-section': ['edit'],
   proofread: ['find', 'verify', 'memo', 'apply'],
   revise: ['read', 'update-draft', 'update-stores'],
+  review: ['prepare', 'review', 'check', 'word'],
 };
 
 /** Every line that parses as an event with a string `kind` and `ts`; torn or foreign lines are skipped. */

@@ -145,7 +145,8 @@ export function quotationSpans(text: string): [number, number][] {
 }
 /** True when an edit would change words inside a quotation. A longer edit that keeps the quotation word for word is allowed. */
 function changesQuotation(paragraph: Paragraph, start: number, end: number, replacement: string): boolean {
-  if (/quot|ציטוט/i.test(paragraph.style)) return true;
+  // BlockText is the style pandoc gives a block quotation
+  if (/quot|ציטוט|^BlockText$/i.test(paragraph.style)) return true;
   return quotationSpans(paragraph.text).some(([from, to]) => start < to && end > from
     && !(start <= from && end >= to && replacement.includes(paragraph.text.slice(from, to))));
 }
@@ -336,7 +337,8 @@ export function pending(state: ReviewState): StoredComment[] {
 
 // ---------------------------------------------------------------- the folder, the events file and the lock
 
-const splitName = (file: string): { stem: string; round: number } => {
+/** `x.md`, `x.docx` and `x.review-2.docx` are one article: its name, and the round a review copy carries. */
+export const splitName = (file: string): { stem: string; round: number } => {
   const bare = basename(file).normalize('NFC').replace(/\.(docx|md|markdown)$/i, '');
   const review = /^(.+)\.review-(\d+)$/.exec(bare);
   return review ? { stem: review[1], round: Number(review[2]) } : { stem: bare, round: 0 };
