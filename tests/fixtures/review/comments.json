@@ -1,0 +1,23 @@
+{
+  "valid": [
+    {"reviewer": "logic", "kind": "problem", "category": "contradiction", "severity": "high", "part": "body", "p": 5, "quote": "הגן פתוח לכל עובר אורח", "body": "במבוא נאמר שהגן תמיד סגור. איך שתי הטענות מתיישבות?", "secondQuote": {"part": "body", "p": 1, "quote": "הוא תמיד מקום סגור"}},
+    {"reviewer": "logic", "kind": "keep", "category": "unsupported-claim", "severity": "low", "part": "body", "p": 1, "quote": "תחילה אדון במונח", "body": "הצגת הדרך ברורה, כדאי לשמור עליה."},
+    {"reviewer": "flow", "kind": "problem", "category": "transition", "severity": "medium", "part": "body", "p": 5, "quote": "לעומת זאת", "body": "לא ברור לי למה הפסקה מנוגדת."},
+    {"reviewer": "citations", "kind": "problem", "category": "page-mismatch", "severity": "high", "part": "footnote:2", "p": 0, "quote": "עמ' 12", "body": "העמוד במקור הוא 14."},
+    {"reviewer": "hebrew", "kind": "problem", "category": "concision", "severity": "low", "part": "body", "p": 2, "quote": "הגיבורה עומדת מול השער", "occurrence": 2, "body": "חזרה על אותן מילים.", "replacement": "היא עומדת מול השער"},
+    {"reviewer": "grammar", "kind": "problem", "category": "agreement", "severity": "medium", "part": "body", "p": 2, "quote": "מסמן", "body": "החומה היא לשון נקבה.", "replacement": "מסמנת"},
+    {"reviewer": "proofread", "kind": "problem", "category": "repeated-word", "severity": "low", "part": "body", "p": 5, "quote": "לכן לכן", "body": "מילה כפולה.", "replacement": "לכן"},
+    {"reviewer": "editor", "kind": "problem", "category": "transition", "severity": "low", "part": "body", "p": 7, "quote": "לסיכום,", "body": "חיבור לפסקה הקודמת.", "replacement": "לסיכום הדברים,"}
+  ],
+  "invalid": [
+    {"code": "quote-not-found", "comment": {"reviewer": "logic", "kind": "problem", "category": "overclaim", "severity": "high", "part": "body", "p": 1, "quote": "הגן הוא לפעמים מקום סגור", "body": "הטענה רחבה מדי."}},
+    {"code": "no-paragraph", "comment": {"reviewer": "logic", "kind": "problem", "category": "overclaim", "severity": "high", "part": "body", "p": 40, "quote": "תמיד", "body": "הטענה רחבה מדי."}},
+    {"code": "ambiguous-quote", "comment": {"reviewer": "flow", "kind": "problem", "category": "repetition", "severity": "low", "part": "body", "p": 2, "quote": "הגיבורה עומדת", "body": "חזרה."}},
+    {"code": "wrong-category", "comment": {"reviewer": "logic", "kind": "problem", "category": "spelling", "severity": "low", "part": "body", "p": 1, "quote": "תמיד", "body": "שגיאת כתיב."}},
+    {"code": "replacement-not-allowed", "comment": {"reviewer": "flow", "kind": "problem", "category": "transition", "severity": "low", "part": "body", "p": 5, "quote": "לעומת זאת", "body": "מילת קישור אחרת.", "replacement": "עם זאת"}},
+    {"code": "inside-quotation", "comment": {"reviewer": "grammar", "kind": "problem", "category": "tense", "severity": "low", "part": "body", "p": 2, "quote": "נפתח רק פעם אחת", "body": "זמן הפועל.", "replacement": "נפתחה רק פעם אחת"}},
+    {"code": "inside-quotation", "comment": {"reviewer": "proofread", "kind": "problem", "category": "punctuation", "severity": "low", "part": "body", "p": 6, "quote": "הגן ולא", "body": "חסר פסיק.", "replacement": "הגן, ולא"}},
+    {"code": "second-quote-missing", "comment": {"reviewer": "logic", "kind": "problem", "category": "term-shift", "severity": "medium", "part": "body", "p": 1, "quote": "גן נעול", "body": "המונח משנה משמעות."}},
+    {"code": "bad-shape", "comment": {"reviewer": "logic", "kind": "problem", "category": "overclaim", "severity": "high", "part": "body", "p": 1, "quote": "תמיד"}}
+  ]
+}
