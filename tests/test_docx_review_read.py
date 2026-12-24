@@ -2,19 +2,26 @@
 
 The documents are built from invented text, and Word's own rewriting of a saved file is imitated here.
 """
+import json
 import os
 import struct
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 import pytest
+from lxml import etree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_docx_review import build, com, para, plan, run  # noqa: E402
+from _awbuild import bundle_aw, clean_env  # noqa: E402
+from test_docx_review import (  # noqa: E402
+    W, W14, W15, apply, build, cid, com, para, plan, root, run, sug, valid)
 
 import docx_comments as dc  # noqa: E402  (test_docx_review put the script folders on the path)
 import docx_review as review  # noqa: E402
+
+READER = Path(__file__).resolve().parent.parent / 'src' / 'scripts' / 'docx-read-review.py'
 
 
 # ---------------------------------------------------------------- unpacking a hostile file
@@ -57,3 +64,378 @@ def test_a_compression_word_never_uses_is_refused_and_nothing_is_written(tmp_pat
     with pytest.raises(dc.Refused):
         review.apply(src, plan(comments=[com(1, 0, 'עולם')]), str(out))
     assert not out.exists() and sorted(os.listdir(str(tmp_path))) == ['a.docx']
+
+
+# ---------------------------------------------------------------- what the store knows, and what Word does on save
+
+def known_from(src, data, result):
+    """$defs.known for what apply wrote, as `aw comments list --known` would give it."""
+    lines = {(x['part'], x['p']): x['text'] for x in map(json.loads, review.dump(src).splitlines())}
+    comments = {c['id']: c for c in data['comments']}
+    out = []
+    for w in result['written']:
+        edits = []
+        for s in data['suggestions']:
+            if s['id'] != w['id'] or not w['revisionIds']:
+                continue
+            text, start = lines[(s['part'], s['p'])], -1
+            for _ in range(s.get('occurrence', 1)):
+                start = text.index(s['quote'], start + 1)
+            end = start + len(s['quote'])
+            edits.append({'part': s['part'], 'p': s['p'], 'quote': s['quote'], 'prefix': text[max(0, start - 32):start],
+                          'suffix': text[end:end + 32], 'occurrence': s.get('occurrence', 1), 'replacement': s['replacement']})
+        item = {'id': w['id'], 'reviewer': 'logic', 'author': w['author'], 'date': w['date'], 'wordId': w['wordId'],
+                'paraId': w['paraId'], 'body': comments.get(w['id'], {}).get('body', ''), 'replies': w['replies'],
+                'revisionIds': w['revisionIds'], 'edits': edits}
+        if w['revisionIds']:
+            item.update(revisionAuthor=w['author'], revisionDate=w['date'])
+        out.append(item)
+    valid('known', out)
+    return out
+
+
+def rewrite(path, change, drop=()):
+    """The file after ``change(name, root)`` ran over every XML part, as if Word had saved it."""
+    with zipfile.ZipFile(path) as z:
+        files = [(i.filename, z.read(i)) for i in z.infolist() if i.filename not in drop]
+    with zipfile.ZipFile(path, 'w') as z:
+        for name, data in files:
+            if name.startswith('word/') and name.endswith('.xml'):
+                tree = etree.fromstring(data)
+                change(name, tree)
+                data = etree.tostring(tree)
+            z.writestr(name, data)
+
+
+def word_saves(path, new_para_ids=False):
+    """New w:id numbers everywhere, rsid attributes, one run per two letters, no commentsIds."""
+    numbers = {}
+
+    def change(name, tree):
+        for el in tree.iter(W + 'comment', W + 'commentRangeStart', W + 'commentRangeEnd', W + 'commentReference',
+                            W + 'ins', W + 'del'):
+            if el.get(W + 'id') is not None:
+                kind = 'revision' if el.tag in (W + 'ins', W + 'del') else 'comment'
+                numbers.setdefault((kind, el.get(W + 'id')), str(len(numbers) + 700))
+                el.set(W + 'id', numbers[(kind, el.get(W + 'id'))])
+        if new_para_ids:
+            for el in tree.iter():
+                for key in (W14 + 'paraId', W15 + 'paraId', W15 + 'paraIdParent'):
+                    if el.get(key):
+                        el.set(key, '{:08X}'.format(int(el.get(key), 16) ^ 0x1234))
+        if name == 'word/document.xml':
+            for r in list(tree.iter(W + 'r')):
+                texts = [c for c in r if c.tag in (W + 't', W + 'delText')]
+                if len(texts) != 1 or len(texts[0].text or '') < 3:
+                    continue
+                whole, at = texts[0].text, r
+                texts[0].text = whole[:2]
+                for k in range(2, len(whole), 2):
+                    new = etree.fromstring(etree.tostring(r))
+                    new.find(texts[0].tag).text = whole[k:k + 2]
+                    new.set(W + 'rsidR', '00AB12CD')
+                    at.addnext(new)
+                    at = new
+
+    rewrite(path, change, drop=('word/commentsIds.xml',))
+
+
+def decide_changes(path, verdict, only=None):
+    """Accept or reject tracked changes; ``only(element)`` picks which."""
+    def change(name, tree):
+        for el in list(tree.iter(W + 'ins', W + 'del')):
+            if only and not only(el):
+                continue
+            if (el.tag == W + 'ins') == (verdict == 'accept'):
+                for x in el.iter(W + 'delText'):
+                    x.tag = W + 't'
+                for child in list(el):
+                    el.addprevious(child)
+            el.getparent().remove(el)
+    rewrite(path, change)
+
+
+def edit_text(path, old, new, paragraph=0):
+    """The author types over ``old`` in one paragraph, with tracking off."""
+    def change(name, tree):
+        if name != 'word/document.xml':
+            return
+        p = list(tree.iter(W + 'p'))[paragraph]
+        texts = list(p.iter(W + 't'))
+        whole = ''.join(t.text or '' for t in texts)
+        assert old in whole
+        texts[0].text = whole.replace(old, new, 1)
+        for t in texts[1:]:
+            t.text = ''
+    rewrite(path, change)
+
+
+def read(path, known):
+    result = review.read(path, known)
+    valid('readResult', result)
+    return result
+
+
+def states(result):
+    return {s['id']: s['state'] for s in result['suggestions']}
+
+
+def written(tmp_path, paragraphs, suggestions, comments=()):
+    src = build(tmp_path / 'a.docx', [para(run(t)) for t in paragraphs])
+    data = plan(suggestions=list(suggestions), comments=list(comments))
+    result, out = apply(src, data)
+    return out, known_from(src, data, result)
+
+
+# ---------------------------------------------------------------- suggestions
+
+TEXT = 'הילד ראה את הבית הגדול ואמר שהוא גדול מאוד בעיניו.'
+KINDS = {  # quote, replacement, what stays beside the place
+    'replace': ('הבית הגדול', 'הבית הרחב'),
+    'insert': ('ואמר שהוא', 'ואמר מיד שהוא'),
+    'delete': ('גדול מאוד', 'גדול'),
+}
+
+
+@pytest.mark.parametrize('kind', sorted(KINDS))
+@pytest.mark.parametrize('verdict', ['pending', 'accepted', 'rejected'])
+def test_the_state_of_a_suggestion_after_word_saved_the_file(tmp_path, kind, verdict):
+    quote, new = KINDS[kind]
+    out, known = written(tmp_path, ['פתיחה.', TEXT], [sug(1, 1, quote, new)])
+    if verdict != 'pending':
+        decide_changes(out, verdict[:-2])
+    word_saves(out)
+    result = read(out, known)
+    assert result['suggestions'] == [{'id': cid(1), 'state': verdict, 'edits': [verdict]}]
+
+
+@pytest.mark.parametrize('verdict, typed, expect', [
+    ('accept', ('הרחב', 'הרחב והישן'), 'accepted'),
+    ('accept', ('הבית', 'אותו הבית'), 'accepted'),
+    ('reject', ('הגדול', 'הגדול והישן'), 'rejected'),
+    ('accept', ('הרחב', 'העתיק'), 'changed'),  # both words stand elsewhere or nowhere: the place was rewritten
+    ('reject', ('הגדול', 'העתיק'), 'changed'),
+])
+def test_the_author_types_beside_or_over_a_decided_place(tmp_path, verdict, typed, expect):
+    text = 'הבית הרחב נמכר, ואז ראה את הבית הגדול ליד הנהר, לא רק את הבית הרחב.'
+    out, known = written(tmp_path, [text], [sug(1, 0, 'את הבית הגדול', 'את הבית הרחב')])
+    decide_changes(out, verdict)
+    place = text.index('את הבית הגדול')
+    old, new = typed
+    now = visible_text(out)[place:]
+    edit_text(out, now, now.replace(old, new, 1))
+    word_saves(out)
+    assert states(read(out, known)) == {cid(1): expect}
+
+
+def visible_text(path, paragraph=0):
+    return json.loads(review.dump(path).splitlines()[paragraph])['text']
+
+
+def test_the_same_fix_twice_is_told_apart_and_edits_can_be_mixed(tmp_path):
+    first, other = 'כתב העורך כי הדבר ידוע לכל קורא.', 'ענה המבקר כי הדבר ידוע רק למעטים.'
+    out, known = written(tmp_path, [first, other], [sug(1, 0, 'הדבר ידוע', 'הדבר מוכר'), sug(1, 1, 'הדבר ידוע', 'הדבר מוכר'),
+                                                    sug(2, 1, 'למעטים', 'ליחידים')])
+    ids = {e.get(W + 'id') for e in list(root(out).iter(W + 'p'))[0].iter(W + 'ins', W + 'del')}
+    decide_changes(out, 'accept', only=lambda e: e.get(W + 'id') in ids)
+    word_saves(out)
+    result = read(out, known)
+    assert result['suggestions'][0] == {'id': cid(1), 'state': 'pending', 'edits': ['accepted', 'pending']}
+    decide_changes(out, 'reject')
+    assert read(out, known)['suggestions'] == [{'id': cid(1), 'state': 'mixed', 'edits': ['accepted', 'rejected']},
+                                               {'id': cid(2), 'state': 'rejected', 'edits': ['rejected']}]
+
+
+def test_an_edit_between_words_that_were_decided_is_still_placed(tmp_path):
+    out, known = written(tmp_path, ['כי איש זקן בא'], [sug(1, 0, 'איש', 'אדם'), sug(2, 0, 'זקן', 'ישיש')])
+    ids = set(known[0]['revisionIds'])
+    decide_changes(out, 'accept', only=lambda e: e.get(W + 'id') in ids)
+    decide_changes(out, 'reject')
+    assert states(read(out, known)) == {cid(1): 'accepted', cid(2): 'rejected'}
+
+
+@pytest.mark.parametrize('shape, expect', [('split', 'accepted'), ('merged', 'accepted'), ('deleted', 'changed')])
+def test_a_paragraph_that_was_split_merged_or_deleted(tmp_path, shape, expect):
+    text = 'בתחילה נדון המקור הראשון. אחר כך נדונה המסורת המאוחרת בהרחבה.'
+    out, known = written(tmp_path, ['פתיחה קצרה.', text, 'סיום.'], [sug(1, 1, 'המסורת המאוחרת', 'המסורת הקדומה')])
+    decide_changes(out, 'accept')
+
+    def change(name, tree):
+        if name != 'word/document.xml':
+            return
+        body = tree.find(W + 'body')
+        paragraphs = body.findall(W + 'p')
+        target = paragraphs[1]
+        if shape == 'deleted':
+            body.remove(target)
+        elif shape == 'merged':
+            for child in target:
+                paragraphs[0].append(child)
+            body.remove(target)
+        else:
+            whole = ''.join(t.text or '' for t in target.iter(W + 't'))
+            half = whole.index('אחר')
+            for text_run in target.findall(W + 'r'):
+                target.remove(text_run)
+            target.append(etree.fromstring('<w:r xmlns:w="{}"><w:t>{}</w:t></w:r>'.format(W[1:-1], whole[:half])))
+            rest = etree.SubElement(body, W + 'p')
+            rest.append(etree.fromstring('<w:r xmlns:w="{}"><w:t>{}</w:t></w:r>'.format(W[1:-1], whole[half:])))
+            target.addnext(rest)
+
+    rewrite(out, change)
+    assert states(read(out, known)) == {cid(1): expect}
+
+
+# ---------------------------------------------------------------- threads
+
+def person_comment(path, number, author, body, on=0, parent_para=None, para_id=None):
+    """A comment somebody typed in Word, on the whole of one paragraph; with ``parent_para`` a reply."""
+    para_id = para_id or '{:08X}'.format(0x100 + number)
+
+    def change(name, tree):
+        if name == 'word/comments.xml':
+            tree.append(etree.fromstring(
+                '<w:comment xmlns:w="{}" xmlns:w14="{}" w:id="{}" w:author="{}" w:date="2026-03-01T10:00:00Z">'
+                '<w:p w14:paraId="{}"><w:r><w:t>{}</w:t></w:r></w:p></w:comment>'.format(
+                    W[1:-1], W14[1:-1], number, author, para_id, body)))
+        elif name == 'word/commentsExtended.xml':
+            row = etree.SubElement(tree, W15 + 'commentEx')
+            row.set(W15 + 'paraId', para_id)
+            row.set(W15 + 'done', '0')
+            if parent_para:
+                row.set(W15 + 'paraIdParent', parent_para)
+        elif name == 'word/document.xml':
+            p = list(tree.iter(W + 'p'))[on]
+            start = etree.Element(W + 'commentRangeStart')
+            end = etree.Element(W + 'commentRangeEnd')
+            ref = etree.Element(W + 'r')
+            etree.SubElement(ref, W + 'commentReference').set(W + 'id', str(number))
+            for el in (start, end):
+                el.set(W + 'id', str(number))
+            p.insert(1 if p.find(W + 'pPr') is not None else 0, start)
+            p.append(end)
+            p.append(ref)
+
+    rewrite(path, change)
+
+
+@pytest.mark.parametrize('new_para_ids', [False, True])
+def test_threads_keep_their_store_ids_and_a_name_alone_makes_no_comment_ours(tmp_path, new_para_ids):
+    out, known = written(tmp_path, ['הגן הגדול והגן הקטן.'], [], [
+        com(1, 0, 'הגן', 'הערה ראשונה', occurrence=2), com(2, 0, 'הקטן', 'הערה שנייה')])
+    person_comment(out, 40, 'Logic (Claude)', 'שאלה שלי')
+    word_saves(out, new_para_ids)
+    result = read(out, known)
+    by_body = {t['body']: t for t in result['threads']}
+    assert [by_body[b]['id'] for b in ('הערה ראשונה', 'הערה שנייה', 'שאלה שלי')] == [cid(1), cid(2), None]
+    assert (by_body['הערה ראשונה']['quote'], by_body['הערה ראשונה']['occurrence']) == ('הגן', 2)
+    assert by_body['הערה שנייה']['wordId'] != known[1]['wordId'] and result['missing'] == []
+
+
+def test_replies_resolved_marks_and_deleted_comments(tmp_path):
+    out, known = written(tmp_path, ['משפט אחד.', 'משפט שני.'], [], [com(1, 0, 'אחד', 'למה?'), com(2, 1, 'שני', 'ומה?')])
+    person_comment(out, 41, 'Dana', 'כי כך', parent_para=known[0]['paraId'])
+    result, second = apply(out, plan(
+        replies=[{'id': cid(1), 'author': 'Editor (Claude)', 'wordId': known[0]['wordId'], 'paraId': known[0]['paraId'],
+                  'body': 'תוקן'}],
+        resolved=[{'id': cid(1), 'wordId': known[0]['wordId'], 'paraId': known[0]['paraId'], 'resolved': True}]),
+        tmp_path / 'b.docx')
+    known[0]['replies'] = result['written'][0]['replies']
+
+    def delete_second(name, tree):
+        for el in list(tree.iter(W + 'comment', W + 'commentRangeStart', W + 'commentRangeEnd', W + 'commentReference')):
+            text = ''.join(t.text or '' for t in el.iter(W + 't'))
+            if (el.tag == W + 'comment' and text == 'ומה?') or (el.tag != W + 'comment' and el.get(W + 'id') == known[1]['wordId']):
+                gone = el.getparent() if el.tag == W + 'commentReference' else el
+                gone.getparent().remove(gone)
+
+    rewrite(second, delete_second)
+    got = read(second, known)
+    [thread] = got['threads']
+    assert thread['id'] == cid(1) and thread['resolved'] is True and got['missing'] == [cid(2)]
+    assert [(r['author'], r['body'], r['own'], r['parent']) for r in thread['replies']] == [
+        ('Dana', 'כי כך', False, thread['wordId']), ('Editor (Claude)', 'תוקן', True, thread['wordId'])]
+
+    items = json.loads(subprocess.check_output([sys.executable, str(READER), second, '--json']))['items']
+    found = {i['text']: i for i in items if i['kind'] == 'comment'}
+    assert found['למה?']['resolved'] is True and 'parent' not in found['למה?']
+    assert found['תוקן']['parent'] == found['כי כך']['parent'] == found['למה?']['id']
+
+
+def test_a_comment_in_somebody_elses_insertion_and_one_on_a_note(tmp_path):
+    theirs = '<w:ins w:id="50" w:author="Dana" w:date="2026-01-01T00:00:00Z">{}</w:ins>'.format(run('מילים שנוספו כאן'))
+    src = build(tmp_path / 'a.docx', [para(run('לפני '), theirs, '<w:r><w:footnoteReference w:id="1"/></w:r>')],
+                notes={1: 'ראו שם, עמוד 4.'})
+    data = plan(comments=[com(1, 0, 'שנוספו'), com(2, 0, 'עמוד 4', part='footnote:1')])
+    result, out = apply(src, data)
+    got = {t['id']: t for t in read(out, known_from(src, data, result))['threads']}
+    assert got[cid(1)]['quote'] == 'מילים שנוספו כאן'  # it covers the whole insertion
+    assert (got[cid(2)]['part'], got[cid(2)]['p'], got[cid(2)]['quote']) == ('body', 0, '')
+
+
+# ---------------------------------------------------------------- with the real store
+
+def test_the_store_takes_in_what_was_read(tmp_path):
+    aw = bundle_aw(tmp_path / 'aw')
+    folder = tmp_path / 'project'
+    (folder / '.academic-helper').mkdir(parents=True)
+    text = 'המחבר טוען כי המקור מאוחר, והראיה חלשה מאוד לדעתי.'
+    src = build(folder / 'a.docx', [para(run(text))])
+
+    def store(*args):
+        done = subprocess.run(['node', str(aw), 'comments', args[0], '--article', 'a.docx'] + list(args[1:]), cwd=str(folder),
+                              env=clean_env(CLAUDE_PROJECT_DIR=str(folder)), capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+    def save(name, value):
+        (folder / name).write_text(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), encoding='utf-8')
+        return name
+
+    def remark(quote, new, body):
+        return {'reviewer': 'hebrew', 'kind': 'problem', 'category': 'wording', 'severity': 'low', 'part': 'body', 'p': 0,
+                'quote': quote, 'body': body, 'replacement': new}
+
+    save('dump.jsonl', review.dump(src))
+    ids = store('add', '--paragraphs', 'dump.jsonl', '--comments',
+                save('new.json', [remark('טוען', 'גורס', 'מדויק יותר'), remark('חלשה מאוד', 'חלשה', 'מיותר')]))['added']
+    places = [('טוען', 'גורס', 'מדויק יותר'), ('חלשה מאוד', 'חלשה', 'מיותר')]
+    result, out = apply(src, plan(
+        suggestions=[dict(id=i, author='Hebrew (Claude)', part='body', p=0, quote=q, replacement=n) for i, (q, n, _) in zip(ids, places)],
+        comments=[dict(id=i, author='Hebrew (Claude)', part='body', p=0, quote=q, body=b) for i, (q, _, b) in zip(ids, places)]),
+        folder / 'a.review-1.docx')
+    store('mark', '--result', save('result.json', result))
+
+    first = {e.get(W + 'id') for e in root(out).iter(W + 'ins', W + 'del') if e.get(W + 'id') in result['written'][0]['revisionIds']}
+    decide_changes(out, 'accept', only=lambda e: e.get(W + 'id') in first)
+    decide_changes(out, 'reject')
+    person_comment(out, 60, 'Dana', 'ומה עם התאריך?')
+    person_comment(out, 61, 'Dana', 'לא בטוחה', parent_para=result['written'][0]['paraId'])
+    word_saves(out)
+    got = read(out, store('list', '--known'))
+    assert states(got) == {ids[0]: 'accepted', ids[1]: 'rejected'}
+    save('dump.jsonl', review.dump(out))
+    args = ('import', '--read', save('read.json', got), '--paragraphs', 'dump.jsonl', '--file', 'a.review-1.docx')
+    taken = store(*args)
+    assert len(taken['added']) == 1 and taken['replies'] == 1
+    status = {c['id']: c['status'] for c in store('list')}
+    assert status[ids[1]] == 'rejected' and status[taken['added'][0]] == 'open' and status[ids[0]] == 'open'
+    again = store(*args)
+    assert (again['added'], again['replies']) == ([], 0)
+    assert [t['id'] for t in read(out, store('list', '--known'))['threads'] if t['author'] == 'Dana'] == taken['added']
+
+
+def test_the_read_command(tmp_path):
+    out, known = written(tmp_path, ['משפט אחד.'], [], [com(1, 0, 'אחד')])
+    (tmp_path / 'known.json').write_text(json.dumps(known), encoding='utf-8')
+    script = str(READER.with_name('docx_review.py'))
+    done = subprocess.run([sys.executable, script, 'read', out, '--known', str(tmp_path / 'known.json')], capture_output=True)
+    assert done.returncode == 0 and json.loads(done.stdout)['threads'][0]['id'] == cid(1)
+    (tmp_path / 'known.json').write_text('[{"id": 1}]', encoding='utf-8')
+    bad = subprocess.run([sys.executable, script, 'read', out, '--known', str(tmp_path / 'known.json')], capture_output=True)
+    assert bad.returncode == 2 and not bad.stdout
+
+
+def test_an_insertion_and_a_replacement_that_start_at_the_same_place_are_both_written(tmp_path):
+    out, known = written(tmp_path, ['a.'], [sug(1, 0, 'a', 'a א'), sug(2, 0, '.', 'a')])
+    assert visible_text(out) == 'a אa'

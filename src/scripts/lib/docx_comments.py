@@ -8,6 +8,7 @@ Used by ``docx_review.py``. It knows how to:
 * split runs at exact offsets, so a quote may cross runs and nothing else in the run is lost;
 * mark text as deleted or inserted, also inside somebody else's insertion;
 * add comments, replies and resolved marks, merging into the comment parts the file already has;
+* find where each comment sits, and read a paragraph with chosen tracked changes still marked;
 * undo its own changes and compare the result with the original.
 
 Relationship and content types come from Microsoft's Open XML SDK (data/parts/*.json) and [MS-DOCX].
@@ -899,6 +900,90 @@ def _hex(value: Optional[str]) -> int:
         return int(value or '', 16)
     except ValueError:
         return -1
+
+
+# ---------------------------------------------------------------- reading back
+
+Place = Tuple[int, int]  # paragraph number, offset in its accepted text
+
+
+def comment_marks(container: Any) -> Dict[str, Dict[str, Place]]:
+    """Comment w:id -> where its 'start', 'end' and 'ref' sit, counting the paragraphs of ``container``."""
+    number = {p: n for n, p in enumerate(container.iter(P))}
+    length: Dict[int, int] = {}
+    found: Dict[str, Dict[str, Place]] = {}
+    waiting: List[str] = []  # ranges that start between two paragraphs
+    last: List[int] = []
+    names = {W + 'commentRangeStart': 'start', W + 'commentRangeEnd': 'end', W + 'commentReference': 'ref'}
+
+    def mark(el: Any, at: Optional[int]) -> None:
+        cid, what = el.get(W + 'id'), names[el.tag]
+        if cid is None:
+            return
+        if at is None:
+            if what == 'start':
+                waiting.append(cid)
+                return
+            if not last:
+                return
+            at = last[-1]
+        found.setdefault(cid, {}).setdefault(what, (at, length.get(at, 0)))
+
+    def walk(el: Any, at: Optional[int], counted: bool) -> None:
+        for child in el:
+            if not isinstance(child.tag, str) or child.tag in (W + 'pPr', W + 'rPr', MC + 'Fallback'):
+                continue
+            if child.tag == P:
+                n = number[child]
+                length[n] = 0
+                for cid in waiting:
+                    found.setdefault(cid, {}).setdefault('start', (n, 0))
+                del waiting[:]
+                walk(child, n, True)
+                last.append(n)
+            elif child.tag in names:
+                mark(child, at)
+            elif child.tag == R:
+                for c in child:
+                    if c.tag in names:
+                        mark(c, at)
+                    elif letters(c) is not None:
+                        if counted and at is not None:
+                            length[at] += len(letters(c) or '')
+                    else:
+                        walk(c, at, False)  # a picture or text box: its paragraphs count themselves
+            else:
+                walk(child, at, counted and child.tag not in GONE and child.tag not in MATH)
+
+    walk(container, None, True)
+    return found
+
+
+Owner = Tuple[str, str]  # author and date of a tracked change
+Token = Tuple[str, str, Optional[Owner]]  # letter, '=' plain, '+' inserted or '-' deleted, whose change
+
+
+def tokens(p: Any, ours: Set[Owner]) -> List[Token]:
+    """The letters of a paragraph with the tracked changes of ``ours`` still marked.
+
+    Anybody else's insertions read as plain text and their deletions are left out, as in ``text_of``."""
+    out: List[Token] = []
+
+    def walk(el: Any, kind: str, owner: Optional[Owner]) -> None:
+        for child in el:
+            if child.tag == R:
+                for c in child:
+                    text = (c.text or '') if c.tag == W + 'delText' else letters(c)
+                    out.extend((letter, kind, owner) for letter in text or '')
+            elif isinstance(child.tag, str) and child.tag not in (W + 'pPr', W + 'rPr', P, MC + 'Fallback') + MATH:
+                key = (child.get(W + 'author', ''), child.get(W + 'date', ''))
+                if child.tag in (W + 'ins', W + 'del') and key in ours:
+                    walk(child, '+' if child.tag == W + 'ins' else '-', key)
+                elif child.tag not in GONE:
+                    walk(child, kind, owner)
+
+    walk(p, '=', None)
+    return out
 
 
 # ---------------------------------------------------------------- the round trip
