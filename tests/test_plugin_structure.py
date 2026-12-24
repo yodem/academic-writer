@@ -167,6 +167,8 @@ class TestAgents(unittest.TestCase):
         "proofread-reviewer.md",
         "comment-checker.md",
         "comment-responder.md",
+        "book-reader.md",
+        "book-reviewer.md",
     ]
 
     def test_all_required_agents_exist(self):
