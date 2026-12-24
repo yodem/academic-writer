@@ -248,7 +248,10 @@ class Parts:
 
 
 def read(path):
-    return Reader(Parts(path)).run()
+    try:
+        return Reader(Parts(path)).run()
+    except ET.ParseError:
+        raise dc.Refused('The Word file looks damaged: one of its parts cannot be read. Open it in Word, save it again and retry.')
 
 
 if __name__ == '__main__':

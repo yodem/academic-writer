@@ -23386,8 +23386,8 @@ var TroveBackend = class {
     try {
       const out = (await this.run(["shelf", "current"])).trim();
       if (!out || /^no active shelf/iu.test(out)) return void 0;
-      const named = out.match(/^(?:active shelf|shelf)\s*[:=]\s*(.+)$/imu)?.[1];
-      const line = (named ?? out.split("\n")[0] ?? "").trim();
+      const named2 = out.match(/^(?:active shelf|shelf)\s*[:=]\s*(.+)$/imu)?.[1];
+      const line = (named2 ?? out.split("\n")[0] ?? "").trim();
       return line || void 0;
     } catch {
       return void 0;
@@ -23655,7 +23655,11 @@ function realPath(path2) {
   try {
     return realpathSync(path2);
   } catch {
-    if (lstatSync(path2, { throwIfNoEntry: false })) return void 0;
+    try {
+      if (lstatSync(path2, { throwIfNoEntry: false })) return void 0;
+    } catch {
+      return void 0;
+    }
     const above = dirname2(path2);
     const real = above === path2 ? above : realPath(above);
     return real === void 0 ? void 0 : join2(real, basename2(path2));
@@ -46899,8 +46903,8 @@ function installPaths(home) {
   return { home, venv, python: venvPython(venv), library: join9(home, "library"), installed: join9(home, "installed.json"), lock: join9(home, "install.lock") };
 }
 function resolveHome(env, dataDirectory) {
-  const named = env.AW_PAGEINDEX_HOME?.trim();
-  if (named) return resolve7(named);
+  const named2 = env.AW_PAGEINDEX_HOME?.trim();
+  if (named2) return resolve7(named2);
   if (dataDirectory) return join9(resolve7(dataDirectory), "pageindex");
   const plugin2 = env.CLAUDE_PLUGIN_DATA?.trim();
   return plugin2 ? join9(resolve7(plugin2), "pageindex") : null;
@@ -51270,6 +51274,13 @@ var STRAIGHT = '"\u05F4\u201D';
 var PAIRS = { "\u201C": "\u201D", "\u201E": "\u201C\u201D", "\xAB": "\xBB", "\u2018": "\u2019" };
 var letter = (char) => new RegExp("\\p{L}", "u").test(char ?? "");
 var space = (char) => char === void 0 || /\s/u.test(char);
+function marksByRule(words, opening) {
+  const hebrew = words.match(/[א-ת]/gu)?.length ?? 0;
+  const latin = words.match(/[A-Za-z]/gu)?.length ?? 0;
+  if (!hebrew && !latin) return void 0;
+  if (hebrew >= latin) return /["״“”„]/u.test(opening) ? ['"', '"'] : void 0;
+  return /["״“”„'‘]/u.test(opening) ? ["\u201C", "\u201D"] : void 0;
+}
 var inWord = (text4, at) => letter(text4[at - 1]) && letter(text4[at + 1]);
 var afterPrefix = (text4, at) => inWord(text4, at) && letter(text4[at + 2]) && /(?:^|[^א-ת"״'׳])[והבכלמש]{1,3}$/u.test(text4.slice(0, at));
 var opens = (text4, at) => !space(text4[at + 1]) && (!letter(text4[at - 1]) || afterPrefix(text4, at));
@@ -51912,7 +51923,9 @@ function allRounds(store2) {
 }
 function saveRound(store2, round) {
   const { v, run, book, round: name, geminiOnly, word, reviewers, notRun, unchecked, gemini: gemini2, checks, refused, chat, rejectedBefore } = round;
-  writeJson(roundFile(store2), { v, run, ...book ? { book } : {}, round: name, geminiOnly, file: basename10(word), reviewers: Object.keys(reviewers), notRun, unchecked, gemini: gemini2, checks, refused, chat, ...rejectedBefore ? { rejectedBefore } : {} });
+  const file = roundFile(store2);
+  writeJson(`${file}.new`, { v, run, ...book ? { book } : {}, round: name, geminiOnly, file: basename10(word), reviewers: Object.keys(reviewers), notRun, unchecked, gemini: gemini2, checks, refused, chat, ...rejectedBefore ? { rejectedBefore } : {} });
+  renameSync4(`${file}.new`, inReview(file));
 }
 function ownFile(store2, name) {
   const folder = dirname8(resolve12(store2.project, store2.article));
@@ -51960,7 +51973,7 @@ function loadRound(store2) {
   try {
     raw = JSON.parse(readText(roundFile(store2)));
   } catch {
-    return void 0;
+    raw = void 0;
   }
   const round = readRound(store2, raw);
   if (!round) throw fail(`the record of this round is damaged or was changed by hand: ${roundFile(store2)}. Move that file away and prepare the review again. The comments and the Word files stay as they are.`);
@@ -52251,7 +52264,7 @@ function prepare(store2, asked) {
   const plan2 = { run: "", round: choice.round, why: choice.why, word: shown3, created: word.created, agents: [], gemini: [], notRun: choice.notRun, checks: 0, more: "", ...warnings.length ? { warnings } : {} };
   recordNotRun(store2, state, choice.notRun);
   if (!choice.members.length) return plan2;
-  remove(folder);
+  for (const name of existsSync11(folder) ? readdirSync4(folder) : []) if (name !== basename10(roundFile(store2))) remove(join17(folder, name));
   const run = book ? book.run : asked.geminiOnly && before?.geminiOnly && Object.entries(before.reviewers).some(([member]) => !finished2(state, member)) ? before.run : newRun();
   plan2.run = run;
   const dump = join17(folder, "article.jsonl");
@@ -52379,9 +52392,10 @@ function scorecardComments(answer, paragraphs2) {
     const to = SCORE_COMMENT[String(item.dimension)];
     if (!finding) continue;
     const quote2 = typeof item.quote === "string" ? item.quote.trim() : "";
-    const holds = quote2 ? paragraphs2.filter((row) => row.part === "body" && row.text.includes(quote2)) : [];
-    const paragraph = holds.find((row) => row.p === item.p) ?? (holds.length === 1 ? holds[0] : void 0);
-    if (to && paragraph) comments.push({ ...to, kind: "problem", severity: "medium", part: "body", p: paragraph.p, quote: quote2, occurrence: 1, body: finding });
+    const holds = quote2 ? paragraphs2.filter((row) => row.text.includes(quote2)) : [];
+    const inBody = holds.filter((row) => row.part === "body");
+    const paragraph = holds.find((row) => row.part === (item.part ?? "body") && row.p === item.p) ?? (holds.length === 1 ? holds[0] : inBody.length === 1 && (item.part ?? "body") === "body" ? inBody[0] : void 0);
+    if (to && paragraph) comments.push({ ...to, kind: "problem", severity: "medium", part: paragraph.part, p: paragraph.p, quote: quote2, occurrence: 1, body: finding });
     else chat.push(finding);
   }
   return { scores, total, max: card.scoring.totalMax, grade: [...card.scoring.grades].sort((a, b) => b.min - a.min).find((row) => total >= row.min)?.label ?? "", passed: total >= thresholds_default.selfReview.passThreshold, comments, chat };
@@ -52398,9 +52412,18 @@ function collect(store2, options = {}) {
     if (entry.engine !== "claude") continue;
     const result = { state: "finished", added: 0, refused: 0 };
     let answered = 0;
+    let waiting2 = 0;
+    const refusedFile = (part) => part.answer.replace(/\.txt$/u, ".refused.json");
+    const refusedOf = (part) => {
+      const list = options.retry && existsSync11(refusedFile(part)) ? parseAnswer(readText(refusedFile(part))) : void 0;
+      return Array.isArray(list) ? list.length : 0;
+    };
     for (const part of entry.parts) {
       const path2 = options.retry ? part.retry : part.answer;
-      if (options.retry && !existsSync11(path2)) continue;
+      if (options.retry && !existsSync11(path2)) {
+        waiting2 += refusedOf(part);
+        continue;
+      }
       const answer = existsSync11(path2) ? parseAnswer(readText(path2)) : void 0;
       let values;
       if (name === "citations") {
@@ -52418,6 +52441,7 @@ function collect(store2, options = {}) {
         }
       } else values = Array.isArray(answer) ? answer : isRecord4(answer) && Array.isArray(answer.comments) ? answer.comments : void 0;
       if (!values) {
+        waiting2 += refusedOf(part);
         result.state = "failed";
         result.reason = existsSync11(path2) ? "its answer was not the expected list" : "no answer was saved";
         continue;
@@ -52427,8 +52451,9 @@ function collect(store2, options = {}) {
       result.added += added.added.length;
       result.refused += added.refused.length;
       round.unchecked.push(...added.added);
+      if (!options.retry) remove(refusedFile(part));
       if (added.refused.length && !options.retry && name !== "citations" && name !== "scorecard") {
-        const file = path2.replace(/\.txt$/u, ".refused.json");
+        const file = refusedFile(part);
         writeJson(file, added.refused.map((item) => ({ reason: item.message, comment: values[item.index] })));
         retry.push({ reviewer: name, agent: part.agent, prompt: `${part.prompt}
 Some comments of your earlier answer could not be placed. They are listed with the reason in: ${file}
@@ -52441,7 +52466,10 @@ Return only corrected versions of those comments, in the same format, and leave 
       reviewers[name] = result;
       markReviewer(store2, { reviewer: stateName(name), ...ofChapter(store2), state: result.state === "failed" ? "failed" : "finished", ...result.reason ? { reason: result.reason } : {} });
     }
-    if (result.refused) round.refused[name] = (options.retry ? 0 : round.refused[name] ?? 0) + result.refused;
+    if (!options.retry || answered) {
+      if (result.refused + waiting2) round.refused[name] = result.refused + waiting2;
+      else delete round.refused[name];
+    }
   }
   round.chat = [...new Set(round.chat)];
   saveRound(store2, round);
@@ -52943,10 +52971,9 @@ function findQuote(text4, quote2, occurrence) {
   const own = text4.slice(span.start, span.end);
   return { ...span, quote: own, occurrence: hitsOf(text4, own).indexOf(span.start) + 1 };
 }
-var quotationSpans = (text4) => quotationsIn(text4).closed.map(([from, to]) => [from + 1, to - 1]);
 function guardedSpans(text4) {
-  const { open: open4 } = quotationsIn(text4);
-  return [...quotationSpans(text4), ...open4 === void 0 ? [] : [[open4 + 1, text4.length]]];
+  const { closed, open: open4 } = quotationsIn(text4);
+  return [...closed, ...open4 === void 0 ? [] : [[open4, text4.length]]];
 }
 var isBlockQuotation = (paragraph) => /quot|ציטוט|^BlockText$/i.test(paragraph.style);
 var INLINE_CITATION = /[([][^()[\]]*(?:\d|,|@|\^|עמ['׳]|(?<![א-ת])(?:שם|ראו|ראה|השוו)(?![א-ת])|\b(?:ibid|cf|see|pp?)\b)[^()[\]]*[)\]]/iu;
@@ -52955,7 +52982,15 @@ function restsOnSource(paragraph) {
 }
 function changesQuotation(paragraph, start, end2, replacement) {
   if (isBlockQuotation(paragraph)) return true;
-  return guardedSpans(paragraph.text).some(([from, to]) => start < to && end2 > from && !(start <= from && end2 >= to && replacement.includes(paragraph.text.slice(from, to))));
+  const { text: text4 } = paragraph;
+  const { open: open4 } = quotationsIn(text4);
+  return guardedSpans(text4).some(([from, to]) => {
+    if (start >= to || end2 <= from) return false;
+    if (start > from || end2 < to) return true;
+    const words = text4.slice(from + 1, to - 1);
+    const marks = from === open4 ? void 0 : marksByRule(words, text4[from]);
+    return !replacement.includes(text4.slice(from, to)) && !(marks && replacement.includes(`${marks[0]}${words}${marks[1]}`));
+  });
 }
 var placeKey = (part, p) => `${part}#${p}`;
 var dumpOf = (paragraphs2) => new Map(paragraphs2.map((row) => [placeKey(row.part, row.p), row]));
@@ -52983,7 +53018,7 @@ function checkEdit(dump, edit) {
   const at = locate2(dump, edit);
   if (isRefusal(at)) return at;
   if (edit.replacement === at.found.quote) return { code: "no-change", message: "the replacement is the same as the quote" };
-  if (changesQuotation(at.paragraph, at.found.start, at.found.end, edit.replacement)) return { code: "inside-quotation", message: "the replacement changes words inside a quotation: say it in the comment instead" };
+  if (changesQuotation(at.paragraph, at.found.start, at.found.end, edit.replacement)) return { code: "inside-quotation", message: "the replacement changes a quotation or its marks: say it in the comment instead" };
   const { part, p, quote: quote2, occurrence, prefix, suffix } = anchorAt(at);
   return { part, p, quote: quote2, occurrence, prefix, suffix, replacement: edit.replacement };
 }
@@ -54142,6 +54177,12 @@ function stretch(all, from, to) {
   return [...body, ...all.filter((row) => marks.has(row.part) && row.text.trim())];
 }
 var HOW = 'Open the file in Word, give the title of every chapter the style "Heading 1" (the Styles list on the Home tab), save it and run this again. Or put every chapter in a file of its own, all in one folder, and give the folder.';
+function openingOf(all, first) {
+  const rows = stretch(all, 0, first);
+  const words = wordsIn(rows);
+  if (words < settings2.bookOpeningWords) return { rows, words };
+  return { rows, words, title: hebrewShare(rows.map((row) => row.text).join("\n")) ? "\u05DC\u05E4\u05E0\u05D9 \u05D4\u05E4\u05E8\u05E7 \u05D4\u05E8\u05D0\u05E9\u05D5\u05DF" : "Before the first chapter" };
+}
 function chaptersOfFile(at, level, used) {
   const store2 = openStore(at.project, at.path);
   const word = currentWord(store2);
@@ -54156,10 +54197,8 @@ function chaptersOfFile(at, level, used) {
     const rows = stretch(all, row.p, starts2[i2 + 1]?.p ?? end2);
     return { title: row.text.trim(), rows, all, store: store2, word: word.path, created: word.created, warning: word.warning, hash: hashOf(rows) };
   });
-  const before = stretch(all, 0, starts2[0].p);
-  const opening = wordsIn(before);
-  if (opening < settings2.bookOpeningWords) return { found, opening, level: top };
-  const title = hebrewShare(before.map((row) => row.text).join("\n")) ? "\u05DC\u05E4\u05E0\u05D9 \u05D4\u05E4\u05E8\u05E7 \u05D4\u05E8\u05D0\u05E9\u05D5\u05DF" : "Before the first chapter";
+  const { rows: before, words, title } = openingOf(all, starts2[0].p);
+  if (title === void 0) return { found, opening: words, level: top };
   return { found: [{ title, rows: before, all, store: store2, word: word.path, created: word.created, warning: word.warning, hash: hashOf(before) }, ...found], opening: 0, level: top };
 }
 function chaptersOfFolder(at, used) {
@@ -54262,7 +54301,9 @@ function chaptersIn(store2, all) {
   if (!book || book.chapters.some((chapter) => chapter.stem !== void 0)) return void 0;
   const top = book.level;
   const starts2 = all.filter((row) => row.part === "body" && row.heading === top && row.text.trim() && !/^toc/iu.test(row.style));
-  return starts2.map((row, i2) => ({ id: `at-${row.p}`, title: row.text.trim(), rows: stretch(all, row.p, starts2[i2 + 1]?.p ?? Number.MAX_SAFE_INTEGER) }));
+  const opening = starts2[0] && openingOf(all, starts2[0].p);
+  const before = opening?.title === void 0 ? [] : [{ id: "at-start", title: opening.title, rows: opening.rows }];
+  return [...before, ...starts2.map((row, i2) => ({ id: `at-${row.p}`, title: row.text.trim(), rows: stretch(all, row.p, starts2[i2 + 1]?.p ?? Number.MAX_SAFE_INTEGER) }))];
 }
 function around(all, places) {
   const filled = all.filter((row) => row.text.trim());
@@ -54420,19 +54461,19 @@ function need(store2) {
   if (!revision) throw fail4(`the record of this round is damaged or was changed by hand: ${fileOf(store2)}. Run "aw revise prepare" again. The comments and the Word files stay as they are.`);
   return revision;
 }
+var named = (path2) => basename14(path2, ".txt");
 function save(store2, revision) {
   const { word, dump: _dump, answers: answers2, audits, ...kept } = revision;
-  const named = (path2) => basename14(path2, ".txt");
   writeJson(fileOf(store2), { ...kept, file: basename14(word), answers: answers2.map(named), audits: audits.map(({ answer, entries }) => ({ name: named(answer), entries })) });
 }
 var shown2 = (store2, path2) => relative5(store2.project, path2).replace(/\\/gu, "/");
 function wordFile(store2, take) {
   const article = resolve16(store2.project, store2.article);
-  const named = /\.docx$/iu.test(article);
-  if (named && !existsSync15(article)) throw fail4(`there is no file ${shown2(store2, article)}`);
+  const named2 = /\.docx$/iu.test(article);
+  if (named2 && !existsSync15(article)) throw fail4(`there is no file ${shown2(store2, article)}`);
   const recorded = whichWord(store2, take, "revise", true);
   if (recorded !== void 0) return recorded;
-  const word = named ? article : join21(dirname11(article), `${splitName(article).stem}.docx`);
+  const word = named2 ? article : join21(dirname11(article), `${splitName(article).stem}.docx`);
   if (!existsSync15(word)) throw fail4(`${shown2(store2, article)} has no Word file yet. Run /academic-writer:write review first, or name the Word file that holds your comments.`);
   return word;
 }
@@ -54476,22 +54517,34 @@ function inChapters(asked, chapters) {
 }
 function otherChapter(store2, file, quotes) {
   const folder = dirname11(file);
+  if (!isInside(realPath(store2.project), folder)) return void 0;
   const stems = [.../* @__PURE__ */ new Set([splitName(file).stem, ...(existsSync15(folder) ? readdirSync8(folder) : []).filter((name) => /^[^~.].*\.docx$/iu.test(name)).map((name) => splitName(name).stem)])];
-  let named;
+  let named2;
   for (const stem of stems) {
     const word = [loadState(openStore(store2.project, join21(folder, `${stem}.docx`))).file?.path, join21(folder, `${stem}.docx`)].flatMap((path2) => path2 === void 0 ? [] : [resolve16(store2.project, path2)]).find((path2) => existsSync15(path2));
     if (!word) continue;
     const rows = dumpArticle(inProject(store2.project, word, "revise"));
     if (quotes.every((quote2) => rows.some((row) => row.text.includes(quote2)))) return rows;
-    if (stem === splitName(file).stem) named = rows;
+    if (stem === splitName(file).stem) named2 = rows;
   }
-  return named;
+  return named2;
 }
 function lastResponder(store2, revision, state, paragraphs2, whole4) {
   const list = revision.later.flatMap((id) => state.comments.get(id) ?? []);
   const dump = join21(folderOf2(store2), "two-chapters.jsonl");
   writeText(dump, dumpLines(whole4 ? paragraphs2 : around(paragraphs2, list.flatMap((c) => [c, ...c.secondQuote && c.secondQuote.file === void 0 ? [c.secondQuote] : []]))));
   const who = responderFor(store2, "last", dump, list);
+  const lines = betweenChapters(store2, list, whole4);
+  if (revision.settled.some((outcome) => outcome.edits?.length)) {
+    const stay = join21(folderOf2(store2), "edits-that-stay.json");
+    writeJson(stay, revision.settled.flatMap((outcome) => outcome.edits ?? []).map(({ part, p, quote: quote2, replacement }) => ({ part, p, quote: quote2, replacement })));
+    lines.push(`The edits of the other comments, which stay and must not be overlapped: ${stay}`);
+  }
+  Object.assign(revision, { asking: revision.later, later: [], answers: [who.answer], problems: [] });
+  return { ...who, prompt: `${who.prompt}
+${lines.join("\n")}` };
+}
+function betweenChapters(store2, list, whole4) {
   const lines = ["The article is one or more chapters of a book. Some of these comments speak of two chapters: look at both places before you answer."];
   if (!whole4) lines.push("The article file holds the headings of the book and the passages around the places, not every chapter whole.");
   [...new Set(list.flatMap((c) => c.secondQuote?.file ?? []))].forEach((file, i2) => {
@@ -54502,18 +54555,12 @@ function lastResponder(store2, revision, state, paragraphs2, whole4) {
     lines.push(`The other chapter, where secondQuote.file is ${file}: ${text4}`);
   });
   if (lines.some((line) => line.startsWith("The other chapter"))) lines.push("Edits can be made only in the article file. When the other chapter is the one to change, ask the author, with the exact words to change there.");
-  if (revision.settled.some((outcome) => outcome.edits?.length)) {
-    const stay = join21(folderOf2(store2), "edits-that-stay.json");
-    writeJson(stay, revision.settled.flatMap((outcome) => outcome.edits ?? []).map(({ part, p, quote: quote2, replacement }) => ({ part, p, quote: quote2, replacement })));
-    lines.push(`The edits of the other comments, which stay and must not be overlapped: ${stay}`);
-  }
-  Object.assign(revision, { asking: revision.later, later: [], answers: [who.answer] });
-  return { ...who, prompt: `${who.prompt}
-${lines.join("\n")}` };
+  return lines;
 }
 var LANGUAGE2 = ["hebrew", "grammar", "proofread", "editor"];
 var said = (c) => c.reviewer === "author" || c.replies.some((reply) => !reply.own);
 function prepareRevision(store2, options = {}) {
+  if (options.run !== void 0 && !REVISE_RUN.test(options.run)) throw fail4('the name given with --run can hold only letters without accents, digits, ".", "_" and "-", up to 80 of them, and cannot start with a full stop');
   const word = wordFile(store2, options.take);
   if (typeof word !== "string") return word;
   inProject(store2.project, word, "revise");
@@ -54622,6 +54669,7 @@ function checkAnswer(store2, options = {}) {
   if (revision.done) throw fail4('this round is finished: run "aw revise prepare" to start the next one');
   if (!revision.asked.length) return { ready: true, audit: [], groups: [] };
   if (revision.checked) return ready(store2, revision);
+  if (options.retry && !revision.problems.length) throw fail4('no comment waits for a second answer: run "aw revise check" without --retry');
   const paragraphs2 = dumpFile(revision.dump);
   const texts = textsOf(paragraphs2);
   const state = loadState(store2);
@@ -54646,10 +54694,13 @@ function checkAnswer(store2, options = {}) {
           return c ? [c, ...c.secondQuote && c.secondQuote.file === void 0 ? [c.secondQuote] : []] : [];
         }))));
       }
+      const last = named(revision.answers[0]) === "responder-last";
+      const both = last ? betweenChapters(store2, bad.flatMap(({ id }) => state.comments.get(id) ?? []), !revision.book).map((line) => `
+${line}`).join("") : "";
       return { ready: false, usable: good.length, retry: {
         agent: "academic-writer:comment-responder",
         answer: retryAnswer,
-        prompt: `${responderPrompt(dump, again, rules, rejections)}
+        prompt: `${responderPrompt(dump, again, rules, rejections)}${both}
 Your earlier answer for these comments could not be used. What was wrong with each, and the edits of the other comments that stay and must not be overlapped, are in: ${problems}
 Give one new outcome for every comment in the comments file, in the same format.`
       } };
@@ -54660,6 +54711,7 @@ Give one new outcome for every comment in the comments file, in the same format.
     const why = new Map(revision.problems.map((item) => [item.id, item.code]));
     const questions = bad.map(({ id, code }) => question(id, (PLAIN[code === "no-answer" ? why.get(id) ?? code : code] ?? PLAIN.other)[hebrew ? 0 : 1]));
     revision.outcomes.push(...good, ...questions);
+    revision.problems = [];
   }
   if (revision.later.length) {
     revision.settled = revision.outcomes;
@@ -59106,8 +59158,8 @@ function pageRange(first, last) {
 var NAMED_PAGE = /(?<![\p{L}\p{N}])(?:pp?\.|pages?|עמ[׳'’]?|עמוד(?:ים)?)\s*(\d{1,5})(?:\s*[-–—]\s*(\d{1,5}))?/iu;
 var TRAILING_PAGE = /[,:\s](\d{1,5})(?:\s*[-–—]\s*(\d{1,5}))?\s*[.)\]]*\s*$/u;
 function pagesCited(segment, year) {
-  const named = NAMED_PAGE.exec(segment);
-  if (named) return pageRange(Number(named[1]), named[2] ? Number(named[2]) : Number(named[1]));
+  const named2 = NAMED_PAGE.exec(segment);
+  if (named2) return pageRange(Number(named2[1]), named2[2] ? Number(named2[2]) : Number(named2[1]));
   const trailing = TRAILING_PAGE.exec(segment.trim());
   if (!trailing) return [];
   const first = Number(trailing[1]);
