@@ -184,8 +184,27 @@
           "type": "integer",
           "minimum": 1,
           "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only when the place is in another Word file (another chapter of a book): its path relative to the project folder, with forward slashes. `add` then needs --paragraphs-for <file>=<dump>."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Filled in by the store."
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Filled in by the store."
+        },
+        "textHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Filled in by the store: textHash of the paragraph of this place."
         }
-      }
+      },
+      "description": "A second passage. A reviewer gives part, p, quote and, when needed, occurrence and file."
     },
     "edit": {
       "type": "object",
@@ -217,6 +236,14 @@
         "replacement": {
           "type": "string",
           "description": "The text that takes the place of the whole quote. An empty string deletes the quote."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Filled in by the store; leave out of a plan."
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Filled in by the store; leave out of a plan."
         }
       }
     },
@@ -456,6 +483,14 @@
           },
           "description": "w:id of each w:ins and w:del made for this comment. Word may renumber them when it saves."
         },
+        "revisionAuthor": {
+          "type": "string",
+          "description": "Author name on its tracked changes."
+        },
+        "revisionDate": {
+          "type": "string",
+          "description": "w:date of its tracked changes."
+        },
         "wordResolved": {
           "type": "boolean",
           "description": "What this plugin last wrote as resolved in Word."
@@ -633,6 +668,10 @@
           "type": "string",
           "pattern": "^([0-9a-f]{64})?$",
           "description": "sha256 of the paragraph text (UTF-8, NFC) the comment was made on; empty when p is null."
+        },
+        "secondQuote": {
+          "$ref": "#/$defs/place",
+          "description": "Where the second passage sits now."
         }
       }
     },
@@ -865,7 +904,7 @@
               "$ref": "#/$defs/reply"
             }
           },
-          "description": "A reply found in Word. One from a person opens the comment again."
+          "description": "A reply found in Word. One from a person in an open thread is followed by a status event that opens the comment again."
         },
         {
           "type": "object",
@@ -909,7 +948,7 @@
               ]
             }
           },
-          "description": "Where the comment sits in changed text; null means it was not found and is orphaned."
+          "description": "Where the comment sits in changed text; null means that it, or its second passage, was not found, so it is orphaned."
         },
         {
           "type": "object",
@@ -952,9 +991,14 @@
             "reason": {
               "type": "string",
               "description": "One plain line, never article text."
+            },
+            "chapter": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Chapter id, when one Word file holds a whole book."
             }
           },
-          "description": "One reviewer's run. A reviewer whose last state is not finished is unfinished."
+          "description": "One reviewer's run, per chapter when there is one. A reviewer whose last state is not finished is unfinished."
         }
       ]
     },
@@ -1223,7 +1267,7 @@
         },
         "author": {
           "type": "string",
-          "description": "Author name written on the new comment or tracked change."
+          "description": "Author name written in this apply: on the new comment and its tracked change, or on the reply and its tracked change."
         },
         "date": {
           "type": "string",
@@ -1349,14 +1393,23 @@
             "$ref": "#/$defs/reviewer"
           },
           "author": {
-            "type": "string"
+            "type": "string",
+            "description": "Author name on the comment itself."
           },
           "date": {
             "type": [
               "string",
               "null"
             ],
-            "description": "w:date of its tracked changes"
+            "description": "w:date of the comment itself."
+          },
+          "revisionAuthor": {
+            "type": "string",
+            "description": "Author name on its tracked changes, when it has any."
+          },
+          "revisionDate": {
+            "type": "string",
+            "description": "w:date of its tracked changes, when it has any."
           },
           "wordId": {
             "type": [
@@ -1555,6 +1608,11 @@
               "quote": {
                 "type": "string",
                 "description": "The commented text inside paragraph p only; may be empty."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
               },
               "resolved": {
                 "type": "boolean"
