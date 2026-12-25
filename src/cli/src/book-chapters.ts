@@ -92,10 +92,19 @@ export function saveBook(at: BookAt, book: Book): void {
 
 const textOf = (rows: Paragraph[]): string[] => rows.map((row) => row.text.normalize('NFC'));
 export const hashOf = (rows: Paragraph[]): string => hashText(JSON.stringify(textOf(rows)));
-/** Keeps the text a reviewer or a reader worked on, under its hash, and returns the hash. */
+const textFile = (dir: string, hash: string): string => join(dir, 'texts', `${hash}.json`);
+/** The text kept under `hash`. One that is damaged or was changed by hand is as good as missing: the chapter then counts as changed and is read again. */
+function keptText(dir: string, hash: string): string[] | undefined {
+  const file = textFile(dir, hash);
+  if (!existsSync(file)) return undefined;
+  let value: unknown;
+  try { value = JSON.parse(readText(file)); } catch { return undefined; }
+  return listOf(value, isText) && hashText(JSON.stringify(value)) === hash ? value as string[] : undefined;
+}
+/** Keeps the text a reviewer or a reader worked on, under its hash, and returns the hash. A damaged one is written again. */
 export function keepText(dir: string, rows: Paragraph[]): string {
-  const hash = hashOf(rows); const file = join(dir, 'texts', `${hash}.json`);
-  if (!existsSync(file)) writeJson(file, textOf(rows));
+  const hash = hashOf(rows);
+  if (!keptText(dir, hash)) writeJson(textFile(dir, hash), textOf(rows));
   return hash;
 }
 type Change = { quote: string; replacement: string };
@@ -120,10 +129,8 @@ export function onlyOurs(was: string, now: string, changes: Change[]): boolean {
 export function sameText(dir: string, hash: string | undefined, chapter: { rows: Paragraph[]; hash: string }, changes: () => Change[]): boolean {
   if (hash === undefined) return false;
   if (hash === chapter.hash) return true;
-  const file = join(dir, 'texts', `${hash}.json`);
-  if (!existsSync(file)) return false;
-  const was = JSON.parse(readFileSync(file, 'utf8')) as string[]; const now = textOf(chapter.rows);
-  return was.length === now.length && was.every((text, i) => onlyOurs(text, now[i]!, text === now[i] ? [] : changes()));
+  const was = keptText(dir, hash); const now = textOf(chapter.rows);
+  return was !== undefined && was.length === now.length && was.every((text, i) => onlyOurs(text, now[i]!, text === now[i] ? [] : changes()));
 }
 
 // ---------------------------------------------------------------- where the chapters are
@@ -203,7 +210,7 @@ export function look(at: BookAt, book: Book | undefined, level = book?.level): L
   const saved = book?.chapters ?? [];
   const pairs = new Map<Found, Saved>(); const taken = new Set<Saved>();
   const bare = (rows: string[]): string => JSON.stringify(rows.slice(1));
-  const kept = (was: Saved): string[] => { const file = join(at.dir, 'texts', `${was.hash}.json`); return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as string[] : []; };
+  const kept = (was: Saved): string[] => keptText(at.dir, was.hash) ?? [];
   // a command that was stopped while files changed names left the comments waiting
   const storeOf = (was: Saved): Store => { const store = chapterStore(at, was.stem!); const aside = asideOf(at, was.id); return existsSync(aside) ? { ...store, folder: inReview(aside) } : store; };
   const once = (title: string): boolean => found.filter((one) => one.title === title).length === 1 && saved.filter((one) => one.title === title).length === 1;

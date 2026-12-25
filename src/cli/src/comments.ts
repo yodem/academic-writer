@@ -147,18 +147,37 @@ const INLINE_CITATION = /[([][^()[\]]*(?:\d|,|@|\^|עמ['׳]|(?<![א-ת])(?:שם
 export function restsOnSource(paragraph: Paragraph): boolean {
   return Boolean(paragraph.notes?.length) || isBlockQuotation(paragraph) || INLINE_CITATION.test(paragraph.text) || guardedSpans(paragraph.text).length > 0;
 }
-/** True when an edit would change a quotation or its marks. A longer edit that keeps the quotation as it is is allowed, and so is one that keeps
- * its words and gives it, on both sides, the marks that the author's typography rules ask for. */
+/** True when `text` holds a copy of its own for each of these quotations, in any order. A quotation is given as the forms it may have. */
+function holdsEach(text: string, wanted: string[][]): boolean {
+  const kinds = [...new Map(wanted.map((forms) => [forms.join('\n'), forms])).entries()];
+  const hits = kinds.flatMap(([, forms], kind) => forms.flatMap((form) => hitsOf(text, form).map((start) => ({ kind, start, end: start + form.length })))).sort((a, b) => a.start - b.start);
+  const failed = new Set<string>();
+  const from = (i: number, free: number, left: number[]): boolean => {
+    if (left.every((count) => count === 0)) return true;
+    while (i < hits.length && (hits[i]!.start < free || !left[hits[i]!.kind])) i += 1;
+    const hit = hits[i]; const key = `${i} ${left}`;
+    if (!hit || failed.has(key)) return false;
+    if (from(i + 1, hit.end, left.map((count, kind) => kind === hit.kind ? count - 1 : count))) return true;
+    // passing over a copy can only help when a copy of another quotation overlaps it
+    if (hits.some((other, j) => j > i && other.start < hit.end && other.kind !== hit.kind && left[other.kind]) && from(i + 1, free, left)) return true;
+    failed.add(key);
+    return false;
+  };
+  return from(0, 0, kinds.map(([name]) => wanted.filter((forms) => forms.join('\n') === name).length));
+}
+/** True when an edit would change a quotation or its marks. A longer edit that keeps every quotation as it is is allowed, and so is one that keeps
+ * the words and gives them, on both sides, the marks that the author's typography rules ask for. Of two equal quotations each needs its own copy. */
 function changesQuotation(paragraph: Paragraph, start: number, end: number, replacement: string): boolean {
   if (isBlockQuotation(paragraph)) return true;
   const { text } = paragraph; const { open } = quotationsIn(text);
-  return guardedSpans(text).some(([from, to]) => {
-    if (start >= to || end <= from) return false;
-    if (start > from || end < to) return true;
+  const touched = guardedSpans(text).filter(([from, to]) => start < to && end > from);
+  if (touched.some(([from, to]) => start > from || end < to)) return true;
+  // what stands after a mark that is never closed is kept with it, the quotations there too
+  return !holdsEach(replacement, touched.filter(([from]) => open === undefined || from <= open).map(([from, to]) => {
     const words = text.slice(from + 1, to - 1);
     const marks = from === open ? undefined : marksByRule(words, text[from]!);
-    return !replacement.includes(text.slice(from, to)) && !(marks && replacement.includes(`${marks[0]}${words}${marks[1]}`));
-  });
+    return [...new Set([text.slice(from, to), ...(marks ? [`${marks[0]}${words}${marks[1]}`] : [])])];
+  }));
 }
 
 type Dump = Map<string, Paragraph>;

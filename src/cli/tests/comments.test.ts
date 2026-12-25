@@ -136,6 +136,33 @@ test('the marks of a quotation are part of it, and only the typography rules may
   ] as const) assert.equal(code(text, quote, replacement), 'ok', `${quote} > ${replacement}`);
 });
 
+test('every quotation in a longer edit needs a copy of its own in the replacement', () => {
+  const code = (text: string, replacement: string): string => {
+    const row: Paragraph = { p: 0, part: 'body', style: '', heading: null, text };
+    const checked = checkComment({ ...by('proofread'), category: 'typography', kind: 'problem', p: 0, quote: text, replacement, occurrence: 1 }, textsOf([row]));
+    return 'code' in checked ? checked.code : 'ok';
+  };
+  const twice = 'כתב "השער נפתח" ושוב "השער נפתח" ויצא'; const mixed = 'כתב “השער נפתח” ושוב "השער נפתח" ויצא';
+  const inner = 'he wrote “the “old gate” fell” and “old gate” there'; const unclosed = 'כתב "השער נפתח" ואז “השער "השער נפתח" בלי סוף';
+  for (const [text, replacement] of [
+    [twice, 'כתב "השער נפתח" ושוב "השער נסגר" ויצא'], [twice, 'כתב "השער נסגר" ושוב "השער נפתח" ויצא'], [twice, 'כתב "השער נפתח" ויצא'], [twice, 'כתב "השער נפתח" ושוב השער נפתח ויצא'],
+    [mixed, 'כתב "השער נפתח" ויצא'], [mixed, 'כתב “השער נפתח” ושוב “השער נפתח” ויצא'],
+    // the copy inside the longer quotation belongs to that one
+    [inner, 'he wrote “the “old gate” fell” there'], [inner, 'he wrote “old gate” and “old gate” there'],
+    [unclosed, 'טען ואז “השער "השער נפתח" בלי סוף'],
+  ] as const) assert.equal(code(text, replacement), 'inside-quotation', `${text} > ${replacement}`);
+  for (const [text, replacement] of [
+    [twice, 'טען "השער נפתח" ושוב "השער נפתח" ויצא'], [twice, 'כתב "השער נפתח" "השער נפתח" "השער נפתח"'],
+    [mixed, 'כתב "השער נפתח" ושוב "השער נפתח" ויצא'], [mixed, 'כתב "השער נפתח" ושוב “השער נפתח” ויצא'],
+    [inner, 'she wrote “the “old gate” fell” and “old gate” there'], [inner, 'she wrote “old gate” and “the “old gate” fell” there'],
+    [unclosed, 'טען "השער נפתח" ואז “השער "השער נפתח" בלי סוף'],
+    // the words between two quotations can look like a third one
+    ['a "-" and "b"-"c" here', 'a "b"-"c" and "-" here'],
+  ] as const) assert.equal(code(text, replacement), 'ok', `${text} > ${replacement}`);
+  const many = Array.from({ length: 24 }, (_, i) => i % 2 ? '“השער נפתח”' : '"השער נפתח"');
+  assert.equal(code(many.join(' '), many.slice(1).join(' ')), 'inside-quotation');
+});
+
 const HELD: [text: string, held: string][] = [
   ['הוא כתב “אמר ד"ר לוי כך” ותו לא', 'אמר ד"ר לוי כך'],
   ['הוא כתב "אמר ד"ר לוי כך" ותו לא', 'אמר ד"ר לוי כך'],

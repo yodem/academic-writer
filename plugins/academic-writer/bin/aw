@@ -51479,11 +51479,11 @@ function withTextFile(paragraphs2, work) {
   mkdirSync6(dataDir(), { recursive: true });
   const dir = mkdtempSync(join16(dataDir(), "review-"));
   try {
-    const textFile = join16(dir, "text.md");
-    writeFileSync6(textFile, body.map((item) => `${mark(item)}${item.text.replace(/[\n\r\u0085\u2028\u2029\v\f]/gu, " ")}
+    const textFile2 = join16(dir, "text.md");
+    writeFileSync6(textFile2, body.map((item) => `${mark(item)}${item.text.replace(/[\n\r\u0085\u2028\u2029\v\f]/gu, " ")}
 
 `).join(""), "utf8");
-    return work(dir, textFile, (line) => body[(line - 1) / 2]);
+    return work(dir, textFile2, (line) => body[(line - 1) / 2]);
   } finally {
     rmSync4(dir, { recursive: true, force: true });
   }
@@ -51495,7 +51495,7 @@ var warn = (message) => {
 };
 function wordListChecks(paragraphs2, say) {
   try {
-    return withTextFile(paragraphs2, (dir, textFile, at) => {
+    return withTextFile(paragraphs2, (dir, textFile2, at) => {
       const terms = readJson(join16(projectDir(), ".academic-helper", "terms.json"), {}).canon ?? [];
       const own = new Set(terms.flatMap((item) => [item.form, ...item.variants]));
       const spelling = Object.entries(FULL_SPELLING).filter(([short]) => !own.has(short));
@@ -51503,7 +51503,7 @@ function wordListChecks(paragraphs2, say) {
       const stylesFile = join16(dir, "styles.json");
       writeFileSync6(termsFile, JSON.stringify({ canon: [...terms, ...spelling.map(([short, form]) => ({ form, variants: [short] }))] }));
       writeFileSync6(stylesFile, JSON.stringify(readJson(join16(dataDir(), "voice", "style-words.json"), {})));
-      const { changes } = JSON.parse(runPython("must-catch.py", ["--text", textFile, "--style-words", stylesFile, "--terms", termsFile, "--json"]));
+      const { changes } = JSON.parse(runPython("must-catch.py", ["--text", textFile2, "--style-words", stylesFile, "--terms", termsFile, "--json"]));
       const comments = [];
       for (const change of changes) {
         const paragraph = at(change.line);
@@ -51529,8 +51529,8 @@ function wordListChecks(paragraphs2, say) {
 }
 function unknownWords(paragraphs2) {
   try {
-    return withTextFile(paragraphs2, (_dir, textFile, at) => {
-      const reply = JSON.parse(runPython("spellcheck-candidates.py", ["--input", textFile, "--allowlist", join16(pluginRoot(), "skills", "write", "references", "hspell-allowlist.txt"), "--project-allowlist", join16(projectDir(), ".academic-helper", "hspell-allowlist.txt")]));
+    return withTextFile(paragraphs2, (_dir, textFile2, at) => {
+      const reply = JSON.parse(runPython("spellcheck-candidates.py", ["--input", textFile2, "--allowlist", join16(pluginRoot(), "skills", "write", "references", "hspell-allowlist.txt"), "--project-allowlist", join16(projectDir(), ".academic-helper", "hspell-allowlist.txt")]));
       const seen = /* @__PURE__ */ new Set();
       return (reply.candidates ?? []).flatMap(({ line, token }) => {
         const paragraph = at(line);
@@ -52980,17 +52980,34 @@ var INLINE_CITATION = /[([][^()[\]]*(?:\d|,|@|\^|עמ['׳]|(?<![א-ת])(?:שם|�
 function restsOnSource(paragraph) {
   return Boolean(paragraph.notes?.length) || isBlockQuotation(paragraph) || INLINE_CITATION.test(paragraph.text) || guardedSpans(paragraph.text).length > 0;
 }
+function holdsEach(text4, wanted) {
+  const kinds = [...new Map(wanted.map((forms) => [forms.join("\n"), forms])).entries()];
+  const hits = kinds.flatMap(([, forms], kind) => forms.flatMap((form) => hitsOf(text4, form).map((start) => ({ kind, start, end: start + form.length })))).sort((a, b) => a.start - b.start);
+  const failed = /* @__PURE__ */ new Set();
+  const from = (i2, free, left) => {
+    if (left.every((count3) => count3 === 0)) return true;
+    while (i2 < hits.length && (hits[i2].start < free || !left[hits[i2].kind])) i2 += 1;
+    const hit = hits[i2];
+    const key = `${i2} ${left}`;
+    if (!hit || failed.has(key)) return false;
+    if (from(i2 + 1, hit.end, left.map((count3, kind) => kind === hit.kind ? count3 - 1 : count3))) return true;
+    if (hits.some((other, j) => j > i2 && other.start < hit.end && other.kind !== hit.kind && left[other.kind]) && from(i2 + 1, free, left)) return true;
+    failed.add(key);
+    return false;
+  };
+  return from(0, 0, kinds.map(([name]) => wanted.filter((forms) => forms.join("\n") === name).length));
+}
 function changesQuotation(paragraph, start, end2, replacement) {
   if (isBlockQuotation(paragraph)) return true;
   const { text: text4 } = paragraph;
   const { open: open4 } = quotationsIn(text4);
-  return guardedSpans(text4).some(([from, to]) => {
-    if (start >= to || end2 <= from) return false;
-    if (start > from || end2 < to) return true;
+  const touched = guardedSpans(text4).filter(([from, to]) => start < to && end2 > from);
+  if (touched.some(([from, to]) => start > from || end2 < to)) return true;
+  return !holdsEach(replacement, touched.filter(([from]) => open4 === void 0 || from <= open4).map(([from, to]) => {
     const words = text4.slice(from + 1, to - 1);
     const marks = from === open4 ? void 0 : marksByRule(words, text4[from]);
-    return !replacement.includes(text4.slice(from, to)) && !(marks && replacement.includes(`${marks[0]}${words}${marks[1]}`));
-  });
+    return [.../* @__PURE__ */ new Set([text4.slice(from, to), ...marks ? [`${marks[0]}${words}${marks[1]}`] : []])];
+  }));
 }
 var placeKey = (part, p) => `${part}#${p}`;
 var dumpOf = (paragraphs2) => new Map(paragraphs2.map((row) => [placeKey(row.part, row.p), row]));
@@ -54124,10 +54141,21 @@ function saveBook(at, book) {
 }
 var textOf = (rows) => rows.map((row) => row.text.normalize("NFC"));
 var hashOf = (rows) => hashText(JSON.stringify(textOf(rows)));
+var textFile = (dir, hash) => join20(dir, "texts", `${hash}.json`);
+function keptText(dir, hash) {
+  const file = textFile(dir, hash);
+  if (!existsSync14(file)) return void 0;
+  let value;
+  try {
+    value = JSON.parse(readText(file));
+  } catch {
+    return void 0;
+  }
+  return listOf(value, isText) && hashText(JSON.stringify(value)) === hash ? value : void 0;
+}
 function keepText(dir, rows) {
   const hash = hashOf(rows);
-  const file = join20(dir, "texts", `${hash}.json`);
-  if (!existsSync14(file)) writeJson(file, textOf(rows));
+  if (!keptText(dir, hash)) writeJson(textFile(dir, hash), textOf(rows));
   return hash;
 }
 function onlyOurs(was, now, changes) {
@@ -54148,11 +54176,9 @@ function onlyOurs(was, now, changes) {
 function sameText2(dir, hash, chapter, changes) {
   if (hash === void 0) return false;
   if (hash === chapter.hash) return true;
-  const file = join20(dir, "texts", `${hash}.json`);
-  if (!existsSync14(file)) return false;
-  const was = JSON.parse(readFileSync14(file, "utf8"));
+  const was = keptText(dir, hash);
   const now = textOf(chapter.rows);
-  return was.length === now.length && was.every((text4, i2) => onlyOurs(text4, now[i2], text4 === now[i2] ? [] : changes()));
+  return was !== void 0 && was.length === now.length && was.every((text4, i2) => onlyOurs(text4, now[i2], text4 === now[i2] ? [] : changes()));
 }
 function dumpOnce(at, word, used) {
   const name = `${createHash8("sha256").update(readFileSync14(word)).digest("hex")}.jsonl`;
@@ -54229,10 +54255,7 @@ function look(at, book, level = book?.level) {
   const pairs = /* @__PURE__ */ new Map();
   const taken = /* @__PURE__ */ new Set();
   const bare2 = (rows) => JSON.stringify(rows.slice(1));
-  const kept = (was) => {
-    const file = join20(at.dir, "texts", `${was.hash}.json`);
-    return existsSync14(file) ? JSON.parse(readFileSync14(file, "utf8")) : [];
-  };
+  const kept = (was) => keptText(at.dir, was.hash) ?? [];
   const storeOf = (was) => {
     const store2 = chapterStore(at, was.stem);
     const aside = asideOf(at, was.id);
@@ -62429,11 +62452,11 @@ Live model verification requires GOOGLE_API_KEY.
       return i2 >= 0 ? args[i2 + 1] : void 0;
     };
     const runId2 = value("--run");
-    const textFile = value("--text-file");
+    const textFile2 = value("--text-file");
     const language = value("--lang");
     const instruction = value("--instruction") ?? (value("--instruction-file") ? readFileSync26(value("--instruction-file"), "utf8") : void 0);
-    if (!runId2 || !textFile || !instruction || language !== "he" && language !== "en") throw new Error("ERROR edit: --text-file, --instruction or --instruction-file, --lang he|en, and --run are required");
-    process.stdout.write(`${JSON.stringify(await editText({ runId: runId2, textFile, instruction, language, out: value("--out"), section: args.includes("--section") }))}
+    if (!runId2 || !textFile2 || !instruction || language !== "he" && language !== "en") throw new Error("ERROR edit: --text-file, --instruction or --instruction-file, --lang he|en, and --run are required");
+    process.stdout.write(`${JSON.stringify(await editText({ runId: runId2, textFile: textFile2, instruction, language, out: value("--out"), section: args.includes("--section") }))}
 `);
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : "ERROR edit: unknown failure"}
