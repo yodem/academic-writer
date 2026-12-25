@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { bookAt, chaptersIn, look, onlyOurs, type BookAt } from '../src/book-chapters.ts';
+import { bookAt, chaptersIn, hashOf, keepText, look, onlyOurs, sameText, type BookAt } from '../src/book-chapters.ts';
 import { checkerStep, collectStep, confirmBook, geminiChapter, nextStep, prepareBook, runBookCli } from '../src/book.ts';
 import { loadState, openStore, type StoredComment } from '../src/comments.ts';
 import { __setTransport } from '../src/gemini.ts';
@@ -298,6 +298,37 @@ test('a text made by taking or leaving our suggestions is the same text, and any
   assert.ok(!onlyOurs('בית גדול מאוד עמד כאן', 'הבית גדול עמד שם', ours));
   assert.ok(onlyOurs('מילה מיותרת כאן', 'מילה כאן', [{ quote: ' מיותרת', replacement: '' }]));
   assert.ok(!onlyOurs('א', 'ב', []));
+});
+
+/** What can become of a kept text: cut off, another kind of value, and a list of texts that is not the one of this hash. */
+const DAMAGE: [how: string, damaged: (good: string, now: string) => string][] = [
+  ['cut off', (good) => good.slice(0, 20)], ['empty', () => ''], ['no list', () => '{"length":2}'], ['null', () => 'null'], ['a list of numbers', () => '[1,2]'], ['another text', (_good, now) => now],
+];
+for (const [how, damaged] of DAMAGE) test(`a kept text that is damaged (${how}) is as good as missing, and keeping the text again repairs it`, () => {
+  const { dir } = book('file').at;
+  const rows = (...texts: string[]): Paragraph[] => texts.map((text, p) => ({ p, part: 'body', style: '', heading: null, text }));
+  const was = rows('השער', 'בית גדול מאוד'); const now = rows('השער', 'בית גדול');
+  const same = (): boolean => sameText(dir, hashOf(was), { rows: now, hash: hashOf(now) }, () => [{ quote: 'גדול מאוד', replacement: 'גדול' }]);
+  const file = join(dir, 'texts', `${keepText(dir, was)}.json`); const good = readFileSync(file, 'utf8');
+  assert.equal(same(), true);
+  writeFileSync(file, damaged(good, JSON.stringify(now.map((row) => row.text))), 'utf8');
+  assert.equal(same(), false);
+  keepText(dir, was);
+  assert.equal(readFileSync(file, 'utf8'), good);
+  assert.equal(same(), true);
+});
+
+test('damaged kept texts do not stop the book: the chapter that changed is read again and the others are not', { skip }, () => {
+  const b = book('file'); list(b); start(b); finish(b);
+  const texts = join(b.at.dir, 'texts'); const good = new Map(readdirSync(texts).map((name) => [name, readFileSync(join(texts, name), 'utf8')]));
+  for (const [name, text] of good) writeFileSync(join(texts, name), text.slice(0, 20), 'utf8');
+  const old = (JSON.parse(readFileSync(join(b.at.dir, 'book.json'), 'utf8')) as { chapters: { hash: string }[] }).chapters.map((chapter) => `${chapter.hash}.json`);
+  inWord(join(b.root, 'book.docx'), REPLACE, 'נמצא בחצר', 'נמצא בגינה');
+  const listed = list(b);
+  assert.deepEqual([listed.estimate.chapters, listed.estimate.notes], [1, 1]);
+  start(b);
+  assert.deepEqual(finish(b).steps, [`chapter ${TITLES[1]}`, 'notes', 'compare', 'done']);
+  for (const name of [old[0]!, old[2]!]) assert.equal(readFileSync(join(texts, name), 'utf8'), good.get(name), 'repaired');
 });
 
 test('notes with a quote that is not in the chapter are asked for once more, and what is still wrong is left out', { skip }, () => {
