@@ -1,7 +1,8 @@
 // The one helper that writes and deletes in `.academic-helper`, and that the stores and the runs really go through it.
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendEvent, emit, startRunOnce } from '../src/activity.ts';
@@ -91,4 +92,22 @@ test('a name below a file is in no folder, and asking about it is no error', () 
   writeFileSync(join(root, 'a.txt'), 'x');
   assert.equal(isInside(root, join(root, 'a.txt', 'below')), false);
   assert.equal(isInside(root, join(root, 'new', 'below')), true);
+});
+
+/** Runs `work` while the first look at `path` finds nothing and `appear` puts something there right after it, as another command does. */
+function appearing<T>(path: string, appear: () => void, work: () => T): T {
+  const real = fs.realpathSync; let done = false;
+  const look = mock.method(fs, 'realpathSync', ((at: string) => {
+    try { return real(at); } catch (error) { if (at === path && !done) { done = true; appear(); } throw error; }
+  }) as typeof fs.realpathSync);
+  syncBuiltinESMExports();
+  try { const result = work(); assert.ok(done, 'the path was looked at'); return result; } finally { look.mock.restore(); syncBuiltinESMExports(); }
+}
+test('a lock that another command makes during the check is not taken for a link, and a link made then is still refused', () => {
+  const folder = join(fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'aw-appear-'))), '.academic-helper', 'reviews', 'a');
+  fs.mkdirSync(folder, { recursive: true });
+  const lock = join(folder, 'events.lock');
+  assert.equal(appearing(lock, () => fs.mkdirSync(lock), () => inWork(lock)), lock);
+  const link = join(folder, 'other.lock');
+  assert.throws(() => appearing(link, () => fs.symlinkSync(join(folder, 'nowhere'), link, 'junction'), () => inWork(link)), /a link there leads somewhere else/);
 });

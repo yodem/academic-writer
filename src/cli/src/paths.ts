@@ -22,8 +22,10 @@ export function projectDirOr(): string { return resolve(projectArgument ?? proce
 
 /** Where a path really leads: links followed, for the part of it that exists. Undefined when it goes through a link to nothing, or cannot be told. */
 export function realPath(path: string): string | undefined {
-  try { return realpathSync(path); } catch {
-    try { if (lstatSync(path, { throwIfNoEntry: false })) return undefined; } catch { return undefined; } // a name below a file, or one that may not be looked at
+  try { return realpathSync(path); } catch (error) {
+    // what was missing a moment ago and is there now, and is no link, was made by another command in between: it is where its name says
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    try { const entry = lstatSync(path, { throwIfNoEntry: false }); if (entry && (entry.isSymbolicLink() || !missing)) return undefined; } catch { return undefined; } // a name below a file, or one that may not be looked at
     const above = dirname(path);
     const real = above === path ? above : realPath(above);
     return real === undefined ? undefined : join(real, basename(path));
