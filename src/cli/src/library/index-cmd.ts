@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import thresholds from '../../../thresholds.json' with { type: 'json' };
-import type { LedgerRow } from '../ledger.ts';
+import { Budget, budgetFor, pipelineFor, type LedgerRow } from '../ledger.ts';
 import { PLAIN_ID, TroveBackend } from './backends.ts';
 import { loadLibraryConfig, type LibraryConfig, type PageindexSource } from './config.ts';
 import { appendUsage } from './eval/files.ts';
@@ -90,6 +90,7 @@ const PLAIN: Record<string, (detail: string) => string> = {
   structure_helper_missing: () => 'This book has no table of contents with hints, and the full helper that finds the structure by itself is not installed here. Install the full helper (needs Python 3.10 or newer), or use a computer that has it.',
   core_helper_missing: () => 'The summary helper is not installed. Install the built-in helper, or index without Gemini summaries.',
   missing_key: () => 'No Google (Gemini) key is available for the summaries. Add your Google key in the plugin settings, or index without summaries.',
+  dollar_limit: (detail) => `Stopped at the dollar limit of this run${detail ? ` (${detail})` : ''}. The summaries written so far are kept. To raise the limit (the author's decision), set AW_MAX_USD=<dollars> and run it again.`,
   call_cap: (detail) => `Stopped at the limit of Gemini calls${detail ? ` (${detail})` : ''}. The summaries written so far are kept; run it again to continue.`,
   model_failed: (detail) => `Gemini did not answer${detail ? ` (${detail})` : ''}. Check the key, the model name and the connection.`,
   bad_input: (detail) => `An option or the book name was not accepted${detail ? `: ${detail}` : ''}.`,
@@ -162,7 +163,7 @@ export type IndexOutcome = {
 // The fields of pilib's answer that are passed on. Anything else (a future field, an echo of the environment) never reaches the output.
 const RESULT_FIELDS = ['dry_run', 'book_id', 'trove_id', 'title', 'source', 'fallback', 'summaries', 'model', 'n_pages', 'toc_entries', 'hinted_entries', 'nodes', 'nodes_with_summary',
   'summaries_reused', 'summaries_generated', 'summary_failures', 'expected_calls', 'input_chars', 'calls', 'failures', 'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'cost_usd',
-  'cost_unknown_calls', 'call_cap', 'seconds', 'library', 'indexed_at', 'warnings'] as const;
+  'cost_unknown_calls', 'charged_usd', 'call_cap', 'seconds', 'library', 'indexed_at', 'warnings'] as const;
 
 function pick(source: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -196,7 +197,7 @@ async function recordUsage(indexer: Indexer, request: IndexRequest, result: Reco
   const row: LedgerRow = {
     run_id: request.run, step: INDEX_STEP, provider: request.summaries === 'gemini' ? 'gemini' : 'pilib', model,
     input_tokens: count(result.prompt_tokens), output_tokens: count(result.completion_tokens), cost_usd: cost,
-    latency_ms: Math.max(0, Math.round(Math.max(seconds, wallMs))), exit: ok ? 'OK' : (code === 'call_cap' ? 'CAP_REACHED' : 'ERROR'), same_family: false,
+    latency_ms: Math.max(0, Math.round(Math.max(seconds, wallMs))), exit: ok ? 'OK' : (code === 'call_cap' || code === 'dollar_limit' ? 'CAP_REACHED' : 'ERROR'), same_family: false,
   };
   return appendUsage(indexer.project, row);
 }
@@ -222,12 +223,34 @@ export async function indexBook(indexer: Indexer, request: IndexRequest): Promis
   const args = ['index-trove', request.troveId, '--summaries', request.summaries, '--max-calls', String(cap),
     ...(request.bookId ? ['--book-id', request.bookId] : []), ...(request.noFallback ? ['--no-fallback'] : []),
     ...(request.model ? ['--model', request.model] : []), ...(request.concurrency ? ['--concurrency', String(request.concurrency)] : []), ...(request.dryRun ? ['--dry-run'] : [])];
+  // Gemini summaries cost money: what is left of the run's limit is set aside, and the helper reserves the highest cost of each call inside it.
+  let settle: ((answer: Record<string, unknown> | null) => void) | undefined;
+  let release: (() => void) | undefined; // nothing was started: the money set aside is given back
+  if (request.summaries === 'gemini' && !request.dryRun) {
+    const budget = new Budget(request.run, budgetFor(pipelineFor(INDEX_STEP)), indexer.project);
+    const reservation = budget.reserveRemaining(INDEX_STEP);
+    if (reservation === null) return { ok: false, code: 'dollar_limit', message: plainFailure('dollar_limit', ''), needs_yes: false, result: { trove_id: request.troveId }, read_back: null, ledger_recorded: false };
+    if (reservation !== undefined) {
+      env.AW_INDEX_MAX_USD = String(reservation.usd);
+      release = () => reservation.settle(0);
+      // no usable amount in the answer is an unknown outcome: the reservation stays as the charge
+      settle = (answer) => {
+        // an answer that reports no calls and is no crash made none
+        const idle = answer && !count(answer.calls) && answer.code !== 'internal';
+        const spent = typeof answer?.charged_usd === 'number' ? answer.charged_usd : idle ? 0 : answer && !count(answer.cost_unknown_calls) ? answer.cost_usd : undefined;
+        if (typeof spent === 'number' && spent >= 0) reservation.settle(spent);
+      };
+    }
+  }
   const started = Date.now();
-  const captured = await runCapture(indexer.command, args, { timeoutMs: limits.index.timeoutMs, maxBuffer: limits.maxBufferBytes, env, cwd: indexer.project });
+  // runCapture rejects only before a process exists (an empty command, a spawn that throws)
+  const captured = await runCapture(indexer.command, args, { timeoutMs: limits.index.timeoutMs, maxBuffer: limits.maxBufferBytes, env, cwd: indexer.project })
+    .catch((error: unknown) => { release?.(); throw error; });
   const wall = Date.now() - started;
   if (captured.timedOut) throw new LibraryError('timeout', `ERROR library index: the PageIndex command did not finish within ${Math.round(limits.index.timeoutMs / 60000)} minutes and was stopped. The Trove copy is fine; run it again to continue (summaries already written are kept).`);
-  if (captured.spawnError) throw new LibraryError('config', `ERROR library index: the PageIndex command could not be started (${redact(captured.spawnError)}).`);
+  if (captured.spawnError) { release?.(); throw new LibraryError('config', `ERROR library index: the PageIndex command could not be started (${redact(captured.spawnError)}).`); }
   const answer = lastJson(captured.stdout);
+  settle?.(answer);
   if (answer === null) {
     if (/invalid choice|unrecognized/iu.test(captured.stderr)) throw new LibraryError('config', `ERROR library index: ${OLD_COMMAND}`);
     const tail = redact(captured.stderr).replace(/\s+/gu, ' ').trim().slice(-200);

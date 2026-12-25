@@ -29,11 +29,6 @@ test('names outside the allow-list are still dropped, in any case', () => {
   assert.deepEqual(Object.keys(env), ['Path']);
 });
 
-test('pi kind gets the OpenRouter key and no other model key', () => {
-  const env = allowedEnv({ ...BASE, ...SECRETS, PI_HOME: '/pi' }, 'pi');
-  assert.deepEqual(Object.keys(env).sort(), ['HOME', 'LANG', 'OPENROUTER_API_KEY', 'PATH', 'PI_HOME']);
-});
-
 test('the hook environment for voice pull keeps Trove variables and drops model keys', () => {
   const env = voicePullEnv({ ...BASE, ...SECRETS, TROVE_TOKEN: 't', CK_API_KEY: 'c', CLAUDE_PLUGIN_ROOT: '/r' }, '/proj');
   assert.deepEqual(Object.keys(env).sort(), ['CK_API_KEY', 'CLAUDE_PLUGIN_ROOT', 'HOME', 'LANG', 'PATH', 'TROVE_TOKEN', 'VOICE_PROJECT_ROOT']);

@@ -506,6 +506,17 @@ def test_structure_fallback_respects_the_call_cap(env, capsys, monkeypatch):
     assert "flat-demo" not in lib.catalog()["books"]
 
 
+def test_structure_fallback_with_no_tree_reports_what_was_spent(env, capsys, monkeypatch):
+    def flash(pdf, **kwargs):
+        import litellm
+        litellm.completion(model=kwargs["summary_model"], messages=[{"role": "user", "content": "s"}])
+        return {"structure": []}
+    install_structure_stubs(monkeypatch, env.tmp, flash)
+    code, out, _ = index(capsys, book="flat-demo")
+    assert code == 1 and out["code"] == "empty_tree" and out["calls"] == 1 and out["prompt_tokens"] == 10
+    assert "cost_usd" in out and "cost_unknown_calls" in out
+
+
 # ----------------------------------------------------------------------------- index-md
 
 def md_inputs(tmp_path, book=HINTED):

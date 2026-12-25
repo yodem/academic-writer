@@ -26,6 +26,14 @@ def pageindex_commit():
     return (pinned().get("pageindex") or {}).get("commit")
 
 
+def summary_max_output_tokens() -> int:
+    """The output tokens one call may ask for under a dollar limit (library.index.summaryMaxOutputTokens)."""
+    try:
+        return int(json.loads(THRESHOLDS.read_text(encoding="utf-8"))["library"]["index"]["summaryMaxOutputTokens"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 8192
+
+
 def index_settings() -> dict:
     out = dict(INDEX_DEFAULTS)
     try:

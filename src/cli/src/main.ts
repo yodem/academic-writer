@@ -1,5 +1,4 @@
-import { pluginRoot } from './pi.ts';
-import { setPathArguments, projectDir, projectDirOr, dataDir } from './paths.ts';
+import { setPathArguments, projectDir, projectDirOr, dataDir, pluginRoot } from './paths.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stepIds } from './routing.ts';

@@ -5,7 +5,7 @@ import thresholds from '../../thresholds.json' with { type: 'json' };
 
 type Response = { text: string; finishReason: string; usage: Usage };
 export type ImagePart = { inlineData: { mimeType: string; data: string } } | { fileData: { mimeType: string; fileUri: string } };
-type Request = { step: StepId; system: string; parts: Array<string | ImagePart>; responseSchema?: object; runId: string; budget?: Budget; model?: string; thinking_budget?: number; /** Called once the money is set aside, right before the request leaves; what it returns is called when the API refuses the request unbilled. */ onSend?: () => (() => void) | undefined };
+type Request = { step: StepId; system: string; parts: Array<string | ImagePart>; responseSchema?: object; runId: string; budget?: Budget; model?: string; thinking_budget?: number; /** Below the step's ceiling when the request needs less; the reservation follows it. */ maxOutputTokens?: number; /** Called once the money is set aside, right before the request leaves; what it returns is called when the API refuses the request unbilled. */ onSend?: () => (() => void) | undefined };
 type Transport = (request: Request & { model: string; key: string; maxOutputTokens: number }) => Promise<Response>;
 /** The least thinking each model family accepts: 2.5 Flash takes a budget (0 = off); 3.x takes a level (budget <512 -> low, <4096 -> medium, else high; 3.8 Flash rejects "minimal"); 2.5 Pro gets nothing (it rejects 0). */
 export function thinkingConfigFor(model: string, budget: number | undefined): { thinkingConfig: { thinkingBudget: number } | { thinkingLevel: ThinkingLevel } } | Record<string, never> {
@@ -85,6 +85,7 @@ export async function callGemini(req: Request): Promise<{ json: unknown; text: s
   const route = routeFor(req.step);
   const model = req.model ?? route.model;
   const thinking_budget = req.thinking_budget ?? route.thinking_budget;
+  const maxOutputTokens = Math.min(req.maxOutputTokens ?? route.maxOutputTokens, route.maxOutputTokens);
   let usage: Usage = { in: 0, out: 0 };
   let exit: 'OK' | 'ERROR' | 'CAP_REACHED' = 'ERROR';
   let reservation: Reservation | undefined;
@@ -94,19 +95,20 @@ export async function callGemini(req: Request): Promise<{ json: unknown; text: s
     const key = (process.env.GOOGLE_API_KEY ?? '').trim();
     if (!key) throw new AwError('ERROR', req.step, 'missing Google API key');
     const budget = req.budget ?? new Budget(req.runId, budgetFor(pipelineFor(req.step)));
+    if (!(maxOutputTokens > 0)) throw new AwError('ERROR', req.step, `maxOutputTokens must be a positive number, not ${maxOutputTokens}`);
     usdFor(model, { in: 0, out: 0 }); // an unpriced model is refused before anything is sent, a token count included
-    const most = usdFor(model, { in: await maxInputTokens(req, model, key), out: route.maxOutputTokens });
+    const most = usdFor(model, { in: await maxInputTokens(req, model, key), out: maxOutputTokens });
     try { ({ reservation, done } = await reserveInTurn(budget, most, req.runId, req.step)); } catch (error) { if (error instanceof AwError && error.code === 'CAP_REACHED') exit = 'CAP_REACHED'; throw error; }
     const unsend = req.onSend?.();
     let response: Response;
-    try { response = await transport({ ...req, model, thinking_budget, key, maxOutputTokens: route.maxOutputTokens }); } catch (error) {
+    try { response = await transport({ ...req, model, thinking_budget, key, maxOutputTokens }); } catch (error) {
       if (refusedUnbilled(error)) { cost = 0; reservation.settle(0); unsend?.(); }
       throw error;
     }
     usage = response.usage;
     // Usage that is missing or zero is an unknown outcome: the reservation stays as the charge.
     if (usage.in > 0 && (usage.out > 0 || !response.text)) { cost = usdFor(model, usage); reservation.settle(cost); }
-    if (response.finishReason === 'MAX_TOKENS') throw new AwError('ERROR', req.step, `MAX_TOKENS: the reply was cut off at maxOutputTokens=${route.maxOutputTokens} and nothing of it was accepted`);
+    if (response.finishReason === 'MAX_TOKENS') throw new AwError('ERROR', req.step, `MAX_TOKENS: the reply was cut off at maxOutputTokens=${maxOutputTokens} and nothing of it was accepted`);
     if (response.finishReason !== 'STOP') throw new AwError('ERROR', req.step, response.finishReason || 'missing finish reason');
     let json: unknown = null;
     if (req.responseSchema) { try { json = JSON.parse(response.text) as unknown; } catch { throw new AwError('ERROR', req.step, 'invalid JSON'); } }
