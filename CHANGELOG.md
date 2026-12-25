@@ -40,6 +40,7 @@ All notable changes to the academic-writer plugin are documented here.
 - **Render again without speaking again.** `--keep-audio` keeps the spoken parts, and `--from-audio` makes the episode from them, as long as the words, speakers and language are unchanged.
 - **An Edge render that stops partway continues where it left off.** Run the same command again and only the missing lines are sent to Microsoft.
 ### Fixed
+- **Comments are no longer refused when several commands run at once.** The check of the review folder could take a lock that another command had just made for a link, and stop with "a link there leads somewhere else".
 - **A suggestion can no longer change one of two equal quotations.** When a longer edit holds the same quotation twice, each must be kept in the new wording. Before this, one untouched copy was enough.
 - **A damaged working file no longer stops the review of a whole book.** When the saved text of a chapter is cut off or was changed by hand, a chapter that changed since is read again, and the file is written again when that text is next saved.
 - **A long book is read to the end, or the read fails.** The library reader and the voice store now share one page loop that checks the page count, every part of every page and the book's version, so a short or changed read is an error. Evidence texts cached by the older reader are read again, a source over the input limit is sent in pieces, and the previous evidence file is kept as `evidence.previous.json`.

@@ -23654,9 +23654,11 @@ function projectDirOr() {
 function realPath(path2) {
   try {
     return realpathSync(path2);
-  } catch {
+  } catch (error) {
+    const missing = error.code === "ENOENT";
     try {
-      if (lstatSync(path2, { throwIfNoEntry: false })) return void 0;
+      const entry = lstatSync(path2, { throwIfNoEntry: false });
+      if (entry && (entry.isSymbolicLink() || !missing)) return void 0;
     } catch {
       return void 0;
     }
