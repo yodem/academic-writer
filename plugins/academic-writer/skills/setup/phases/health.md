@@ -62,7 +62,7 @@ Report:
 
 ## 3. Tools and Gemini key
 
-Use the rows `git`, `node`, `python` (found version against the required 3.9), `python-addons`, `hspell`, `gemini-key` and
+Use the rows `git`, `node`, `python` (found version against the required 3.9), `python-addons`, `hspell`, `pandoc`, `gemini-key` and
 `nightly-job` from the section 1 output. Show each row's `reason_he` and, for the researcher's system, `fix_windows` or `fix_mac` as the plain "To fix" line (`fix` names the plugin command that walks through it). Then run
 the plugin's own command check (it changes nothing):
 
@@ -80,6 +80,7 @@ from `${CLAUDE_PLUGIN_ROOT}/skills/setup/references/gemini-key.md` § Checking t
 | `python` row not ok | ✗ Python | "Python isn't installed. It's free; run `/academic-writer:setup` and I'll walk you through it." |
 | `python-addons` row not ok | ✗ Python add-ons | "Some Python add-ons are missing. Run `/academic-writer:setup` — it will ask before installing them." |
 | `hspell` row not ok (Hebrew profile only) | ⚠ Hebrew spelling | "The Hebrew spelling checker isn't installed; proofreading still works. Run `/academic-writer:setup` to add it (no Windows installer: use the row's `fix_windows` line, or skip it)." |
+| `pandoc` row not ok | ⚠ Word converter | "pandoc isn't installed. It's only needed to make a Word file from Markdown: show the row's `fix_windows` or `fix_mac` line, or give the Word file itself." |
 | `gemini-key` row not ok with Gemini enabled | ✗ Gemini key | "Gemini is on but no key reached this session. Store it in `/plugin` → Installed → academic-writer → Configure → `google_api_key`, then restart Claude Code." |
 | live check not `HTTP 200` | ✗ Gemini key | the matching line from the table in `gemini-key.md` |
 | `AW_FAILED` | ✗ Plugin | "The plugin itself didn't start. Update or reinstall the plugin (see version check above)." |

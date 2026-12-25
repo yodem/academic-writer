@@ -1,6 +1,6 @@
 {
-  "description": "Routing eval: each prompt should select the named router skill and its phase. Pass target 9 of 10.",
-  "target": 9,
+  "description": "Routing eval: each prompt should select the named router skill and its phase. Pass target 12 of 14.",
+  "target": 12,
   "cases": [
     {
       "prompt": "Upload this single journal article to my Trove library with its printed page numbers",
@@ -56,6 +56,21 @@
       "prompt": "Check that Academic Writer is ready to use and fix anything missing",
       "skill": "setup",
       "phase": "health"
+    },
+    {
+      "prompt": "Read my article and leave comments on the argument in the Word file",
+      "skill": "write",
+      "phase": "review"
+    },
+    {
+      "prompt": "I replied to the comments in the Word file; go over them and answer each one",
+      "skill": "write",
+      "phase": "revise"
+    },
+    {
+      "prompt": "Review my whole book, all the chapters, and tell me where they contradict each other",
+      "skill": "write",
+      "phase": "review"
     }
   ]
 }

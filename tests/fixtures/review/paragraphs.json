@@ -1,0 +1,11 @@
+[
+  {"p": 0, "part": "body", "style": "Heading1", "heading": 1, "text": "מבוא: הגן והחומה"},
+  {"p": 1, "part": "body", "style": "Normal", "heading": null, "text": "מאמר זה יראה כי הגן בסיפור הוא תמיד מקום סגור. תחילה אדון במונח \"גן נעול\", ולאחר מכן אבחן שלושה סיפורים."},
+  {"p": 2, "part": "body", "style": "Normal", "heading": null, "text": "החוקרת כתבה כי \"השער נפתח רק פעם אחת בשנה\", ולכן החומה הגבוהה מסמן גבול. הגיבורה עומדת מול השער, ואחר כך הגיבורה עומדת מול השער השני.", "notes": ["footnote:2"]},
+  {"p": 3, "part": "body", "style": "Normal", "heading": null, "text": ""},
+  {"p": 4, "part": "body", "style": "TableText", "heading": null, "text": "סיפור ראשון"},
+  {"p": 5, "part": "body", "style": "Normal", "heading": null, "text": "לעומת זאת, בסיפור השלישי הגן פתוח לכל עובר אורח, כפי שציין ד\"ר לוי. לכן לכן אין בו חומה."},
+  {"p": 6, "part": "body", "style": "Quote", "heading": null, "text": "ובבוקר יצאה אל הגן ולא מצאה בו איש."},
+  {"p": 7, "part": "body", "style": "Normal", "heading": null, "text": "לסיכום, הגן הוא מקום סגור בכל הסיפורים."},
+  {"p": 0, "part": "footnote:2", "style": "FootnoteText", "heading": null, "text": "לוי, הגן הנעול, עמ' 12."}
+]

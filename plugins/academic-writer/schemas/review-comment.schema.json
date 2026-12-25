@@ -1,0 +1,2077 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Writer review comments: one stored comment (the root), and every JSON shape the review steps exchange ($defs)",
+  "description": "Store: .academic-helper/reviews/<article>/events.jsonl, one $defs.event per line, appended only by `aw comments`; state is computed from the events. Exchanged shapes: paragraph (docx_review.py dump, one JSON object per line), newComments (reviewers -> aw comments add), checkerVerdicts (checker -> aw comments mark --verdicts), responderPlan (responder -> aw comments respond), applyInput and applyResult (docx_review.py apply; the result goes to aw comments mark --result), known (aw comments list --known -> docx_review.py read), readResult (docx_review.py read -> aw comments import). Offsets are never exchanged: a place is part + p + exact quote + occurrence.",
+  "$ref": "#/$defs/comment",
+  "$defs": {
+    "part": {
+      "type": "string",
+      "pattern": "^(body|footnote:-?[0-9]+|endnote:-?[0-9]+)$",
+      "description": "body, or the note by its w:id (not its printed number)."
+    },
+    "reviewer": {
+      "enum": [
+        "logic",
+        "flow",
+        "citations",
+        "hebrew",
+        "grammar",
+        "proofread",
+        "editor",
+        "author"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "problem",
+        "keep"
+      ],
+      "description": "keep marks a passage worth protecting; it never carries a replacement and needs no outcome."
+    },
+    "severity": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "status": {
+      "enum": [
+        "open",
+        "suggested",
+        "accepted",
+        "rejected",
+        "answered",
+        "needs-author",
+        "declined",
+        "resolved",
+        "orphaned",
+        "doubted"
+      ]
+    },
+    "commentId": {
+      "type": "string",
+      "pattern": "^c-[0-9a-f]{12}$",
+      "description": "Deterministic: c- and 12 hex digits."
+    },
+    "categories": {
+      "description": "The closed category list of each reviewer.",
+      "logic": {
+        "enum": [
+          "unsupported-claim",
+          "overclaim",
+          "reasoning-gap",
+          "contradiction",
+          "term-shift",
+          "undefined-term",
+          "unanswered-objection",
+          "broken-promise",
+          "conclusion-not-following",
+          "false-connective",
+          "fact-mismatch",
+          "attribution-blur"
+        ]
+      },
+      "flow": {
+        "enum": [
+          "thread",
+          "paragraph-job",
+          "order",
+          "transition",
+          "repetition",
+          "roadmap",
+          "unclear-reference",
+          "balance"
+        ]
+      },
+      "citations": {
+        "enum": [
+          "missing-citation",
+          "unsupported-by-source",
+          "quote-mismatch",
+          "page-mismatch",
+          "metadata-mismatch",
+          "unverified",
+          "missing-anchor",
+          "source-coverage",
+          "format"
+        ]
+      },
+      "hebrew": {
+        "enum": [
+          "register",
+          "translationese",
+          "connective",
+          "concision",
+          "word-order",
+          "terminology",
+          "wording"
+        ]
+      },
+      "grammar": {
+        "enum": [
+          "agreement",
+          "definiteness",
+          "preposition",
+          "number",
+          "tense",
+          "pronoun",
+          "syntax"
+        ]
+      },
+      "proofread": {
+        "enum": [
+          "spelling",
+          "punctuation",
+          "typography",
+          "repeated-word",
+          "spacing",
+          "consistency"
+        ]
+      },
+      "editor": {
+        "enum": [
+          "transition",
+          "wording",
+          "punctuation",
+          "requested-edit"
+        ]
+      },
+      "author": {
+        "enum": [
+          "comment",
+          "tracked-change"
+        ]
+      }
+    },
+    "noReplacement": {
+      "enum": [
+        "logic",
+        "flow",
+        "citations"
+      ],
+      "description": "Reviewers that comment and never edit."
+    },
+    "twoQuotes": {
+      "enum": [
+        "contradiction",
+        "term-shift"
+      ],
+      "description": "Categories that must carry secondQuote."
+    },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "p",
+        "quote"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/part"
+        },
+        "p": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0."
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1
+        },
+        "occurrence": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only when the place is in another Word file (another chapter of a book): its path relative to the project folder, with forward slashes. `add` then needs --paragraphs-for <file>=<dump>."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Filled in by the store."
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Filled in by the store."
+        },
+        "textHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Filled in by the store: textHash of the paragraph of this place."
+        },
+        "was": {
+          "$ref": "#/$defs/words"
+        }
+      },
+      "description": "A second passage. A reviewer gives part, p, quote and, when needed, occurrence and file."
+    },
+    "words": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "quote",
+          "prefix",
+          "suffix"
+        ],
+        "properties": {
+          "quote": {
+            "type": "string",
+            "minLength": 1
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "suffix": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Filled in by the store: the words the place stood on before they were changed, the latest first, with what surrounded them. When a suggestion that changed them is rejected, the place is found again by these."
+    },
+    "edit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "p",
+        "quote",
+        "replacement"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/part"
+        },
+        "p": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0."
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1
+        },
+        "occurrence": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+        },
+        "replacement": {
+          "type": "string",
+          "description": "The text that takes the place of the whole quote. An empty string deletes the quote."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Filled in by the store; leave out of a plan."
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Filled in by the store; leave out of a plan."
+        }
+      }
+    },
+    "paragraph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "p",
+        "part",
+        "style",
+        "heading",
+        "text"
+      ],
+      "properties": {
+        "p": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0."
+        },
+        "part": {
+          "$ref": "#/$defs/part"
+        },
+        "style": {
+          "type": "string",
+          "description": "Style id or name; empty when the paragraph has none."
+        },
+        "heading": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 9,
+          "description": "Heading level, or null."
+        },
+        "text": {
+          "type": "string",
+          "description": "Plain text with every tracked change accepted (w:del and w:moveFrom left out). Tab is \\t, a line break is \\n, w:noBreakHyphen is U+2011, w:softHyphen is U+00AD; note marks and field codes are left out; link text is in. The text of a paragraph nested in another (text box) belongs to the nested one only. Nothing is trimmed or normalised."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          },
+          "description": "Optional, body only: the notes marked in this paragraph, in order."
+        }
+      },
+      "description": "(a) One line of the dump. All body paragraphs first, then footnotes, then endnotes, in file order; separator notes are left out."
+    },
+    "newComment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reviewer",
+        "kind",
+        "category",
+        "severity",
+        "part",
+        "p",
+        "quote",
+        "body"
+      ],
+      "properties": {
+        "reviewer": {
+          "$ref": "#/$defs/reviewer"
+        },
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "description": "From the reviewer's closed list, $defs.categories."
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "part": {
+          "$ref": "#/$defs/part"
+        },
+        "p": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0."
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact text of the paragraph."
+        },
+        "occurrence": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the reviewer says; for a suggestion, its one reason."
+        },
+        "replacement": {
+          "type": "string",
+          "description": "The text that takes the place of the whole quote. An empty string deletes the quote."
+        },
+        "secondQuote": {
+          "$ref": "#/$defs/place"
+        }
+      },
+      "description": "What a reviewer returns. The store adds the rest."
+    },
+    "newComments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/newComment"
+      }
+    },
+    "comment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "reviewer",
+        "kind",
+        "category",
+        "severity",
+        "part",
+        "p",
+        "quote",
+        "prefix",
+        "suffix",
+        "occurrence",
+        "body",
+        "textHash",
+        "parent",
+        "status",
+        "rounds",
+        "replies"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/commentId"
+        },
+        "reviewer": {
+          "$ref": "#/$defs/reviewer"
+        },
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "description": "From the reviewer's closed list, $defs.categories."
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "part": {
+          "$ref": "#/$defs/part"
+        },
+        "p": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0. null only for an author's comment that has no place in the text."
+        },
+        "quote": {
+          "type": "string",
+          "description": "Exact text of the paragraph. Empty for an author's comment that marks no text, and for a comment whose words are no longer in the text: `was` then holds them."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Up to 32 characters (Unicode code points) before the quote; shorter only at the start of the paragraph."
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Up to 32 characters after the quote; shorter only at the end of the paragraph."
+        },
+        "occurrence": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+        },
+        "body": {
+          "type": "string",
+          "description": "What the reviewer says; for a suggestion, its one reason."
+        },
+        "replacement": {
+          "type": "string",
+          "description": "The text that takes the place of the whole quote. An empty string deletes the quote."
+        },
+        "was": {
+          "$ref": "#/$defs/words"
+        },
+        "secondQuote": {
+          "$ref": "#/$defs/place"
+        },
+        "textHash": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{64})?$",
+          "description": "sha256 of the paragraph text (UTF-8, NFC) the comment was made on; empty when p is null."
+        },
+        "author": {
+          "type": "string",
+          "description": "Name shown in Word, for example Logic (Claude), or the person's name on an imported comment."
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "w:date in Word"
+        },
+        "wordId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "w:id of the w:comment, as written in the file. Word may renumber it when it saves, so match by paraId first."
+        },
+        "paraId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+          "pattern": "^[0-9A-Fa-f]{8}$"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Always null for a comment that opens a thread; replies are kept in `replies`."
+        },
+        "revisionIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "w:id of each w:ins and w:del made for this comment. Word may renumber them when it saves."
+        },
+        "revisionAuthor": {
+          "type": "string",
+          "description": "Author name on its tracked changes."
+        },
+        "revisionDate": {
+          "type": "string",
+          "description": "w:date of its tracked changes."
+        },
+        "wordResolved": {
+          "type": "boolean",
+          "description": "What this plugin last wrote as resolved in Word."
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "outcome": {
+          "$ref": "#/$defs/outcome",
+          "description": "The last outcome given by revise."
+        },
+        "rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many revise rounds gave this comment an outcome."
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reply"
+          }
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the status is what it is, when there is something to say."
+        },
+        "wordBody": {
+          "type": "string",
+          "description": "The text of the comment as it last stood in Word, when that is not only `body`: a suggestion that could not be made is shown in it, and the author can type inside it."
+        }
+      },
+      "description": "(b) One comment in its present state, as `aw comments list` prints it. The fields up to textHash (with author and date on an imported comment) are what an `added` event stores."
+    },
+    "reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "body",
+        "author",
+        "own"
+      ],
+      "properties": {
+        "wordId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "w:id of the w:comment, as written in the file. Word may renumber it when it saves, so match by paraId first."
+        },
+        "paraId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+          "pattern": "^[0-9A-Fa-f]{8}$"
+        },
+        "author": {
+          "type": "string"
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "body": {
+          "type": "string"
+        },
+        "own": {
+          "type": "boolean",
+          "description": "true for a reply this plugin wrote."
+        },
+        "wordBody": {
+          "type": "string",
+          "description": "The text of our own reply as it last stood in Word, when the author typed inside it."
+        }
+      }
+    },
+    "checkerVerdicts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdicts"
+      ],
+      "properties": {
+        "verdicts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "verdict",
+              "reason"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/commentId"
+              },
+              "verdict": {
+                "enum": [
+                  "keep",
+                  "doubt"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "description": "The second reader's answer. doubt turns an open comment into doubted: kept in the report, left out of Word."
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "round"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative to the project folder with forward slashes; absolute when outside it."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 in lower-case hex"
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "N of <name>.review-N.docx; 0 for the file the author started from."
+        }
+      }
+    },
+    "anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "p",
+        "quote",
+        "prefix",
+        "suffix",
+        "occurrence",
+        "textHash"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/part"
+        },
+        "p": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0. null only for an author's comment that has no place in the text."
+        },
+        "quote": {
+          "type": "string",
+          "description": "Exact text of the paragraph. Empty for an author's comment that marks no text, and for a comment whose words are no longer in the text: `was` then holds them."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Up to 32 characters (Unicode code points) before the quote; shorter only at the start of the paragraph."
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Up to 32 characters after the quote; shorter only at the end of the paragraph."
+        },
+        "occurrence": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+        },
+        "textHash": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{64})?$",
+          "description": "sha256 of the paragraph text (UTF-8, NFC) the comment was made on; empty when p is null."
+        },
+        "secondQuote": {
+          "$ref": "#/$defs/place",
+          "description": "Where the second passage sits now."
+        },
+        "was": {
+          "$ref": "#/$defs/words"
+        }
+      }
+    },
+    "event": {
+      "description": "(c) One line of events.jsonl.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "added"
+            },
+            "comment": {
+              "$ref": "#/$defs/comment",
+              "description": "status is open, rounds 0 and replies empty."
+            }
+          },
+          "description": "A new comment. A second one with the same comment id is ignored."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "outcomes"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "responded"
+            },
+            "outcomes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/outcome"
+              },
+              "minItems": 1
+            }
+          },
+          "description": "One revise round, whole plan in one line. suggest -> suggested, answer -> answered, ask-author -> needs-author, decline -> declined."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "file",
+            "written",
+            "skipped"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "marked"
+            },
+            "file": {
+              "$ref": "#/$defs/file"
+            },
+            "written": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/writtenItem"
+              }
+            },
+            "skipped": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/skippedItem"
+              }
+            }
+          },
+          "description": "The result of one docx_review.py apply; its output becomes the current file. A comment with revisionIds becomes suggested; one whose suggestion was skipped goes back to open (note-edit: needs-author)."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "file"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "file"
+            },
+            "file": {
+              "$ref": "#/$defs/file"
+            }
+          },
+          "description": "The current Word file, when nothing else was written."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment",
+            "status"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "status"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            },
+            "status": {
+              "$ref": "#/$defs/status"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "description": "A status set by the checker or read back from Word."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment",
+            "reply"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "reply"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            },
+            "reply": {
+              "$ref": "#/$defs/reply"
+            }
+          },
+          "description": "A reply found in Word. One from a person in an open thread is followed by a status event that opens the comment again."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment",
+            "anchor"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "anchor"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            },
+            "anchor": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/anchor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "description": "Where the comment sits in changed text; null means that it, or its second passage, was not found. Only an open comment that is not in Word is then orphaned: one in Word stands where its thread is, and a doubted one keeps its status."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "reviewer",
+            "state"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "reviewer"
+            },
+            "reviewer": {
+              "$ref": "#/$defs/reviewer"
+            },
+            "state": {
+              "enum": [
+                "started",
+                "finished",
+                "failed"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "description": "One plain line, never article text."
+            },
+            "chapter": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Chapter id, when one Word file holds a whole book."
+            }
+          },
+          "description": "One reviewer's run, per chapter when there is one. A reviewer whose last state is not finished is unfinished."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment",
+            "edits"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "rejected"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            },
+            "edits": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/edit"
+              },
+              "minItems": 1
+            }
+          },
+          "description": "Edits of this comment's suggestion that the author rejected in Word. Kept for good, so revise never suggests them again."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "to",
+            "file"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "returned"
+            },
+            "to": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Id of the last event of the time to go back to."
+            },
+            "file": {
+              "$ref": "#/$defs/file"
+            }
+          },
+          "description": "The author chose to go on from an earlier Word file: the state is again what it was after event `to`. Rejected edits stay remembered."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment",
+            "body"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "edited"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            },
+            "reply": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Which reply of the comment, by its place in `replies`; without it the comment itself."
+            },
+            "body": {
+              "type": "string"
+            }
+          },
+          "description": "The text of a comment or reply is another one in Word now. For what the author wrote this is the new text; for ours it only becomes `wordBody`."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment",
+            "states"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "decided"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            },
+            "states": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "oneOf": [
+                  {
+                    "enum": [
+                      "accepted",
+                      "rejected",
+                      "changed"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "What the author decided about each tracked change ever made for this comment, oldest first; null while it waits."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "v",
+            "id",
+            "ts",
+            "type",
+            "comment"
+          ],
+          "properties": {
+            "v": {
+              "const": 1
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Event id. A second line with the same id is ignored."
+            },
+            "ts": {
+              "type": "string",
+              "minLength": 20,
+              "description": "ISO time"
+            },
+            "type": {
+              "const": "unlinked"
+            },
+            "comment": {
+              "$ref": "#/$defs/commentId"
+            }
+          },
+          "description": "Another program dropped the resolved mark of this comment from the file, so that an open mark in the next file does not mean that the author opened it again."
+        }
+      ]
+    },
+    "applyInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "suggestions",
+        "comments",
+        "replies",
+        "resolved"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "author",
+              "part",
+              "p",
+              "quote",
+              "replacement"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/commentId"
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Author of the tracked change, for example Grammar (Claude)."
+              },
+              "part": {
+                "$ref": "#/$defs/part"
+              },
+              "p": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0."
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+              },
+              "replacement": {
+                "type": "string",
+                "description": "The text that takes the place of the whole quote. An empty string deletes the quote."
+              }
+            }
+          },
+          "description": "Tracked changes. An id may appear several times (one per edit). The reason is the item with the same id in `comments` (same span) or in `replies`. The same span and replacement under two ids is written once and both ids report its revisionIds. Different replacements for one span: none is made, one comment shows them all, and each id reports skipped conflicting-replacements plus that comment's wordId. Notes are never edited: skipped note-edit, and the comment on the note mark also shows the proposed text."
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "author",
+              "part",
+              "p",
+              "quote",
+              "body"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/commentId"
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1
+              },
+              "part": {
+                "$ref": "#/$defs/part"
+              },
+              "p": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0."
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1
+              },
+              "secondQuote": {
+                "$ref": "#/$defs/place",
+                "description": "Shown in the comment text."
+              },
+              "resolved": {
+                "type": "boolean"
+              }
+            }
+          },
+          "description": "New threads. For a note, the range is the note mark in the body and the text starts with the quoted note text."
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "author",
+              "wordId",
+              "body"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/commentId",
+                "description": "The store comment whose thread this answers."
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1
+              },
+              "wordId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "w:id of the w:comment, as written in the file. Word may renumber it when it saves, so match by paraId first."
+              },
+              "paraId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+                "pattern": "^[0-9A-Fa-f]{8}$"
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "description": "wordId and paraId name the existing comment that opens the thread; paraId wins when both are given."
+        },
+        "resolved": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "wordId",
+              "resolved"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/commentId"
+              },
+              "wordId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "w:id of the w:comment, as written in the file. Word may renumber it when it saves, so match by paraId first."
+              },
+              "paraId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+                "pattern": "^[0-9A-Fa-f]{8}$"
+              },
+              "resolved": {
+                "type": "boolean"
+              }
+            }
+          },
+          "description": "Marks on existing threads."
+        }
+      },
+      "description": "(d) Input of docx_review.py apply. Places refer to the dump of the same input file."
+    },
+    "writtenItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "wordId",
+        "paraId",
+        "revisionIds",
+        "replies",
+        "resolved",
+        "author",
+        "date"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/commentId"
+        },
+        "wordId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The comment that opens the thread, new or existing; null when only a tracked change was written."
+        },
+        "paraId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+          "pattern": "^[0-9A-Fa-f]{8}$"
+        },
+        "revisionIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "w:id of each w:ins and w:del made for this comment. Word may renumber them when it saves."
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "wordId",
+              "paraId"
+            ],
+            "properties": {
+              "wordId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "w:id of the w:comment, as written in the file. Word may renumber it when it saves, so match by paraId first."
+              },
+              "paraId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+                "pattern": "^[0-9A-Fa-f]{8}$"
+              }
+            }
+          }
+        },
+        "resolved": {
+          "type": "boolean",
+          "description": "State of the thread in the output file."
+        },
+        "author": {
+          "type": "string",
+          "description": "Author name written in this apply: on the new comment and its tracked change, or on the reply and its tracked change."
+        },
+        "date": {
+          "type": "string",
+          "description": "w:date written."
+        },
+        "body": {
+          "type": "string",
+          "description": "The text of the new Word comment, line by line; absent when the comment was there before."
+        }
+      }
+    },
+    "skippedItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "what",
+        "reason"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/commentId"
+        },
+        "what": {
+          "enum": [
+            "suggestion",
+            "comment",
+            "reply",
+            "resolved"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "no-paragraph",
+            "quote-not-found",
+            "ambiguous-quote",
+            "overlap",
+            "conflicting-replacements",
+            "note-edit",
+            "no-note-mark",
+            "no-parent-comment",
+            "no-change",
+            "unsupported-content"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "description": "One plain line, without article text."
+        }
+      }
+    },
+    "applyResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "wrote",
+        "out",
+        "sha256",
+        "written",
+        "skipped"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "wrote": {
+          "type": "boolean",
+          "description": "false when no file was written; then out and sha256 are null and written is empty."
+        },
+        "out": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Path of the new file."
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 in lower-case hex"
+        },
+        "written": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/writtenItem"
+          },
+          "description": "One item per store comment id."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skippedItem"
+          }
+        },
+        "error": {
+          "type": "string",
+          "description": "Plain message for the author when wrote is false because of a problem, for example: the file is open in Word."
+        }
+      },
+      "description": "(d) Output of docx_review.py apply."
+    },
+    "known": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "reviewer",
+          "author",
+          "wordId",
+          "paraId",
+          "body",
+          "replies",
+          "revisionIds",
+          "edits"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/commentId"
+          },
+          "reviewer": {
+            "$ref": "#/$defs/reviewer"
+          },
+          "author": {
+            "type": "string",
+            "description": "Author name on the comment itself."
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "w:date of the comment itself."
+          },
+          "revisionAuthor": {
+            "type": "string",
+            "description": "Author name on its tracked changes, when it has any."
+          },
+          "revisionDate": {
+            "type": "string",
+            "description": "w:date of its tracked changes, when it has any."
+          },
+          "wordId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "w:id of the w:comment, as written in the file. Word may renumber it when it saves, so match by paraId first."
+          },
+          "paraId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+            "pattern": "^[0-9A-Fa-f]{8}$"
+          },
+          "body": {
+            "type": "string"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "wordId",
+                "paraId"
+              ],
+              "properties": {
+                "wordId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "w:id of the w:comment, as written in the file. Word may renumber it when it saves, so match by paraId first."
+                },
+                "paraId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+                  "pattern": "^[0-9A-Fa-f]{8}$"
+                },
+                "own": {
+                  "type": "boolean",
+                  "description": "false for a reply a person wrote; without it the reply is ours."
+                },
+                "author": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "body": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "revisionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "w:id of each w:ins and w:del made for this comment. Word may renumber them when it saves."
+          },
+          "edits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part",
+                "p",
+                "quote",
+                "prefix",
+                "suffix",
+                "occurrence",
+                "replacement"
+              ],
+              "properties": {
+                "part": {
+                  "$ref": "#/$defs/part"
+                },
+                "p": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0."
+                },
+                "quote": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string",
+                  "description": "Up to 32 characters (Unicode code points) before the quote; shorter only at the start of the paragraph."
+                },
+                "suffix": {
+                  "type": "string",
+                  "description": "Up to 32 characters after the quote; shorter only at the end of the paragraph."
+                },
+                "occurrence": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+                },
+                "replacement": {
+                  "type": "string",
+                  "description": "The text that takes the place of the whole quote. An empty string deletes the quote."
+                },
+                "author": {
+                  "type": "string",
+                  "description": "Author name on this edit's own tracked changes; without it, revisionAuthor."
+                },
+                "date": {
+                  "type": "string",
+                  "description": "w:date of this edit's own tracked changes; without it, revisionDate."
+                },
+                "state": {
+                  "enum": [
+                    "accepted",
+                    "rejected",
+                    "changed"
+                  ],
+                  "description": "What the author decided about it on an earlier reading; read gives it back as it is."
+                }
+              }
+            },
+            "description": "Every tracked change ever made for it, oldest first; empty when there are none."
+          }
+        }
+      },
+      "description": "What the store has written to Word, for docx_review.py read --known. A Word comment is a store comment only when it matches here, by paraId first, then by wordId together with the same author and text."
+    },
+    "readResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "sha256",
+        "threads",
+        "suggestions",
+        "missing"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 in lower-case hex"
+        },
+        "threads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "wordId",
+              "paraId",
+              "parent",
+              "author",
+              "date",
+              "body",
+              "part",
+              "p",
+              "quote",
+              "resolved",
+              "replies"
+            ],
+            "properties": {
+              "id": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/commentId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Store id, or null when it is not in `known`."
+              },
+              "wordId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "w:id of the w:comment, as written in the file. Word may renumber it when it saves, so match by paraId first."
+              },
+              "paraId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+                "pattern": "^[0-9A-Fa-f]{8}$"
+              },
+              "parent": {
+                "type": "null"
+              },
+              "author": {
+                "type": "string"
+              },
+              "date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "body": {
+                "type": "string",
+                "description": "Paragraphs joined with \\n."
+              },
+              "part": {
+                "$ref": "#/$defs/part"
+              },
+              "p": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "0-based paragraph number, the same count as paragraphIndex in docx-read-review.py. Body: every w:p under w:body in document order, table cells, text boxes and empty paragraphs included. Note: the w:p inside that one note, starting again at 0. null only for an author's comment that has no place in the text."
+              },
+              "quote": {
+                "type": "string",
+                "description": "The commented text inside paragraph p only; may be empty."
+              },
+              "occurrence": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based: which appearance of the quote in the paragraph text, left to right, overlapping appearances counted. Without it the quote must appear once."
+              },
+              "resolved": {
+                "type": "boolean"
+              },
+              "replies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "wordId",
+                    "paraId",
+                    "parent",
+                    "author",
+                    "date",
+                    "body",
+                    "own"
+                  ],
+                  "properties": {
+                    "wordId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "w:id of the w:comment, as written in the file. Word may renumber it when it saves, so match by paraId first."
+                    },
+                    "paraId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "w14:paraId of the LAST paragraph of that w:comment (8 hex digits), or null when the file has none.",
+                      "pattern": "^[0-9A-Fa-f]{8}$"
+                    },
+                    "parent": {
+                      "type": "string",
+                      "description": "wordId of the comment it answers"
+                    },
+                    "author": {
+                      "type": "string"
+                    },
+                    "date": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "body": {
+                      "type": "string"
+                    },
+                    "own": {
+                      "type": "boolean",
+                      "description": "true when it is in `known`."
+                    }
+                  }
+                },
+                "description": "In file order."
+              },
+              "resolvedUnknown": {
+                "type": "boolean",
+                "description": "true when the file does not say whether the comment is resolved: another program dropped that part. `resolved` is then false and means nothing."
+              }
+            }
+          },
+          "description": "Every comment that opens a thread, in document order."
+        },
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "state"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/commentId"
+              },
+              "state": {
+                "enum": [
+                  "pending",
+                  "accepted",
+                  "rejected",
+                  "mixed",
+                  "changed"
+                ],
+                "description": "Over the edits that were not decided on an earlier reading. pending: at least one tracked change is still there. mixed: some accepted, some rejected. changed: gone, and nothing certain can be said about a decision."
+              },
+              "edits": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "pending",
+                    "accepted",
+                    "rejected",
+                    "changed"
+                  ]
+                },
+                "description": "Per edit, in the order of known.edits."
+              }
+            }
+          },
+          "description": "One item per known comment that has edits."
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/commentId"
+          },
+          "description": "Known comments with a wordId whose thread is no longer in the file."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Plain messages for the author about what could not be read for certain."
+        }
+      },
+      "description": "(e) Output of docx_review.py read."
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "outcome",
+        "reply"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/commentId"
+        },
+        "outcome": {
+          "enum": [
+            "suggest",
+            "answer",
+            "ask-author",
+            "decline"
+          ]
+        },
+        "reply": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The reply shown in Word: what was changed and why, the answer, the question, or the reason for no change."
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edit"
+          },
+          "minItems": 1,
+          "description": "Only with suggest, and required there: the tracked changes that solve the comment. Body text only."
+        },
+        "touchesCitation": {
+          "type": "boolean",
+          "description": "true when an edit changes a claim that carries a citation; the auditor checks it before it is written."
+        }
+      }
+    },
+    "responderPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcomes"
+      ],
+      "properties": {
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/outcome"
+          }
+        }
+      },
+      "description": "(f) Exactly one outcome for each comment that `aw comments list --open` prints."
+    }
+  }
+}

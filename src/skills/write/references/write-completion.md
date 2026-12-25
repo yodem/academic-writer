@@ -1,7 +1,8 @@
 # Write completion steps
 
-W5 (`aw synthesize`, in SKILL.md) has already applied its paragraph-level transition edits to
-`drafts/*.md` by the time you reach this reference — there is no separate synthesis step here.
+W5 (`aw synthesize`) has saved its paragraph-level transition edits by the time you reach this
+reference; the drafts are unchanged. Step 9c turns them into suggestions on the Word file. After
+drafting, never change the article's text yourself: every change is a suggestion with a reason.
 
 ### Step 8.5: Abstract Generation
 
@@ -34,7 +35,7 @@ Run the self-review checklist from `/academic-writer:write review`. Score the ar
 5. **Writing Quality** — Matches style fingerprint, no grammar issues
 6. **Academic Conventions** — Linking word variety, paragraph length, transitions
 
-Present the scorecard to the researcher.
+Present the scorecard to the researcher. This step only scores; no reviewer agent is started.
 
 **If score is below the self-review threshold defined in `thresholds.json` (default 40/60)**, ask whether to proceed or address issues first (using `AskUserQuestion`).
 **If score meets or exceeds the threshold (default 40/60)**, show the scorecard and continue to DOCX output.
@@ -58,7 +59,7 @@ DOCX_PATH="articles/${FILEBASE}.docx"
 
 Assemble the article from `.academic-helper/drafts/<unitId>.md` (intro first, then body units in
 outline order, then conclusion — these are the same files W4's audit and W5's synthesis already
-finalized; do not re-draft or paraphrase them here). Use the `Write` tool to write the assembled
+finalized; do not re-draft, paraphrase or correct them here). Use the `Write` tool to write the assembled
 result as markdown to `$MD_PATH` — title as H1, thesis as an italic line below it, section headings
 as H2 (only when `totalWords > 1500`), inline citations kept exactly as they appear. Exact structure
 template and full rules: see `references/docx-generation.md#step-9a-markdown-output`.
@@ -73,8 +74,8 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/validate
 
 This checks logical bracket/paren/quote balance and flags mixed gershayim/straight-quote characters and likely-missing bidi marks around embedded Latin/digit runs — the exact class of defect that causes mismatched parentheses and quotation marks in the rendered DOCX.
 
-- **If the script exits non-zero**, review each reported violation and fix the source markdown (do not proceed to DOCX generation with known punctuation defects still present).
-- **If the script exits 0**, continue to Step 9b.
+- **If the script exits non-zero**, review each reported violation. Change neither the markdown nor a draft: Step 9c runs the same check on the Word file and turns each finding into a suggestion or a comment with its reason. Where the right correction is clear and code cannot make it (for example a missing bracket), add it to `.academic-helper/runs/<run-id>/fixes.json` as `[{"quote": "words copied exactly, without footnote markers", "replacement": "the corrected words", "reason": "one plain sentence"}]`, for Step 9c.
+- **Either way**, continue.
 
 This gate is mandatory for any article containing Hebrew text — it is not optional and must not be skipped even under time pressure.
 
@@ -89,13 +90,13 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/gate.py"
 
 Only **secondary** citations count toward the floor: primary sources are quoted inline in this field, so a raw citation count reads healthy on an article carrying almost no scholarly engagement. Floors live in `thresholds.json > citationFloor` — never hardcode them here.
 
-- **Exit 1** — the article is under a floor. Do not ship it. Either the argument genuinely lacks scholarly engagement (send the thin units back through W4 with the gate's per-section counts, as a redraft feedback file), or citations were dropped in synthesis — check W5's `edits` output.
+- **Exit 1** — the article is under a floor. Do not ship it. Either the argument genuinely lacks scholarly engagement (send the thin units back through W4 with the gate's per-section counts, as a redraft feedback file), or the drafts cite too little.
 - **Exit 2** — the gate could not run (missing `sources.json`, unreadable markdown). Fix the cause; an unrun gate is not a passed gate.
 - **Exit 0** — continue to Step 9b.
 
 #### Step 9b: DOCX Output
 
-Call `aw docx` to read synthesized draft units in outline order, structure `[^KEY]` markers as Word
+Call `aw docx` to read the draft units in outline order, structure `[^KEY]` markers as Word
 footnotes, and generate the article JSON in the run directory. Keep the abstract and self-review
 steps above. Pass optional JSON files for cover page, abstract, or format when populated.
 
@@ -105,7 +106,16 @@ steps above. Pass optional JSON files for cover page, abstract, or format when p
   --title "ARTICLE_TITLE" --cover-file "$COVER_JSON" --abstract-file "$ABSTRACT_JSON" --format-file "$FORMAT_JSON"
 ```
 
-The script handles all RTL formatting, directional marks, citation parentheses splitting, and conditional section titles deterministically.
+The script handles all RTL formatting, directional marks, citation parentheses splitting, and conditional section titles deterministically. An existing Word file is never written over: the `docx` field of the output is the file that was made.
+
+#### Step 9c: Suggestions and comments on the Word file (mandatory)
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" suggest finish \
+  --article "<the docx field from Step 9b>" --run <run-id>
+```
+
+Add `--fixes "$PWD/.academic-helper/runs/<run-id>/fixes.json"` when Step 9a.5 wrote one. It writes a review copy with the synthesis edits and punctuation fixes as tracked suggestions and the citation notes as comments, and prints `{"word", "wrote", "suggestions", "comments", "notApplied"}`. Tell the author to open the file named in `word`. Tell them about every entry of `notApplied` in plain words: what was meant and why it is not in the file. Exit 3 means the Word file is open: ask them to save and close it, then run the command again. `"choose": true` means the file named is not the latest one of its review: ask the author which one holds ("The latest file of the review" / "The file I named") and run it again with `--take current` or `--take given`.
 
 Log output completion:
 
@@ -126,4 +136,4 @@ PY
 
 Report completion to the researcher — word count, citation count, section count, language, and a
 per-check summary of quality-gate outcomes. Exact template: see
-`references/docx-generation.md#closing-report-template`.
+`references/docx-generation.md#closing-report-template`. Then tell them that `/academic-writer:write review` puts the reviewers' comments and suggestions into the Word file.

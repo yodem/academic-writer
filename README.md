@@ -110,9 +110,25 @@ Running setup or init again later is safe: they update your profile and never er
 8. **Citation check.** Claude then checks every paragraph's citations against your sources. A paragraph that fails is rewritten. If it still fails after the allowed number of attempts, it is marked `[NEEDS REVIEW]` and named in the final report so you know exactly what to check.
 9. **Word file.** You get a `.docx` with real Word footnotes. Claude tells you where it saved it.
 10. **Your comments.** Open it in Word, add comments or tracked changes wherever you want something changed, save and close.
-11. **Revise.** Run `/academic-writer:write revise`. It reads your comments and tracked changes, groups them, asks you to confirm each group, updates the text and makes a new Word file. With your agreement, it also learns from your rewrites so later drafts sound more like you. Repeat steps 10 and 11 as often as you like.
+11. **Revise.** Run `/academic-writer:write revise`. It gives every open comment one answer: a suggestion you can accept or reject, a reply, a question to you, or a reason why not. You confirm before anything is written, and you get a new Word file. With your agreement, it also learns from your rewrites so later drafts sound more like you. Repeat steps 10 and 11 as often as you like.
 
-Before you submit, run `/academic-writer:write proofread` for a typo, language and editorial pass (the original is never changed; you get a corrected copy, a report and an editorial memo), and `/academic-writer:write review` for a scorecard of the article's structure, argument and citations.
+Before you submit, run `/academic-writer:write review` for comments on the argument, the language and the citations, and `/academic-writer:write proofread` for a typo pass.
+
+---
+
+## Comments and suggestions in Word
+
+`/academic-writer:write review` puts readers' comments into your Word file, each with its reason, and gives a scorecard. It works on any article (`.docx` or `.md`), not only one the plugin wrote.
+
+- **Two rounds.** First the argument: logic, order, citations and the scorecard. After you have answered that, the language: Hebrew, grammar and proofreading. You can ask for one round or one reader only.
+- **In Word.** Every change is a tracked suggestion: accept it or reject it. Reply under a comment, or write comments of your own. Save and close the file, then run `/academic-writer:write revise`.
+- **What gets marked solved.** A comment that got a suggestion is marked resolved, your own too. A comment that was only answered stays open. After three rounds a comment is listed for you to settle.
+- **Your text stays yours.** No file is written over: each round is a new copy (`name.review-1.docx`, `-2`, ...). A change you rejected is not offered again. After the first draft the Word file is the article.
+- **Small remarks on style and flow.** Small problems that the Hebrew and flow readers find are listed in the report only, not in Word.
+- **A whole book.** `/academic-writer:write review --book <file or folder>` reviews every chapter and then compares them. It takes many agent runs; you see the number first, can stop at any time and continue later.
+- **Who reads.** Claude, by default. Add `--gemini-only` to use Google's Gemini for the argument and language readers instead (paid with your key, at most 1.50 dollars a run; citations and the scorecard are then left out).
+
+What it cannot do: a comment cannot sit inside a footnote (it sits on the footnote's number, and you change the note by hand); moving a paragraph is described for you to do, not done; and no comment does not prove that the argument is sound.
 
 ---
 
@@ -142,11 +158,11 @@ Type any of these in Claude Code. You can also describe what you want in your ow
 | `/academic-writer:setup` | First-run setup: tools, Gemini key, a sample paragraph. Asks before installing anything. |
 | `/academic-writer:setup init` | Full onboarding: your profile, your writing style from past articles, your source library. |
 | `/academic-writer:write` | Write a new article, step by step, ending with a Word file. |
-| `/academic-writer:write revise` | Read your Word comments and tracked changes and update the article. |
-| `/academic-writer:write edit` | Revise an article you already drafted: several passages, tone, structure, argument order or evidence. |
+| `/academic-writer:write revise` | Answer every open comment in your Word file, with suggestions you can accept or reject. |
+| `/academic-writer:write edit` | Revise an article you already drafted: several passages, tone, structure, argument order or evidence. With a Word file, the changes are suggestions. |
 | `/academic-writer:write edit-section` | Quick revision of one section: rewrite, expand, shorten, fix citations or style. |
-| `/academic-writer:write proofread` | Proofread a finished article (Markdown or Word): a corrected copy, a report and an editorial memo. |
-| `/academic-writer:write review` | Score a finished article on six dimensions and show concrete findings. |
+| `/academic-writer:write proofread` | Proofread a finished article: a Word file gets suggestions and comments; a Markdown file gets a corrected copy, a report and an editorial memo. |
+| `/academic-writer:write review` | Comments and suggestions from several readers in your Word file, and a six-part scorecard. `--book` for a whole book. |
 | `/academic-writer:write research` | Investigate a topic or check a claim against your sources; only word-for-word verified quotations come back. |
 | `/academic-writer:library ingest` | Upload a single article or chapter to your source library, keeping its printed page numbers and adding a citation guide. |
 | `/academic-writer:library ingest-book` | Upload a whole book (multi-volume, scanned or EPUB) with a clickable table of contents that jumps to the right page. |
@@ -254,7 +270,7 @@ Start with **`/academic-writer:setup health`**. It checks your profile, key, too
 - **"No profile found".** Make sure you started Claude Code inside your research folder. In a new folder, run `/academic-writer:setup` first.
 - **Write asks about your voice profile.** Choose "Build my voice first" and run `/academic-writer:setup voice`, or continue without it and build it later.
 - **The Word file is not created, or a "missing Python package" message.** Run `/academic-writer:setup`; it offers to install the add-ons. To do it yourself: `python3 -m pip install --user python-docx lxml pdfplumber pymupdf jsonschema`.
-- **Proofreading a Word file fails.** The proofread command converts `.docx` files with `pandoc`, a free document converter, which setup does not install. Install it from [pandoc.org/installing.html](https://pandoc.org/installing.html), or proofread a Markdown copy.
+- **It says pandoc is missing.** `pandoc` is a free document converter, needed only to make a Word file from Markdown (review, proofreading) or a Markdown copy of a Word file. `/academic-writer:setup health` tells you whether you have it. Install it from [pandoc.org/installing.html](https://pandoc.org/installing.html) (Windows: `winget install --id JohnMacFarlane.Pandoc -e`; Mac: `brew install pandoc`).
 - **The PageIndex helper will not install, or `aw library status` says PageIndex is not reachable.** Run `/academic-writer:setup health`; it names the cause (Python older than 3.10 for the larger helper, a missing `pango` library on a Mac, no network, or an old command in `pageindex_command`). The basic helper works with Python 3.9. Trove keeps working either way.
 - **Hebrew looks reversed in the Claude Code window.** That is only the display; the Word file is laid out right to left.
 

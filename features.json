@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Feature inventory for the academic-writer plugin. A checklist for future audits: each top-level feature lists its subfeatures, the source of truth, runtime status, and known issues. status: ok | partial | broken | missing. Regenerate/extend this file whenever features are added or removed.",
   "generatedAt": "2026-10-01T00:00:00Z",
-  "pluginVersion": "0.25.0",
+  "pluginVersion": "0.26.0",
   "features": [
     {
       "id": "onboarding",
@@ -278,7 +278,7 @@
         },
         {
           "id": "diff-synthesis",
-          "name": "aw synthesize applies paragraph-level transition edits",
+          "name": "aw synthesize saves paragraph-level transition edits, which become Word suggestions",
           "status": "ok",
           "tested": "unit"
         },
@@ -625,6 +625,7 @@
       "sources": [
         "src/skills/write/phases/revise.md",
         "src/cli/src/revise.ts",
+        "src/scripts/docx_review.py",
         "src/scripts/docx-read-review.py",
         "scripts/aw-improve-report.py"
       ],
@@ -651,7 +652,51 @@
       ],
       "tested": "unit",
       "name_he": "סבב הערות ב-Word",
-      "description_he": "קריאת הערות ותיקונים ב-Word ועדכון הטיוטה."
+      "description_he": "כל הערה פתוחה מקבלת מענה: הצעה לתיקון, תשובה, שאלה או נימוק, בעותק חדש של קובץ ה-Word."
+    },
+    {
+      "id": "review-comments",
+      "name": "Reviewers' comments and suggestions in the article's Word file",
+      "sources": [
+        "src/skills/write/phases/review.md",
+        "src/cli/src/comments.ts",
+        "src/cli/src/review-run.ts",
+        "src/cli/src/suggest.ts",
+        "src/cli/src/book.ts"
+      ],
+      "status": "ok",
+      "subfeatures": [
+        {
+          "id": "review-article",
+          "name": "write review: two rounds of reviewers, a second reader, suggestions and comments in a new Word copy and a six-part score",
+          "status": "partial",
+          "tested": "unit",
+          "notes": "Code paths are unit tested with stand-in answers. The readers were measured once on invented texts (docs/adr/0008-review-comments.md), not on a real article."
+        },
+        {
+          "id": "review-gemini",
+          "name": "--gemini-only: the argument and language readers on Gemini, under one dollar cap",
+          "status": "partial",
+          "tested": "unit",
+          "notes": "Unit tested with a stand-in for Gemini only."
+        },
+        {
+          "id": "review-book",
+          "name": "write review --book: every chapter, then a comparison of the chapters, resumable",
+          "status": "partial",
+          "tested": "unit",
+          "notes": "Not yet run on a real book."
+        },
+        {
+          "id": "suggestions-not-overwrites",
+          "name": "After drafting, synthesis, punctuation fixes, audit notes and edits reach the Word file as tracked suggestions and comments",
+          "status": "ok",
+          "tested": "unit"
+        }
+      ],
+      "tested": "unit",
+      "name_he": "הערות והצעות של סוקרים",
+      "description_he": "סוקרים קוראים את המאמר או את הספר ומשאירים ב-Word הערות והצעות לתיקון עם נימוק, ואתם מחליטים."
     },
     {
       "id": "course-management",

@@ -43,11 +43,11 @@ This table is generated from the plugin itself, so it is always complete.
 | `/academic-writer:setup` | First-run setup for researchers with no technical background: checks each tool, asks before installing, walks through a free Gemini key, ends with a sample paragraph (the default; by name only) |
 | `/academic-writer:setup init` | Full onboarding: researcher profile, writing style from past articles, research library, Gemini; --quick for a fast pass (by name only) |
 | `/academic-writer:write new` | Write a new article from scratch: topic, sources, evidence, thesis, outline, drafting, citation audit, Word file |
-| `/academic-writer:write revise` | Read Word comments and tracked changes on a generated draft and update the article: <file.docx> [--editor [original.docx]] |
+| `/academic-writer:write revise` | Answer the comments and tracked changes in a Word file with suggestions and replies: <file.docx> [--book <file or folder>] [--editor [original.docx]] |
 | `/academic-writer:write edit` | Revise a drafted article across several passages: tone, structure, argument order or evidence |
 | `/academic-writer:write edit-section` | Quick revision of one section or passage of an existing article |
 | `/academic-writer:write proofread` | Proofread a finished article for typos, wrong words and grammar, with a corrected copy and a report |
-| `/academic-writer:write review` | Score a completed article on six dimensions before submission |
+| `/academic-writer:write review` | Readers' comments and suggestions in the Word file, and a six-part score: <article> [--round substance\ |
 | `/academic-writer:write research` | Check a claim or ask what the author's sources say, with verified quotations only |
 | `/academic-writer:write ideate` | Brainstorm: turn a vague topic into a sharp research question and save a research brief |
 | `/academic-writer:write present` | Turn a finished article into a talk outline, abstract with keywords, chapter proposal or study materials |

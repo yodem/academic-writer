@@ -1,5 +1,5 @@
 {
-  "version": "0.25.0",
+  "version": "0.26.0",
   "features": [
     {
       "id": "onboarding",
@@ -257,7 +257,7 @@
         },
         {
           "id": "diff-synthesis",
-          "name": "aw synthesize applies paragraph-level transition edits",
+          "name": "aw synthesize saves paragraph-level transition edits, which become Word suggestions",
           "status": "ok",
           "tested": "unit",
           "subfeatures": []
@@ -570,7 +570,7 @@
     {
       "id": "docx-revise-loop",
       "name_he": "סבב הערות ב-Word",
-      "description_he": "קריאת הערות ותיקונים ב-Word ועדכון הטיוטה.",
+      "description_he": "כל הערה פתוחה מקבלת מענה: הצעה לתיקון, תשובה, שאלה או נימוק, בעותק חדש של קובץ ה-Word.",
       "command": "/academic-writer:write revise",
       "status": "ok",
       "tested": "unit",
@@ -592,6 +592,44 @@
         {
           "id": "aw-improve",
           "name": "Cluster plugin defects",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
+        }
+      ]
+    },
+    {
+      "id": "review-comments",
+      "name_he": "הערות והצעות של סוקרים",
+      "description_he": "סוקרים קוראים את המאמר או את הספר ומשאירים ב-Word הערות והצעות לתיקון עם נימוק, ואתם מחליטים.",
+      "command": "/academic-writer:write review",
+      "status": "ok",
+      "tested": "unit",
+      "subfeatures": [
+        {
+          "id": "review-article",
+          "name": "write review: two rounds of reviewers, a second reader, suggestions and comments in a new Word copy and a six-part score",
+          "status": "partial",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "review-gemini",
+          "name": "--gemini-only: the argument and language readers on Gemini, under one dollar cap",
+          "status": "partial",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "review-book",
+          "name": "write review --book: every chapter, then a comparison of the chapters, resumable",
+          "status": "partial",
+          "tested": "unit",
+          "subfeatures": []
+        },
+        {
+          "id": "suggestions-not-overwrites",
+          "name": "After drafting, synthesis, punctuation fixes, audit notes and edits reach the Word file as tracked suggestions and comments",
           "status": "ok",
           "tested": "unit",
           "subfeatures": []

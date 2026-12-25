@@ -1,9 +1,10 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectDir, projectDirOr } from './paths.ts';
+import { appendWork, safeName } from './work-files.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
-export type ActivityFlow = 'write' | 'edit' | 'edit-section' | 'proofread' | 'revise';
+export type ActivityFlow = 'write' | 'edit' | 'edit-section' | 'proofread' | 'revise' | 'review' | 'book';
 export type ActivityKind = 'run_start' | 'run_end' | 'step_start' | 'step_end' | 'unit_drafted' | 'audit_verdict' | 'redraft' | 'gate' | 'file_written' | 'subagent_start' | 'subagent_stop';
 export type ActivityEvent = {
   v: 1; ts: string; run: string; flow: ActivityFlow; kind: ActivityKind;
@@ -19,6 +20,8 @@ export const FLOW_STEPS: Record<ActivityFlow, string[]> = {
   revise: ['read', 'update-draft', 'update-stores'],
   edit: ['edit'],
   'edit-section': ['edit'],
+  review: ['prepare', 'review', 'check', 'word'],
+  book: ['prepare', 'review', 'check', 'notes', 'compare', 'word'],
 };
 
 function runsRoot(project?: string): string | undefined {
@@ -27,7 +30,7 @@ function runsRoot(project?: string): string | undefined {
 }
 export function activityFile(runId: string, project?: string): string | undefined {
   const root = runsRoot(project);
-  return root ? join(root, runId, 'activity.jsonl') : undefined;
+  return root ? join(root, safeName(runId, 'run'), 'activity.jsonl') : undefined;
 }
 export function hasRunStarted(runId: string, project?: string): boolean {
   const file = activityFile(runId, project);
@@ -40,10 +43,9 @@ export function appendEvent(runId: string, ev: ActivityEvent, project?: string):
     const file = activityFile(runId, project);
     if (!file) return;
     const event = ev.reason !== undefined && ev.reason.length > 300 ? { ...ev, reason: ev.reason.slice(0, 300) } : ev;
-    mkdirSync(join(file, '..'), { recursive: true });
     // A run killed mid-write leaves a line without its newline; start on a fresh line so both stay readable.
     const torn = existsSync(file) && (() => { const text = readFileSync(file, 'utf8'); return text.length > 0 && !text.endsWith('\n'); })();
-    appendFileSync(file, `${torn ? '\n' : ''}${JSON.stringify(event)}\n`, 'utf8');
+    appendWork(file, `${torn ? '\n' : ''}${JSON.stringify(event)}\n`);
   } catch (error) {
     process.stderr.write(`activity: could not record event (${error instanceof Error ? error.message : 'unknown error'})\n`);
   }

@@ -7,13 +7,18 @@ import { runProofread } from './proofread.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { buildEvidence } from './evidence.ts';
 import { voiceBundle, voiceCandidates, voiceMigrate, voiceMoves, voiceSync } from './voice.ts';
-import { classify, applyPlan, type RevisePlan } from './revise.ts';
+import { REVISE_COMMANDS, classify, applyPlan, runReviseCli, type RevisePlan } from './revise.ts';
 import { draftAll } from './draft.ts';
-import { synthesizeAll } from './synthesize.ts';
+import { outlineOrder, synthesizeAll } from './synthesize.ts';
+import { freeWordName, runSuggestCli, separateDraftTags } from './suggest.ts';
 import { editText } from './edit.ts';
 import { ocrDocument, exitCodeFor } from './ocr.ts';
 import { docxSummary, generateDocx } from './docx.ts';
 import { runLibraryCli } from './library/cli.ts';
+import { runCommentsCli } from './comments.ts';
+import { runReviewCli } from './review.ts';
+import { RUN_COMMANDS, runReviewRunCli } from './review-run.ts';
+import { runBookCli } from './book.ts';
 import { activityShow, runActivityCli } from './activity.ts';
 
 const args = setPathArguments(process.argv.slice(2));
@@ -54,6 +59,8 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
   }
 } else if (command === 'models' && subcommand === 'check') {
   process.stdout.write(`Configured Gemini steps: ${stepIds.join(', ')}\nLive model verification requires GOOGLE_API_KEY.\n`);
+} else if (command === 'revise' && REVISE_COMMANDS.includes(subcommand ?? '')) {
+  process.exitCode = runReviseCli(args.slice(1));
 } else if (command === 'revise') {
   try {
     dataDir(); projectDir();
@@ -61,10 +68,9 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
     if (!fileArg) throw new Error('ERROR revise: --items/--plan path required');
     const input = JSON.parse(readFileSync(fileArg, 'utf8')) as unknown;
     if (subcommand === 'classify') {
-      if (!Array.isArray(input)) throw new Error('ERROR revise.classify: items must be an array');
       process.stdout.write(`${JSON.stringify(await classify(input, args[args.indexOf('--run') + 1] ?? 'revise'))}\n`);
     } else if (subcommand === 'apply') process.stdout.write(`${JSON.stringify(await applyPlan(input as RevisePlan))}\n`);
-    else throw new Error('ERROR revise: expected classify or apply');
+    else throw new Error('ERROR revise: expected prepare, check, audit, build, classify or apply');
   } catch (error) { process.stderr.write(`${error instanceof Error ? error.message : 'ERROR revise: unknown failure'}\n`); process.exitCode = 2; }
 } else if (command === 'evidence' && subcommand === 'build') {
   const value = (name: string): string | undefined => {
@@ -141,8 +147,11 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
 } else if (command === 'docx') {
   try {
     const value = (name: string): string | undefined => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-    const runId = value('--run'); const outline = value('--outline'); const out = value('--out');
+    const runId = value('--run'); const outline = value('--outline'); let out = value('--out');
     if (!runId || !outline || !out) throw new Error('ERROR docx: --outline, --run, and --out are required');
+    // never over a Word file that exists, and never a name an earlier review uses
+    out = freeWordName(projectDir(), out);
+    separateDraftTags(projectDir(), runId, outlineOrder(outline));
     const result = generateDocx({ outlinePath: outline, runId, out, title: value('--title'), coverFile: value('--cover-file'), abstractFile: value('--abstract-file'), formatFile: value('--format-file'), projectDir: projectDir(), dataDir: dataDir(), pluginRoot: pluginRoot() });
     process.stdout.write(`${docxSummary(result, out)}\n`);
   } catch (error) { process.stderr.write(`${error instanceof Error ? error.message : 'ERROR docx: unknown failure'}\n`); process.exitCode = 1; }
@@ -153,9 +162,17 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
   const run = value('--run');
   if (!run && !args.includes('--latest')) { process.stderr.write('ERROR activity: --run <id> or --latest is required\n'); process.exitCode = 2; }
   else { try { process.stdout.write(`${activityShow({ run, latest: !run }, projectDirOr())}\n`); } catch (error) { process.stderr.write(`${error instanceof Error ? error.message : 'ERROR activity: unknown failure'}\n`); process.exitCode = 2; } }
+} else if (command === 'suggest') {
+  process.exitCode = runSuggestCli(args.slice(1));
+} else if (command === 'comments') {
+  process.exitCode = runCommentsCli(args.slice(1));
+} else if (command === 'review') {
+  process.exitCode = await (RUN_COMMANDS.includes(args[1] ?? '') ? runReviewRunCli(args.slice(1)) : runReviewCli(args.slice(1)));
+} else if (command === 'book') {
+  process.exitCode = await runBookCli(args.slice(1));
 } else if (command === 'library') {
   process.exitCode = await runLibraryCli(args.slice(1));
 } else {
-  process.stderr.write('ERROR: expected aw models check, aw ledger show <runId>, aw evidence build, or aw library <status|index|backfill|install|eval|...>\n');
+  process.stderr.write('ERROR: expected aw models check, aw ledger show <runId>, aw evidence build, aw comments <add|list|respond|mark|import|status>, aw revise <prepare|check|audit|build|classify|apply>, aw review <prepare|collect|gemini|checker|build|checks|--lane ...>, aw book <prepare|confirm|next|gemini|collect|checker>, aw suggest <finish|audit|text|compare>, or aw library <status|index|backfill|install|eval|...>\n');
   process.exitCode = 2;
 }

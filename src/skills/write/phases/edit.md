@@ -19,7 +19,19 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/home.py"
 
 ## 2. Run the edit
 
-Save the selected text and the instruction to temporary files inside the project (never outside it), then run. `aw edit` records its own `edit` step, so do not bracket it by hand:
+First see whether the article has a Word file. Once it does, the Word file is the article:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" suggest text \
+  --article <article> --out .academic-helper/runs/<run-id>/edit-old.md
+```
+
+- `"word"` names a file: use `edit-old.md` unchanged as `<text-file>`. It holds the current text, footnote marks as `[^w1]`. To edit only part of a long article, run the command again with `--range <from>-<to>` (paragraph numbers, listed in `edit-old.md.map.json`).
+- `"word"` is null: there is no Word file yet; save the text the author chose to `<text-file>` yourself.
+- `"choose": true`: the file the author named is not the latest one of the review. Ask with AskUserQuestion which one holds, naming both ("The latest file of the review" / "The file I named"), and run the same command again with `--take current` or `--take given`. Never choose for them; when `currentIsThere` is false the latest file has to be put back in its place before it can be used.
+- Exit 3: the Word file is open. Ask the author to save and close it, then run it again.
+
+Save the instruction to a temporary file inside the project (never outside it), then run. `aw edit` records its own `edit` step, so do not bracket it by hand:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" edit \
@@ -32,6 +44,17 @@ Save the selected text and the instruction to temporary files inside the project
 - The command prints `{"revised_text":"..."}` and, with `--out`, writes the output file.
 
 ## 3. Check and apply
+
+**With a Word file** (`"word"` was not null): do not replace or rewrite anything yourself. If the edit touched a factual claim or a citation, audit first (the auditor call described in item 2 of the list below), with `PARAGRAPH_INDEX` counting the paragraphs of `<output-file>` from 0 (footnote definition lines are not paragraphs), and save the auditor's answer exactly as returned to `.academic-helper/runs/<run-id>/audit-edit.json`. Correct FAIL or PARTIAL paragraphs in `<output-file>` and audit again. Then turn the difference into suggestions:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" suggest compare \
+  --article <article> --old .academic-helper/runs/<run-id>/edit-old.md --new <output-file> --instruction-file <instruction-file>
+```
+
+Add `--audit .academic-helper/runs/<run-id>/audit-edit.json` when there was an audit: its notes become comments, and wording it failed is left out. Tell the author to open the file named in `word`, where each change is a suggestion to accept or reject, and tell them every entry of `notApplied` in plain words. The Markdown copy of the article is not updated.
+
+**Without a Word file:**
 
 1. Show the author what changed (a short before/after of each changed passage) before you replace anything in their article.
 2. If the edit touched a factual claim or a citation, send the whole edited unit to the `auditor` agent in one single batched call covering every paragraph, with `runId: <run-id>` (the `--run` value used for `aw edit`) in the prompt. The auditor is the plugin's only hard gate for citations, so it must see edited facts before they are accepted.

@@ -15,7 +15,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "src" / "scripts" / "setup_checks.py"
 SECRET = "AIza-super-secret-value-12345"
-IDS = ["home", "profile", "git", "node", "python", "python-addons", "hspell", "gemini-key", "drive",
+IDS = ["home", "profile", "git", "node", "python", "python-addons", "hspell", "pandoc", "gemini-key", "drive",
        "notebooklm", "trove", "kotar", "moodle", "ankiconnect", "pageindex", "nightly-job",
        "ffmpeg", "ffprobe", "podcast-gemini", "podcast-bluetts", "podcast-edge", "podcast-kokoro"]
 
@@ -138,6 +138,14 @@ class SetupChecks(unittest.TestCase):
             self.assertIs(got["node"]["ok"], False, result)
             self.assertIn("/usr/bin/node", got["node"]["reason_he"])
             self.assertIn("winget install --id OpenJS.NodeJS.LTS", got["node"]["fix_windows"])
+
+    def test_pandoc_row_is_optional_and_says_how_to_install_it(self):
+        row = self.run_checks()["pandoc"]
+        self.assertIs(row["ok"], False)
+        self.assertTrue(row["optional"])
+        self.assertIn("winget install --id JohnMacFarlane.Pandoc", row["fix_windows"])
+        self.assertIn("brew install pandoc", row["fix_mac"])
+        self.assertIs(self.run_checks(which={"pandoc": "/usr/bin/pandoc"})["pandoc"]["ok"], True)
 
     def test_drive_and_moodle_are_manual(self):
         got = self.run_checks()

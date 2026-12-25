@@ -10,6 +10,9 @@ Reads the body, the footnotes and the endnotes. Every item keeps the original sh
   accepted, so a replacement is never read without its sentence;
 * for a note, ``citedIn``: the body paragraph that cites it.
 
+A comment in a file that keeps threads also has ``resolved``, and a reply has ``parent``: the id of the
+comment it answers.
+
 Kinds: ``comment``, ``insert``, ``delete``, ``replace``, ``move`` and, new, ``format`` (a run's
 bold, italic, size or font changed), ``paragraph-format`` (alignment, spacing, indentation) and
 ``paragraph-mark`` (a paragraph was split or two were merged). Pure font-switch churn and blank
@@ -21,14 +24,40 @@ import json
 import os
 import sys
 import zipfile
+import zlib
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib'))
+import docx_comments as dc  # noqa: E402
 import docx_revisions as dr  # noqa: E402
 
 W = dr.W
 HEADING_LIMIT = 120
 MAPPING = {'ins': 'insert', 'del': 'delete', 'moveFrom': 'move', 'moveTo': 'move'}
+
+
+W14 = '{http://schemas.microsoft.com/office/word/2010/wordml}'
+W15 = '{http://schemas.microsoft.com/office/word/2012/wordml}'
+
+
+def _threads(doc, root):
+    """Comment w:id -> {'resolved': ..., 'parent': w:id} from commentsExtended.xml, when the file has it."""
+    try:
+        extended = ET.fromstring(doc.read('word/commentsExtended.xml'))
+    except KeyError:
+        return {}
+    ids = {}  # paraId of a comment's last paragraph -> w:id
+    for c in root.findall(W + 'comment'):
+        paragraphs = list(c.iter(W + 'p'))
+        if paragraphs and paragraphs[-1].get(W14 + 'paraId'):
+            ids[paragraphs[-1].get(W14 + 'paraId').upper()] = c.get(W + 'id', '')
+    out = {}
+    for row in extended.iter(W15 + 'commentEx'):
+        cid = ids.get(row.get(W15 + 'paraId', '').upper())
+        if cid is not None:
+            out[cid] = {'resolved': row.get(W15 + 'done') in ('1', 'true', 'on'),
+                        'parent': ids.get(row.get(W15 + 'paraIdParent', '').upper())}
+    return out
 
 
 def _comments(doc):
@@ -41,6 +70,8 @@ def _comments(doc):
         comments[c.get(W + 'id', '')] = {
             'text': ''.join((e.text or '') for e in c.iter() if e.tag in dr.TEXT_TAGS),
             'author': c.get(W + 'author', ''), 'date': c.get(W + 'date', '')}
+    for cid, thread in _threads(doc, root).items():
+        comments[cid].update(thread)
     return comments
 
 
@@ -49,6 +80,7 @@ class Reader:
         self.roots = dr.load_roots(doc)
         self.comments = _comments(doc)
         self.items = []
+        self.comment_ids = {}  # w:id -> item id
         self.seen_comments = set()
         self.counts = collections.Counter()
         self.churn_counter = collections.Counter()
@@ -119,6 +151,11 @@ class Reader:
             item = add(prefix + 'comment-' + str(cid), 'comment', plain_after, c['text'],
                        c['author'], c['date'])
             item['commentedText'] = ranged.strip()
+            self.comment_ids[cid] = item['id']
+            if 'resolved' in c:
+                item['resolved'] = c['resolved']
+                if c['parent'] is not None:
+                    item['parent'] = c['parent']
 
         # insertions, deletions, moves; a deletion directly followed by an insertion is a replace
         pos = 0
@@ -183,15 +220,38 @@ class Reader:
                 section = self.sections.get(anchor, '')
                 for index, p in enumerate(el.iter(W + 'p')):
                     self.paragraph(kind, key, index, p, section)
+        for item in self.items:
+            if 'parent' in item:  # the item id of the comment it answers
+                item['parent'] = self.comment_ids.get(item['parent'], 'comment-' + item['parent'])
         summary = {'fontChurn': dict(self.churn_counter)}
         summary.update(self.counts)
         summary['byKind'] = dict(collections.Counter(i['kind'] for i in self.items))
         return {'items': self.items, 'summary': summary}
 
 
+class Parts:
+    """The parts of a file that the bounded reader opened: a file that unpacks to too much, or holds a DTD, is refused."""
+
+    def __init__(self, path):
+        try:
+            with zipfile.ZipFile(path) as doc:
+                self.data = dc.unpack(doc)
+        except (OSError, zipfile.BadZipFile, zlib.error, RuntimeError, EOFError):
+            raise dc.Refused('This is not a Word file that can be read (.docx, without a password): {}'.format(path))
+
+    def namelist(self):
+        return list(self.data)
+
+    def read(self, name):
+        dc.refuse_doctype(self.data[name], name)
+        return self.data[name]
+
+
 def read(path):
-    with zipfile.ZipFile(path) as doc:
-        return Reader(doc).run()
+    try:
+        return Reader(Parts(path)).run()
+    except ET.ParseError:
+        raise dc.Refused('The Word file looks damaged: one of its parts cannot be read. Open it in Word, save it again and retry.')
 
 
 if __name__ == '__main__':
@@ -199,5 +259,9 @@ if __name__ == '__main__':
     parser.add_argument('file')
     parser.add_argument('--json', action='store_true', help='compact one-line JSON')
     args = parser.parse_args()
-    result = read(args.file)
+    try:
+        result = read(args.file)
+    except dc.Refused as problem:
+        print(problem, file=sys.stderr)
+        sys.exit(problem.code)
     print(json.dumps(result, ensure_ascii=False) if args.json else json.dumps(result, ensure_ascii=False, indent=2))

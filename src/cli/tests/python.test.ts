@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverPython, isSupportedPythonVersion, pythonEnv, pythonInvocation, requirePython, resetPythonCache } from '../src/python.ts';
+import { discoverPython, isSupportedPythonVersion, programPath, pythonEnv, pythonInvocation, pythonProgram, requirePython, resetPythonCache } from '../src/python.ts';
 
 // Fake interpreters are POSIX shell scripts; the Windows CI job runs the shell steps separately.
 const skip = process.platform === 'win32';
@@ -76,4 +76,15 @@ test('spawned Python gets UTF-8 mode', () => {
   assert.equal(env.PYTHONUTF8, '1');
   assert.equal(env.PYTHONIOENCODING, 'utf-8');
   assert.equal(env.PATH, '/x');
+});
+
+test('a program is never taken from the folder the command runs in, and is started by its whole path', { skip }, () => {
+  const planted = fakeBin({ python3: 'Python 3.13.0' }); const dir = fakeBin({ python3: 'Python 3.12.1' });
+  const cwd = process.cwd(); process.chdir(planted);
+  try {
+    const env = { PATH: `.::${process.cwd()}:${dir}` };
+    assert.equal(programPath('python3', env), join(dir, 'python3'));
+    assert.deepEqual(pythonProgram('/p/s.py', [], env), { command: join(dir, 'python3'), args: ['/p/s.py'] });
+    assert.equal(discoverPython({ PATH: '.' }), null);
+  } finally { process.chdir(cwd); }
 });

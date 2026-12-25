@@ -3,7 +3,18 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+
+## [0.26.0] — 2026-12-24
+### Added
+- **Readers comment in your Word file: `/academic-writer:write review`.** Each comment has its reason, and a change is a tracked suggestion you accept or reject. First the argument (logic, order, citations and a six-part score), then, after you answer, the language (Hebrew, grammar, proofreading). It works on any article. Claude reads by default; `--gemini-only` uses your Gemini key for the argument and language readers, at most 1.50 dollars a run. Limits: a comment cannot sit inside a footnote (it sits on the note's number), moving a paragraph is described for you to do, and no comment does not prove the argument is sound.
+- **A whole book: `write review --book`.** Every chapter is reviewed and then the chapters are compared: contradictions, terms that change their sense, promises not kept. You see the number of agents first, and a run that stops goes on later with what is left.
 ### Changed
+- **`write revise` gives every open comment one outcome:** a suggestion, a reply, a question to you or a reason why not, written into a new copy of the Word file. A comment that got a suggestion is marked resolved, your own too; the others stay open. It no longer builds the article again from the draft. A suggestion near a note or a quotation is written only after the citation check.
+- **After the first draft, every edit is a suggestion.** Synthesis transitions, punctuation fixes, citation notes and, once there is a Word file, `edit` and `edit-section` arrive as tracked changes and comments. No file is written over.
+- **Small remarks from the Hebrew and flow readers are listed in the report only.** In a test run most of them were a matter of taste. Words on your own list of style words are your rules, so they always go into Word.
+- **When the latest copy of a reviewed article is missing, `review`, `edit` and `revise` ask which file holds.** Nothing is read from another file until you choose.
+- **Proofreading a Word file gives suggestions and comments** in place of a separate copy.
+- **Setup health has a pandoc row,** with the install steps for Windows and Mac.
 - **The nightly course run says whether your deadlines were read.** Its last line gives two results, `deadlines` and `extras`, with a cause. Only a `deadlines` failure fails the run, and the chores list then says that it may be old and when the course site was last read. `courses.py nightly run-now --deadlines` runs only that part, and `courses.py nightly retry on` tries it once more at 08:00 after a passing failure.
 - **A Gemini render now needs your key's tier.** Say it with `--gemini-tier free|paid`, or `"geminiTier"` in the `## Podcast` block of your profile. Without it nothing is sent and the render stops with exit 3. On a paid key the price is printed first and the render stops the same way until you add `--paid-yes`, every time.
 - **One open note per kind of upkeep problem.** The job's notes about itself are updated each night instead of added again, and they sit in their own section at the end of the chores list.

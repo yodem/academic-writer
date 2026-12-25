@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendWork, runFolderOf } from './work-files.ts';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callGemini, fitsInput } from './gemini.ts';
 import { appendLedger, AwError } from './ledger.ts';
@@ -121,9 +122,7 @@ async function extract(sourceId: string, text: string, intent: string, runId: st
   return { passages: (result.json as { passages: Passage[] }).passages };
 }
 function event(runId: string, record: Passage, reason: string): void {
-  const path = join(projectDir(), '.academic-helper', 'runs', runId, 'events.jsonl');
-  mkdirSync(join(projectDir(), '.academic-helper', 'runs', runId), { recursive: true });
-  appendFileSync(path, `${JSON.stringify({ type: 'evidence.quote_dropped', passageId: record.id, sourceId: record.sourceId, reason })}\n`, 'utf8');
+  appendWork(join(runFolderOf(projectDir(), runId), 'events.jsonl'), `${JSON.stringify({ type: 'evidence.quote_dropped', passageId: record.id, sourceId: record.sourceId, reason })}\n`);
 }
 
 export async function buildEvidence(options: BuildOptions): Promise<BuildResult> {

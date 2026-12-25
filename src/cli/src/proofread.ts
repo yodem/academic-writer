@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { allowedEnv } from './library/backends.ts';
-import { pythonEnv, pythonInvocation } from './python.ts';
+import { pythonEnv, pythonProgram } from './python.ts';
 import { callGemini } from './gemini.ts';
 import { judge } from './judge.ts';
 import { routeFor } from './routing.ts';
@@ -73,7 +73,7 @@ const atLimit = (error: unknown): error is AwError => error instanceof AwError &
 /** Run one of the plugin's Python scripts: `pythonCommand([script, ...args])`, under the shared Python discovery and in UTF-8 mode. */
 async function pythonCommand(scriptAndArgs: string[], cwd?: string): Promise<string> {
   const [script, ...args] = scriptAndArgs;
-  const run = pythonInvocation(script as string, args, allowedEnv(process.env, 'script'));
+  const run = pythonProgram(script as string, args, allowedEnv(process.env, 'script'));
   return await command(run.command, run.args, cwd);
 }
 async function command(bin: string, args: string[], cwd?: string): Promise<string> {

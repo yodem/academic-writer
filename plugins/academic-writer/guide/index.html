@@ -118,7 +118,7 @@ footer { margin-top: 48px; color: var(--muted); font-size: .9rem; border-top: 1p
 <header class="hero">
   <h1>Academic Writer: the full guide</h1>
   <p>A writing assistant for humanities researchers. It helps you write a scholarly article in your own voice, using only the sources you choose, and hands you a Word file.</p>
-  <span class="version">Version <!-- guide:version:start -->0.25.0<!-- guide:version:end --></span>
+  <span class="version">Version <!-- guide:version:start -->0.26.0<!-- guide:version:end --></span>
 </header>
 
 <nav class="toc" aria-label="Contents">
@@ -146,7 +146,7 @@ footer { margin-top: 48px; color: var(--muted); font-size: .9rem; border-top: 1p
   <div class="card"><h3>Your voice</h3><p>It can study your past articles and learn how you write: sentence length, the phrases you favour, how you open and close an argument.</p></div>
   <div class="card"><h3>Real citations only</h3><p>Every footnote is checked against the sources you picked. A separate checker rejects any paragraph whose citation it cannot confirm.</p></div>
   <div class="card"><h3>You stay in charge</h3><p>You choose the topic, the sources, the thesis and the outline. Nothing is drafted until you approve the plan.</p></div>
-  <div class="card"><h3>Word in, Word out</h3><p>You get a <code>.docx</code> file. Comment on it in Word, and the plugin folds your comments back into the text.</p></div>
+  <div class="card"><h3>Word in, Word out</h3><p>You get a <code>.docx</code> file. Comment on it in Word, and the plugin answers each comment with a suggestion you can accept or reject, or with a reply.</p></div>
 </div>
 <p>It works in Hebrew and in English, including right-to-left layout and Hebrew footnotes. For example, a Hebrew paragraph in the finished file looks like this:</p>
 <blockquote class="he" dir="rtl" lang="he">
@@ -276,9 +276,20 @@ claude plugin install academic-writer@yodem</code></pre></div>
   <li><strong>Citation check.</strong> A separate checker compares every footnote with your sources. Paragraphs that fail are rewritten; if one still fails, it is named for you to look at.</li>
   <li><strong>Word file.</strong> You receive a <code>.docx</code> with real Word footnotes and a bibliography. Claude tells you where it saved it.</li>
   <li><strong>Your comments.</strong> Open it in Word. Add comments or tracked changes anywhere you want something changed. Save and close it.</li>
-  <li><strong>Revise.</strong> Run <code>/academic-writer:write revise</code>. It reads your comments, groups them, asks you to confirm each group, updates the text and makes a new Word file. Repeat 9 and 10 as often as you like.</li>
+  <li><strong>Revise.</strong> Run <code>/academic-writer:write revise</code>. It gives every open comment one answer: a suggestion, a reply, a question to you or a reason why not. You confirm before anything is written, and you get a new Word file. Repeat 9 and 10 as often as you like.</li>
 </ol>
-<div class="ok"><p><strong>Before you submit:</strong> run <code>/academic-writer:write proofread</code> for a final typo and language pass (you get a marked-up copy and a short report), and <code>/academic-writer:write review</code> for a scorecard of the article's structure, argument and citations.</p></div>
+<div class="ok"><p><strong>Before you submit:</strong> run <code>/academic-writer:write review</code> for comments on the argument, the language and the citations, and <code>/academic-writer:write proofread</code> for a final typo pass.</p></div>
+<h3>Comments and suggestions in Word</h3>
+<p><code>/academic-writer:write review</code> puts readers' comments into your Word file, each with its reason, on any article (Word or Markdown). First the argument (logic, order, citations, a six-part scorecard), then, after you have answered, the language (Hebrew, grammar, proofreading).</p>
+<ul>
+  <li>Every change is a tracked suggestion. Accept it, reject it, or reply under the comment; then save, close and run <code>/academic-writer:write revise</code>.</li>
+  <li>A comment that got a suggestion is marked resolved, your own too. One that was only answered stays open.</li>
+  <li>No file is written over: each round is a new copy. A change you rejected is not offered again.</li>
+  <li>Small problems that the Hebrew and flow readers find are listed in the report only.</li>
+  <li>For a whole book add <code>--book</code> with the file or folder. It takes many agent runs; you see the number first and can stop and continue later.</li>
+  <li>Claude reads by default. <code>--gemini-only</code> uses Gemini for the argument and language readers (your key, at most 1.50 dollars a run).</li>
+  <li>Limits: a comment cannot sit inside a footnote; moving a paragraph is described for you to do by hand; no comment does not prove the argument is sound.</li>
+</ul>
 </section>
 
 <section id="commands">
@@ -293,11 +304,11 @@ claude plugin install academic-writer@yodem</code></pre></div>
 <tr><td><code>/academic-writer:setup</code></td><td>First-run setup for researchers with no technical background: checks each tool, asks before installing, walks through a free Gemini key, ends with a sample paragraph (the default; by name only)</td></tr>
 <tr><td><code>/academic-writer:setup init</code></td><td>Full onboarding: researcher profile, writing style from past articles, research library, Gemini; --quick for a fast pass (by name only)</td></tr>
 <tr><td><code>/academic-writer:write new</code></td><td>Write a new article from scratch: topic, sources, evidence, thesis, outline, drafting, citation audit, Word file</td></tr>
-<tr><td><code>/academic-writer:write revise</code></td><td>Read Word comments and tracked changes on a generated draft and update the article: &lt;file.docx&gt; [--editor [original.docx]]</td></tr>
+<tr><td><code>/academic-writer:write revise</code></td><td>Answer the comments and tracked changes in a Word file with suggestions and replies: &lt;file.docx&gt; [--book &lt;file or folder&gt;] [--editor [original.docx]]</td></tr>
 <tr><td><code>/academic-writer:write edit</code></td><td>Revise a drafted article across several passages: tone, structure, argument order or evidence</td></tr>
 <tr><td><code>/academic-writer:write edit-section</code></td><td>Quick revision of one section or passage of an existing article</td></tr>
 <tr><td><code>/academic-writer:write proofread</code></td><td>Proofread a finished article for typos, wrong words and grammar, with a corrected copy and a report</td></tr>
-<tr><td><code>/academic-writer:write review</code></td><td>Score a completed article on six dimensions before submission</td></tr>
+<tr><td><code>/academic-writer:write review</code></td><td>Readers&#x27; comments and suggestions in the Word file, and a six-part score: &lt;article&gt; [--round substance\</td></tr>
 <tr><td><code>/academic-writer:write research</code></td><td>Check a claim or ask what the author&#x27;s sources say, with verified quotations only</td></tr>
 <tr><td><code>/academic-writer:write ideate</code></td><td>Brainstorm: turn a vague topic into a sharp research question and save a research brief</td></tr>
 <tr><td><code>/academic-writer:write present</code></td><td>Turn a finished article into a talk outline, abstract with keywords, chapter proposal or study materials</td></tr>
