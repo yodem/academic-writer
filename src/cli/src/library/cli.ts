@@ -8,8 +8,7 @@ import { ensureCanIndex, indexBook, indexOutput, makeIndexer, newRunId, SUMMARY_
 import { formatReport, reportFor } from './report.ts';
 import { loadSpec, runShadowWorker, shadowModeFrom, workerSettings } from './shadow.ts';
 import { recordVerdict, settlePending } from './verdict.ts';
-import { dataDir, projectDirOr } from '../paths.ts';
-import { pluginRoot } from '../pi.ts';
+import { dataDir, projectDirOr, pluginRoot } from '../paths.ts';
 import thresholds from '../../../thresholds.json' with { type: 'json' };
 import { LibraryError, errorMessage } from './types.ts';
 

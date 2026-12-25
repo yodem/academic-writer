@@ -108,72 +108,62 @@
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "maxOutputTokens": 32768,
-      "concurrency": 1,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 1
     },
     "proofread.verify": {
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "maxOutputTokens": 32768,
-      "concurrency": 1,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 1
     },
     "proofread.memo": {
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "maxOutputTokens": 32768,
-      "concurrency": 1,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 1
     },
     "evidence.extract": {
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "maxOutputTokens": 65536,
-      "concurrency": 4,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 4
     },
     "write.draft": {
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "maxOutputTokens": 16384,
-      "concurrency": 1,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 1
     },
     "write.synthesize": {
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "maxOutputTokens": 16384,
-      "concurrency": 1,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 1
     },
     "voice.moves": {
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "maxOutputTokens": 8192,
-      "concurrency": 1,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 1
     },
     "revise.classify": {
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "maxOutputTokens": 8192,
-      "concurrency": 1,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 1
     },
     "ocr": {
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "thinking_budget": 0,
       "maxOutputTokens": 32768,
-      "concurrency": 1,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 1
     },
     "edit": {
       "provider": "gemini",
       "model": "gemini-3.8-flash",
       "maxOutputTokens": 16384,
-      "concurrency": 1,
-      "piModel": "openrouter/z-ai/glm-5.3"
+      "concurrency": 1
     },
     "review.logic": {
       "provider": "gemini",
@@ -229,7 +219,13 @@
     "countTimeoutMs": 5000,
     "lockWaitMs": 10000,
     "lockForeignStaleMs": 600000,
-    "_comment": "Before a Gemini request its largest possible charge is set aside: input as Google's countTokens (not billed) times countMargin, or one token per UTF-8 byte of text when there is no count (countTimeoutMs bounds the wait for it, with no retry), maxImageTokens per image, and the step's maxOutputTokens (which covers thinking) at the output price. The returned usage then replaces it; with no usage the reservation stays. The maxOutputTokens of each step sits above the output measured in the ledgers of 2026-12-21/22, thinking included (evidence.extract 25264, ocr 10411 and 19762 on 2.5 Flash, edit 5412, write.draft 4231, revise.classify 2366, write.synthesize 1502, voice.moves 587; 65536 is the model's own maximum); proofread had no real measurement and gets 32768. Lower one only with a measurement."
+    "_comment": "Before a Gemini request its largest possible charge is set aside: input as Google's countTokens (not billed) times countMargin, or one token per UTF-8 byte of text when there is no count (countTimeoutMs bounds the wait for it, with no retry), maxImageTokens per image, and the step's maxOutputTokens (which covers thinking) at the output price. The returned usage then replaces it; with no usage the reservation stays. The maxOutputTokens of each step sits above the output measured in the ledgers of 2026-12-21/22, thinking included (evidence.extract 25264, ocr 10411 and 19762 on 2.5 Flash, edit 5412, write.draft 4231, revise.classify 2366, write.synthesize 1502, voice.moves 587; 65536 is the model's own maximum); proofread had no real measurement, so its ceiling is 32768 and each request reserves less (proofreadOutput). Lower one only with a measurement."
+  },
+  "proofreadOutput": {
+    "find": { "base": 8192, "perUnit": 2 },
+    "verify": { "base": 4096, "perUnit": 200 },
+    "memo": { "base": 8192, "perUnit": 0 },
+    "_comment": "Output tokens (thinking included) one proofread request asks for and reserves: base plus perUnit times the unit (find: UTF-8 bytes of the chunk; verify: changes to judge), never above the step's maxOutputTokens. Not measured yet, so set wide; a reply cut off at this size is asked once more at the step's ceiling."
   },
   "historyPrices": {
     "_comment": "Only for old ledger rows that carry no cost; a new request for these models is still refused. Gemini standard tier, USD per million tokens, read from https://cloud.google.com/vertex-ai/generative-ai/pricing on 2026-12-22 (the Gemini API price page no longer lists the 2.5 models). gemini-2.5-pro uses its higher (over 200k prompt tokens) tier.",
@@ -266,16 +262,12 @@
       "_comment": "aw review --gemini-only: one limit for a run id, over all its reviewers and their second check together. The Claude reviewers do not use it."
     }
   },
-  "judge": {
-    "validationAttempts": 2
-  },
   "awImprove": {
     "defectSimilarity": 0.5,
     "clusterMinimum": 2,
     "maxExamples": 5,
     "_comment": "Development-only defect clustering thresholds."
   },
-  "_piModelNote": "piModel = OpenRouter model for the isolated Pi judge. Must be a non-Claude, non-Gemini family (cross-family verification); taken from the author's Pi model roster (executor tier, machine-config/pi/model-roster.json). Runs in shadow until the Hebrew fixture shows parity.",
   "evidence": {
     "maxInputTokens": 200000,
     "passagesPerSource": {
@@ -358,12 +350,13 @@
       "summaryModel": "gemini/gemini-3.8-flash",
       "maxCalls": 3000,
       "concurrency": 16,
+      "summaryMaxOutputTokens": 8192,
       "askAboveCalls": 400,
       "timeoutMs": 1800000,
       "verifyPages": 2,
       "minSummaryShare": 0.8,
       "probeTimeoutMs": 30000,
-      "_comment": "aw library index (PageIndex tree build): summaryModel is the LiteLLM model for page summaries, maxCalls the hard cap on model calls per run, concurrency the parallel calls, askAboveCalls the estimated call count above which the skill asks the researcher before starting (with a cost estimate) and the call cap a run without --yes gets, timeoutMs bounds one whole indexing run (30 minutes). verifyPages is how many pages the read-back compares with Trove, minSummaryShare the share of nodes that must carry a summary when summaries were asked for, probeTimeoutMs bounds the up-front check that the command can index at all."
+      "_comment": "aw library index (PageIndex tree build): summaryModel is the LiteLLM model for page summaries, maxCalls the hard cap on model calls per run, concurrency the parallel calls, summaryMaxOutputTokens the output tokens one call may ask for when a dollar limit applies (its highest cost is set aside before it), askAboveCalls the estimated call count above which the skill asks the researcher before starting (with a cost estimate) and the call cap a run without --yes gets, timeoutMs bounds one whole indexing run (30 minutes). verifyPages is how many pages the read-back compares with Trove, minSummaryShare the share of nodes that must carry a summary when summaries were asked for, probeTimeoutMs bounds the up-front check that the command can index at all."
     },
     "install": {
       "pageindexCommit": "af92d9658a6a9c0ae31171b43198db28951af2f4",
