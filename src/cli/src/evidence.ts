@@ -168,7 +168,9 @@ export async function buildEvidence(options: BuildOptions): Promise<BuildResult>
     try { previous = JSON.parse(readFileSync(previousPath, 'utf8')) as BuildResult; } catch { /* unreadable previous file: overwrite */ }
   }
   // Only a build that the limit cut short leaves this list; a complete build extracts every source again.
-  const paid = new Set(previous?.incomplete?.done ?? []);
+  const earlier: unknown = previous?.incomplete?.done;
+  // anything but a list of hashes is no record of what was paid for: build again
+  const paid = new Set<string>(Array.isArray(earlier) && earlier.every((entry) => typeof entry === 'string') ? earlier : []);
   const hashOf = (source: (typeof fetched)[number], text: string): string => createHash('sha256').update(JSON.stringify([source.id, text, intent, source.isCoreText])).digest('hex');
   const done: string[] = [...paid];
   const missing = new Set<string>();

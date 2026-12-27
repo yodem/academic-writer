@@ -251,3 +251,34 @@ test('a saved row that is no record with a text key is skipped with a warning, n
   } finally { process.stderr.write = write; }
   assert.match(warnings.join(''), /\.proofread-paid\.jsonl has 6 row\(s\)/);
 });
+
+test('each request reserves and asks for what it can need, not always the step ceiling; a cut reply is asked again at the ceiling', async () => {
+  const out = paths();
+  __stubs({ mustCatch: async () => [], memo: async () => 'Memo' });
+  const asked: Array<[string, number]> = [];
+  let cut = true;
+  __setTransport(async (r) => {
+    asked.push([r.step, r.maxOutputTokens]);
+    if (r.step === 'proofread.find' && cut) { cut = false; return { text: '', finishReason: 'MAX_TOKENS', usage: { in: 1, out: 1 } }; }
+    return r.step === 'proofread.find' ? { text: found, finishReason: 'STOP', usage: { in: 1, out: 1 } }
+      : { text: JSON.stringify({ verdicts: [{ id: 'f1', verdict: 'uphold' }] }), finishReason: 'STOP', usage: { in: 1, out: 1 } };
+  });
+  await withKey(async () => {
+    const result = await runProofread({ chunks: oneChunk, runId: 'sized', out });
+    assert.equal(result.changes[0]?.status, 'verified');
+  });
+  assert.deepEqual(asked.map(([step]) => step), ['proofread.find', 'proofread.find', 'proofread.verify']);
+  assert.ok(asked[0]![1] < 32768 && asked[2]![1] < 32768, JSON.stringify(asked));
+  assert.equal(asked[1]![1], 32768);
+});
+
+test('a cut reply that was already asked at the step ceiling is not paid for a second time', async () => {
+  const out = paths();
+  __stubs({ mustCatch: async () => [], memo: async () => 'Memo' });
+  const asked: number[] = [];
+  __setTransport(async (r) => { asked.push(r.maxOutputTokens); return { text: '', finishReason: 'MAX_TOKENS', usage: { in: 1, out: 1 } }; });
+  await withKey(async () => {
+    await assert.rejects(runProofread({ chunks: [{ id: 'c0', index: 0, startLine: 1, endLine: 1, text: 'x'.repeat(40_000) }], runId: 'cut-at-ceiling', out }), /MAX_TOKENS/);
+  });
+  assert.deepEqual(asked, [32768]);
+});

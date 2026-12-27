@@ -204,7 +204,8 @@ def usage_fields(usage: dict) -> dict:
     """The model-use fields of the stdout JSON (the meter's llm_* names are the ones stored in meta.json)."""
     return {"calls": usage["llm_calls"], "failures": usage["llm_failures"], "prompt_tokens": usage["prompt_tokens"],
             "completion_tokens": usage["completion_tokens"], "reasoning_tokens": usage["reasoning_tokens"],
-            "cost_usd": usage["cost_usd"], "cost_unknown_calls": usage["cost_unknown_calls"], "call_cap": usage["call_cap"]}
+            "cost_usd": usage["cost_usd"], "cost_unknown_calls": usage["cost_unknown_calls"], "call_cap": usage["call_cap"],
+            **({"charged_usd": usage["charged_usd"]} if "charged_usd" in usage else {})}
 
 
 def build_result(*, command: str, book_id: str, title: str, origin: dict, structure: list, n_pages: int,

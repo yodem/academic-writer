@@ -83,3 +83,13 @@ test('gemini omits thinkingConfig for a Pro override', async () => {
   assert.equal(seen?.model, 'gemini-3.1-pro-preview');
   assert.deepEqual(thinkingConfigFor(seen!.model, seen!.thinking_budget), {});
 });
+
+test('a maxOutputTokens that is no positive number is refused before anything is priced or sent', async () => {
+  process.env.GOOGLE_API_KEY = 'test-key';
+  let sent = 0;
+  __setTransport(async () => { sent += 1; return { text: 'x', finishReason: 'STOP', usage: { in: 1, out: 1 } }; });
+  for (const maxOutputTokens of [Number.NaN, 0, -5]) {
+    await assert.rejects(callGemini({ step: 'proofread.find', system: '', parts: ['x'], runId: 'bad-max', maxOutputTokens }), /ERROR proofread.find: maxOutputTokens/);
+  }
+  assert.equal(sent, 0);
+});

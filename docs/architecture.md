@@ -83,7 +83,5 @@ CLI tests, typechecks, smoke of the built plugin, dashboard e2e (Playwright, bas
 routing has an 11-prompt eval and a listing-size budget (docs/skill-budget.md).
 
 ## Known debt
-- `src/pi-skills/`, `src/cli/src/pi.ts` and the `piModel` routes in thresholds.json (an optional cross-family judge)
-  are no longer wanted: remove them (Yotam, 2026-11-25).
 - The mod's live pane is checked by hand (needs Claude Code); the rest has automated tests.
 - docs/proofread-feature.md is a historical record, not current code.

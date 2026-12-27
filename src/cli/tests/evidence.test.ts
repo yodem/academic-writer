@@ -354,3 +354,17 @@ test('a paid extraction over the token limit is kept, and a source no longer ask
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a done list in evidence.json that is not a list of strings is treated as empty, not an error', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'aw-evidence-done-'));
+  setPathArguments(['--data-dir', root, '--project-dir', root]);
+  __stubs({ fetchCk: async () => 'The text is here.', extract: async () => ({ passages: [] }) });
+  try {
+    mkdirSync(join(root, '.academic-helper'), { recursive: true });
+    for (const done of [7, { a: 1 }, 'abc', [1, 2]]) {
+      writeFileSync(join(root, '.academic-helper', 'evidence.json'), JSON.stringify({ sources: [], passages: [], incomplete: { note: '', missing: [], done } }));
+      const result = await buildEvidence({ sources: ['done1'], runId: 'done-shape' });
+      assert.equal(result.incomplete, undefined);
+    }
+  } finally { __stubs({}); rmSync(root, { recursive: true, force: true }); }
+});

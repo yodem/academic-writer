@@ -7,9 +7,10 @@ import thresholds from '../../thresholds.json' with { type: 'json' };
 import { Library } from '../src/library/adapter.ts';
 import { runLibraryCli } from '../src/library/cli.ts';
 import { loadLibraryConfig } from '../src/library/config.ts';
-import { callCap, plainFailure } from '../src/library/index-cmd.ts';
+import { callCap, indexBook, makeIndexer, plainFailure, type IndexRequest } from '../src/library/index-cmd.ts';
+import { Budget, budgetFor } from '../src/ledger.ts';
 import { readRows, type LookupRow, type ShadowRow } from '../src/library/ledger.ts';
-import { setPathArguments } from '../src/paths.ts';
+import { projectDir, setPathArguments } from '../src/paths.ts';
 
 const limits = thresholds.library;
 const SECRET = 'AIzaSyFAKEKEYFORTESTS0123456789abcdef';
@@ -608,4 +609,71 @@ test('aw library eval is dispatched to the evaluation engine, with the engine\'s
     assert.notEqual(plan.code, 0);
     assert.ok(!/unknown option --article/.test(plan.err), plan.err);
   } finally { fx.cleanup(); }
+});
+
+test('a Gemini index run sets money aside, hands the helper its dollar limit, and is refused at the limit', async () => {
+  const fx = fixture('wrapper', { AW_MAX_USD: '0' });
+  try {
+    const refused = await cli(fx, 'index', '--trove-id', 'T-A', '--run', 'idx-money');
+    assert.equal(refused.code, 4, refused.err);
+    assert.match(refused.out, /dollar_limit/);
+    assert.equal(pilibCalls(fx, 'index-trove').filter((line) => !line.cmd.includes('--help')).length, 0);
+    fx.env.AW_MAX_USD = '2';
+    const ran = await cli(fx, 'index', '--trove-id', 'T-A', '--run', 'idx-money');
+    assert.equal(ran.code, 0, ran.err);
+    const index = pilibCalls(fx, 'index-trove').find((line) => !line.cmd.includes('--help'));
+    assert.ok(index?.env.includes('AW_INDEX_MAX_USD'));
+    const charges = readFileSync(join(fx.project, '.academic-helper', 'runs', 'idx-money', 'charges.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { usd: number });
+    assert.deepEqual(charges.map((row) => row.usd), [2, 0.0042]);
+  } finally { fx.cleanup(); }
+});
+
+const moneyRequest = (run: string): IndexRequest => ({ troveId: 'T-A', summaries: 'gemini', noFallback: false, dryRun: false, yes: false, run, verify: false });
+const chargedUsd = (project: string, run: string): number[] => readFileSync(join(project, '.academic-helper', 'runs', run, 'charges.jsonl'), 'utf8').trim().split('\n').map((line) => (JSON.parse(line) as { usd: number }).usd);
+
+/** indexBook directly, with the start-up probe taken as passed: the command can then fail to start at the paid call. */
+async function direct(command: string[] | null, run: string, work: (fx: Fixture, go: () => Promise<unknown>) => Promise<void>): Promise<void> {
+  const fx = fixture('wrapper');
+  const saved = process.env.AW_MAX_USD;
+  process.env.AW_MAX_USD = '2';
+  try {
+    const indexer = makeIndexer(fx.project, fx.env);
+    indexer.capable = Promise.resolve();
+    if (command) indexer.command = command;
+    await work(fx, () => indexBook(indexer, moneyRequest(run)));
+  } finally {
+    if (saved === undefined) delete process.env.AW_MAX_USD; else process.env.AW_MAX_USD = saved;
+    fx.cleanup();
+  }
+}
+
+for (const [name, command] of [['a command that is not there', ['/nonexistent/pilib']], ['an empty command', []], ['a command spawn refuses outright', ['bad\0name']]] as const) {
+  test(`${name}: nothing was started, so the money set aside is given back`, async () => {
+    await direct([...command], 'idx-unstarted', async (fx, go) => {
+      await assert.rejects(go());
+      assert.deepEqual(chargedUsd(fx.project, 'idx-unstarted'), [2, 0]);
+    });
+  });
+}
+
+test('what is left of the limit is looked at and set aside in one step; a run with nothing left gets a plain dollar_limit', async () => {
+  await direct(null, 'idx-race', async (fx, go) => {
+    const other = (): Budget => new Budget('idx-race', budgetFor('write'), fx.project);
+    assert.equal(other().reserveRemaining('library.index')?.usd, 2);
+    assert.equal(other().reserveRemaining('library.index'), null);
+    const outcome = await go() as { ok: boolean; code: string };
+    assert.deepEqual([outcome.ok, outcome.code], [false, 'dollar_limit']);
+  });
+});
+
+test('indexing a book of another project leaves the project of this process as it was', async () => {
+  const elsewhere = mkdtempSync(join(tmpdir(), 'aw-other-'));
+  setPathArguments(['--project-dir', elsewhere]);
+  try {
+    await direct(null, 'idx-project', async (fx, go) => {
+      await go();
+      assert.equal(projectDir(), elsewhere);
+      assert.deepEqual(chargedUsd(fx.project, 'idx-project'), [2, 0.0042]);
+    });
+  } finally { rmSync(elsewhere, { recursive: true, force: true }); }
 });

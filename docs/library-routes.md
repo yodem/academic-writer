@@ -191,6 +191,8 @@ aw library backfill --all --summaries hints --yes                  # every book,
 
 It needs `--yes` when the estimated number of Gemini calls is above the limit set in `src/thresholds.json` (`library.index.askAboveCalls`), or when a book has no hinted table of contents.
 
+Gemini summaries also count against the run's dollar limit (`budget.write.maxUsd`; `AW_MAX_USD` raises it for one command): the highest cost of each call is set aside before the call, and the run stops with `dollar_limit` when the next one does not fit. A PageIndex command of your own must honour `AW_INDEX_MAX_USD` itself.
+
 ### Exit codes of `aw library install`, `index` and `backfill`
 
 `0` worked; `2` a usage problem (including a missing `--yes`); `3` a setup problem (no PageIndex command, or a helper too old to prepare books); `4` the work itself failed. Every failure prints a plain sentence; `index` also prints one line of JSON with `ok`, `error`, `needs_yes` and the read-back result.

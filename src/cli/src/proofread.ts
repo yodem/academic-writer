@@ -1,3 +1,4 @@
+import { pluginRoot } from './paths.ts';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -8,11 +9,11 @@ import { callGemini } from './gemini.ts';
 import { judge } from './judge.ts';
 import { routeFor } from './routing.ts';
 import { appendLine, AwError, Budget, budgetFor, jsonLines } from './ledger.ts';
-import { pluginRoot } from './pi.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
 import findPrompt from './prompts/proofread-find.md';
 import verifyPrompt from './prompts/proofread-verify.md';
 import memoPrompt from './prompts/proofread-memo.md';
+import thresholds from '../../thresholds.json' with { type: 'json' };
 
 type Change = { id: string; line: number; before: string; after: string | null; class: string; meaningRisk: 'low' | 'medium' | 'high'; mustCatch?: boolean; status?: string; applied?: boolean; skipReason?: string; occurrence?: number; [key: string]: unknown };
 type Chunk = { index: number; id: string; startLine: number; endLine: number; text: string };
@@ -68,6 +69,16 @@ function validVerdicts(value: unknown, changes: Change[]): boolean {
   const answers = new Map(value.verdicts.filter(isRecord).map((v) => [v.id, v.verdict]));
   return changes.every((change) => ['uphold', 'refute'].includes(answers.get(change.id) as string));
 }
+/** Ask for, and set aside, what this request can need; a reply cut off at that size is asked once more at the step's ceiling. */
+async function sized<T>(kind: 'find' | 'verify' | 'memo', units: number, call: (maxOutputTokens?: number) => Promise<T>): Promise<T> {
+  const { base, perUnit } = thresholds.proofreadOutput[kind];
+  const asked = base + perUnit * units;
+  try { return await call(asked); } catch (error) {
+    // already asked at the ceiling: the same request again would be cut, and paid for, again
+    if (asked >= routeFor(`proofread.${kind}`).maxOutputTokens || !(error instanceof AwError && error.message.includes('MAX_TOKENS'))) throw error;
+    return await call();
+  }
+}
 const atLimit = (error: unknown): error is AwError => error instanceof AwError && error.code === 'CAP_REACHED';
 
 /** Run one of the plugin's Python scripts: `pythonCommand([script, ...args])`, under the shared Python discovery and in UTF-8 mode. */
@@ -98,7 +109,7 @@ async function mapLimit<T, R>(items: T[], limit: number, operation: (item: T) =>
 }
 async function find(chunk: Chunk, options: RunProofreadOptions, budget: Budget, hspell: Change[], paid: Paid): Promise<Change[]> {
   const ask = async (system: string, parts: string[]): Promise<unknown> => {
-    const reply = await paid([system, parts], async () => (await callGemini({ step: 'proofread.find', system, parts, responseSchema: findSchema, runId: options.runId, budget })).json, validFind);
+    const reply = await paid([system, parts], () => sized('find', Buffer.byteLength(chunk.text, 'utf8'), async (maxOutputTokens) => (await callGemini({ step: 'proofread.find', system, parts, responseSchema: findSchema, runId: options.runId, budget, maxOutputTokens })).json), validFind);
     if (!validFind(reply)) throw new AwError('ERROR', 'proofread.find', `invalid reply for chunk ${chunk.index}; it was not saved, so running the command again asks for it again`);
     return reply;
   };
@@ -204,7 +215,7 @@ async function proofreadRun(options: RunProofreadOptions): Promise<ProofreadResu
     const getVerdicts = (): Promise<Map<string, Verdict['verdict']>> => {
       verdictPromise ??= (async () => {
         const request = `${prompt('proofread-verify.md')}\nChunk:\n${chunk.text}\nChanges:\n${JSON.stringify(changes)}`;
-        const result = stubs.verify ? await stubs.verify(changes) : await paid(request, async () => (await judge({ step: 'proofread.verify', prompt: request, schema: verifySchema, runId: options.runId, finderProvider: 'gemini', budget })).json, (value) => validVerdicts(value, changes)) as { verdicts: Verdict[] };
+        const result = stubs.verify ? await stubs.verify(changes) : await paid(request, () => sized('verify', changes.length, async (maxOutputTokens) => (await judge({ step: 'proofread.verify', prompt: request, schema: verifySchema, runId: options.runId, finderProvider: 'gemini', budget, maxOutputTokens })).json), (value) => validVerdicts(value, changes)) as { verdicts: Verdict[] };
         const verdicts = Array.isArray(result) ? result : result?.verdicts ?? [];
         const map = new Map(verdicts.map((value) => [value.id, value.verdict]));
         if (changes.some((change) => !map.has(change.id))) throw new Error(`ERROR proofread.verify: missing verdict in ${chunk.id}`);
@@ -231,7 +242,7 @@ async function proofreadRun(options: RunProofreadOptions): Promise<ProofreadResu
     memo = options.only && options.only !== 'editorial' ? '' : stubs.memo ? await stubs.memo() : await (async () => {
       const system = prompt('proofread-memo.md');
       const parts = [`Global editorial checks (always apply):\n${editorialChecks}\n\nOptional additive venue profile${options.venue ? ` (${options.venue})` : ''}:\n${venueProfile || 'None available.'}\n\nArticle:\n${content}`];
-      return await paid([system, parts], async () => (await callGemini({ step: 'proofread.memo', system, parts, runId: options.runId, budget })).text, (value) => typeof value === 'string' && value.trim() !== '');
+      return await paid([system, parts], () => sized('memo', 0, async (maxOutputTokens) => (await callGemini({ step: 'proofread.memo', system, parts, runId: options.runId, budget, maxOutputTokens })).text), (value) => typeof value === 'string' && value.trim() !== '');
     })();
   } catch (error) {
     // The changes are already paid for: at the limit only the memo is missing, and the files say so.

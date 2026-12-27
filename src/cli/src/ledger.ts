@@ -13,7 +13,7 @@ export class AwError extends Error {
   constructor(code: 'ERROR' | 'CAP_REACHED', step: string, reason: string) { super(`${code} ${step}: ${reason}`); this.code = code; this.step = step; }
 }
 export type LedgerRow = { run_id: string; step: string; provider: string; model: string; input_tokens: number; output_tokens: number; cost_usd: number | null; latency_ms: number; exit: 'OK' | 'ERROR' | 'CAP_REACHED'; same_family: boolean };
-const runDir = (runId: string): string => runFolderOf(projectDir(), runId);
+const runDir = (runId: string, project: string = projectDir()): string => runFolderOf(project, runId);
 /** Append one row on a line of its own: a row written after a cut line would otherwise be lost with it. */
 export function appendLine(path: string, row: unknown): void {
   if (isWork(path)) inWork(path);
@@ -91,16 +91,16 @@ function leftOut(path: string): void {
   process.stderr.write(`warning: ${path} has a row that is not a valid charge, left out; the spent or set aside amount of this run may be higher than counted\n`);
 }
 /** What a run has spent or set aside: the last charge of each request, plus Gemini ledger rows that carry no cost (written before costs were recorded, or by a rolled-back version). */
-function spentUsd(runId: string, pipeline: Pipeline): number {
+function spentUsd(runId: string, pipeline: Pipeline, project?: string): number {
   const charges = new Map<string, number>();
-  const chargesPath = join(runDir(runId), 'charges.jsonl');
+  const chargesPath = join(runDir(runId, project), 'charges.jsonl');
   // A row that is not a whole charge is left out: adding it could make the total no number, or lower, and no limit would hold.
   for (const c of jsonLines<unknown>(chargesPath)) {
     if (!isCharge(c)) leftOut(chargesPath);
     else if (c.pipeline === pipeline) charges.set(c.id, c.usd);
   }
   let total = [...charges.values()].reduce((a, b) => a + b, 0);
-  const usagePath = join(runDir(runId), 'usage.jsonl');
+  const usagePath = join(runDir(runId, project), 'usage.jsonl');
   for (const row of jsonLines<LedgerRow | null>(usagePath)) {
     if (row?.provider !== 'gemini' || row.cost_usd !== null || pipelineFor(row.step) !== pipeline) continue;
     if (isAmount(row.input_tokens) && isAmount(row.output_tokens)) total += oldRowUsd(row);
@@ -134,8 +134,8 @@ function takeOverLock(lock: string): void {
   } catch { /* released or taken meanwhile */ }
 }
 /** One writer at a time per run, across processes too. */
-function withRunLock<T>(runId: string, work: () => T): T {
-  const lock = inWork(join(makeWorkFolder(runDir(runId)), 'charges.lock'));
+function withRunLock<T>(runId: string, work: () => T, project?: string): T {
+  const lock = inWork(join(makeWorkFolder(runDir(runId, project)), 'charges.lock'));
   const token = randomUUID();
   const deadline = Date.now() + thresholds.reservation.lockWaitMs;
   for (;;) {
@@ -162,7 +162,9 @@ export class Budget {
   private readonly held = new Map<string, number>();
   private readonly runId: string;
   private readonly caps: { maxTokens: number; maxUsd?: number };
-  constructor(runId: string, caps: { maxTokens: number; maxUsd?: number }) { this.runId = runId; this.caps = caps; }
+  private readonly project?: string;
+  /** `project` is where the run's charges are kept; without it, the --project-dir of this command. */
+  constructor(runId: string, caps: { maxTokens: number; maxUsd?: number }, project?: string) { this.runId = runId; this.caps = caps; this.project = project; }
   /** The dollar limit; AW_MAX_USD is the author's way to raise (or lower) it for one command. */
   private capUsd(): number | undefined {
     const env = Number((process.env.AW_MAX_USD ?? '').trim() || NaN);
@@ -171,23 +173,42 @@ export class Budget {
   /** Set aside the largest possible charge of one request, or refuse it. Call settle() only when usage came back. */
   reserve(usd: number, step: string): Reservation {
     const pipeline = pipelineFor(step);
-    const persisted = CUMULATIVE.includes(pipeline);
-    const id = randomUUID();
-    const record = (amount: number): void => {
-      this.held.set(id, amount);
-      if (persisted) appendLine(join(runDir(this.runId), 'charges.jsonl'), { id, pipeline, usd: amount });
-    };
-    const take = (): void => {
+    return this.locked(pipeline, () => {
       this.checkTokens(step);
       const cap = this.capUsd();
-      const spent = persisted ? spentUsd(this.runId, pipeline) : [...this.held.values()].reduce((a, b) => a + b, 0);
+      const spent = this.spent(pipeline);
       if (cap !== undefined && spent + usd > cap + 1e-9) {
         throw new AwError('CAP_REACHED', step, `dollar limit budget.${pipeline}.maxUsd = $${cap} reached for run ${this.runId}: $${spent.toFixed(4)} already spent or set aside, this request may cost up to $${usd.toFixed(4)}. To raise the limit (the author's decision), set AW_MAX_USD=<dollars> for this command`);
       }
-      record(usd);
+      return this.take(usd, pipeline);
+    });
+  }
+  /** Set aside all that is left of the run's limit, looked at and taken under one lock. null: nothing is left; undefined: no limit applies. */
+  reserveRemaining(step: string): Reservation | null | undefined {
+    const pipeline = pipelineFor(step);
+    const cap = this.capUsd();
+    if (cap === undefined) return undefined;
+    return this.locked(pipeline, () => {
+      this.checkTokens(step);
+      const left = cap - this.spent(pipeline);
+      return left > 0 ? this.take(left, pipeline) : null;
+    });
+  }
+  private locked<T>(pipeline: Pipeline, work: () => T): T {
+    return CUMULATIVE.includes(pipeline) ? withRunLock(this.runId, work, this.project) : work();
+  }
+  private spent(pipeline: Pipeline): number {
+    return CUMULATIVE.includes(pipeline) ? spentUsd(this.runId, pipeline, this.project) : [...this.held.values()].reduce((a, b) => a + b, 0);
+  }
+  /** Record a reservation; only inside locked(). */
+  private take(usd: number, pipeline: Pipeline): Reservation {
+    const id = randomUUID();
+    const record = (amount: number): void => {
+      this.held.set(id, amount);
+      if (CUMULATIVE.includes(pipeline)) appendLine(join(runDir(this.runId, this.project), 'charges.jsonl'), { id, pipeline, usd: amount });
     };
-    if (persisted) withRunLock(this.runId, take); else take();
-    return { usd, settle: (actualUsd: number) => { if (persisted) withRunLock(this.runId, () => record(actualUsd)); else record(actualUsd); } };
+    record(usd);
+    return { usd, settle: (actualUsd: number) => this.locked(pipeline, () => record(actualUsd)) };
   }
   /** Refuse a request before it is sent once the answers so far are over the token limit. */
   checkTokens(step: string): void {

@@ -100,7 +100,7 @@ async function plan(indexer: Indexer, request: BackfillRequest): Promise<{ lines
 }
 
 // A failure that every later book would repeat: stop instead of trying them all.
-const STOP_CODES = new Set(['missing_key', 'core_helper_missing', 'model_failed']);
+const STOP_CODES = new Set(['missing_key', 'core_helper_missing', 'model_failed', 'dollar_limit']);
 
 /**
  * `aw library backfill`: copy books that are already in Trove into PageIndex, one at a time (idempotent per book: running it again

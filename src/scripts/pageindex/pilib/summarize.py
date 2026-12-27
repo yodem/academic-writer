@@ -98,6 +98,8 @@ def complete(model: str, prompt: str) -> str:
             response = litellm.completion(model=model, messages=[{"role": "user", "content": prompt}],
                                           reasoning_effort=REASONING_EFFORT, drop_params=True,
                                           timeout=REQUEST_TIMEOUT)
+            if getattr(response.choices[0], "finish_reason", None) == "length":
+                raise ValueError("the summary was cut off at the output limit")
             text = (response.choices[0].message.content or "").strip()
             if not text:
                 raise ValueError("the model returned an empty summary")
@@ -159,7 +161,8 @@ def summarize(structure: list, pages: list, model: str, meter, concurrency: int,
             for future in as_completed(futures):
                 try:
                     text = future.result()
-                except CallCapExceeded:
+                except CallCapExceeded as error:
+                    refused = str(error)
                     capped = True
                     break
                 except Exception as error:
@@ -182,6 +185,8 @@ def summarize(structure: list, pages: list, model: str, meter, concurrency: int,
                 if future.done() and not future.cancelled() and future.exception() is None and key not in used:
                     used[key] = future.result()
                     stats["generated"] += 1
+            if capped and getattr(meter, "dollar_hit", False):
+                raise IndexFailure("dollar_limit", refused, partial=used)
             if capped:
                 raise IndexFailure("call_cap", f"stopped at the model call cap ({meter.cap}); the summaries done so far are kept, "
                                    "raise --max-calls and run again to finish", partial=used)

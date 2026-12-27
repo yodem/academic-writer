@@ -70,7 +70,7 @@ def make_plugin_folder(dest: pathlib.Path, aw: pathlib.Path) -> pathlib.Path:
     """A plugin folder `<dest>` around a bundled aw: bin/aw plus what aw reads next to itself.
 
     `aw` finds its own folder from `<root>/bin/aw`, then reads `<root>/scripts/pageindex` (the pilib source and
-    PINNED.json) and, for the evaluation page, `<root>/skills/library/references/judge-page.html`.
+    PINNED.json), `<root>/thresholds.json` and, for the evaluation page, `<root>/skills/library/references/judge-page.html`.
     The files come from src/, never from plugins/.
     """
     dest = pathlib.Path(dest)
@@ -79,6 +79,7 @@ def make_plugin_folder(dest: pathlib.Path, aw: pathlib.Path) -> pathlib.Path:
     (dest / "bin" / "aw").chmod(0o755)
     shutil.copytree(ROOT / "src" / "scripts" / "pageindex", dest / "scripts" / "pageindex", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copy2(ROOT / "src" / "thresholds.json", dest / "thresholds.json")  # pilib reads its prices here
     page = ROOT / "src" / "skills" / "library" / "references" / "judge-page.html"
     if page.exists():
         (dest / "skills" / "library" / "references").mkdir(parents=True, exist_ok=True)

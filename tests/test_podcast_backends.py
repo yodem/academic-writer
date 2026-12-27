@@ -18,6 +18,7 @@ THRESHOLDS = json.loads((ROOT / "src" / "thresholds.json").read_text(encoding="u
 sys.path.insert(0, str(PODCAST))
 sys.path.insert(0, str(PODCAST / "workers"))
 import backends  # noqa: E402
+import backends.gemini  # noqa: E402  (the price tests patch it, and nothing else loads it in a run of these alone)
 import edge_worker  # noqa: E402
 import gemini_worker  # noqa: E402
 import install  # noqa: E402

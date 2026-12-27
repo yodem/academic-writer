@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { allowedEnv } from './library/backends.ts';
-import { pluginRoot } from './pi.ts';
+import { pluginRoot } from './paths.ts';
 
 /**
  * The one place the `aw` CLI finds a Python 3 for the plugin's own scripts. It follows bin/aw-python: try

@@ -41,3 +41,12 @@ export function inProject(project: string, path: string, command = 'review'): st
   if (!isInside(realPath(project), path)) throw new Error(`ERROR ${command}: ${basename(path)} is not inside the project folder, or a link leads outside it. Copy it into the project folder and use that copy.`);
   return path;
 }
+// Bash subprocesses get no CLAUDE_PLUGIN_ROOT (a documented Claude Code runtime fact): derive it from
+// this binary's location, <root>/bin/aw.
+export function pluginRoot(argv1: string = process.argv[1] ?? ''): string {
+  const bin = dirname(resolve(argv1));
+  if (basename(bin) === 'bin') return dirname(bin);
+  const env = (process.env.CLAUDE_PLUGIN_ROOT ?? '').trim();
+  if (env) return env;
+  throw new Error('ERROR: cannot locate the plugin root (run aw from <plugin>/bin/aw)');
+}

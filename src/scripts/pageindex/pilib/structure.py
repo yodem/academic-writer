@@ -102,7 +102,9 @@ def _index_by_structure(*, command: str, book_id: str, title: str, author: str, 
                     result = page_index_flash(str(pdf), **flash_args)
             else:
                 result = page_index_flash(str(pdf), **flash_args)
-        except CallCapExceeded:
+        except CallCapExceeded as error:
+            if meter.dollar_hit:
+                raise IndexFailure("dollar_limit", str(error), **native.usage_fields(meter.summary()))
             raise IndexFailure("call_cap", f"stopped at the model call cap ({max_calls}); raise --max-calls and run again",
                                **native.usage_fields(meter.summary()))
         except SystemExit as error:
@@ -111,7 +113,8 @@ def _index_by_structure(*, command: str, book_id: str, title: str, author: str, 
             raise IndexFailure("structure_failed", f"PageIndex stopped: {error.code}", **native.usage_fields(meter.summary()))
     structure = result.get("structure") or []
     if not structure:
-        raise IndexFailure("empty_tree", f"PageIndex found no structure in this book (toc_source={result.get('toc_source')})")
+        raise IndexFailure("empty_tree", f"PageIndex found no structure in this book (toc_source={result.get('toc_source')})",
+                           **native.usage_fields(meter.summary()))
     remap(structure, mapping)
     usage = meter.summary()
     if check["min_word_overlap"] < MIN_WORD_OVERLAP:
