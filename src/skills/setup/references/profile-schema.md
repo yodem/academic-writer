@@ -57,6 +57,9 @@ the same author, used to key cross-project Trove voice-profile lookups (see
 user; should not be changed casually afterward since it identifies the author's Trove
 `Voice Profile — <author_key>` book across every project.
 
+The saved writing style belongs to one author: `voice/owner.txt` holds their `author_key` (written by `aw voice push`
+and `aw voice pull`). In a project whose `author_key` is another one, that style is not used and nothing is saved to it.
+
 ## Profile File Format
 
 `.academic-helper/profile.md` uses markdown with YAML frontmatter + JSON sections:

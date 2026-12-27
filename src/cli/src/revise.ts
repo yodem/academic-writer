@@ -9,6 +9,7 @@ import { callGemini } from './gemini.ts';
 import { Budget } from './ledger.ts';
 import { dataDir, inProject, isInside, projectDir, realPath } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
+import { foreignVoice } from './voice-owner.ts';
 import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
 import { checkPlan, decisionOf, fileRef, loadState, openStore, pending, recordRevision, requireCurrent, requireSameFile, returnTo, shapeProblems, splitName, textsOf, threadGone, toAudit, wordsOf, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
@@ -94,8 +95,10 @@ async function applyItems(plan: RevisePlan): Promise<Applied> {
     } else {
       const accepted = item.confirmed === true || await confirm([item]);
       if (!accepted) { deferred.push(item.id); continue; }
-      const dir = voiceDir(); mkdirSync(dir, { recursive: true });
+      const foreign = foreignVoice(projectDir(), dataOverride ?? dataDir());
       const { before, after } = item.proposal;
+      if (foreign && (before || after || item.proposal.styleWords !== undefined)) { deferred.push(item.id); notMade.push({ id: item.id, reason: foreign }); continue; }
+      const dir = voiceDir(); mkdirSync(dir, { recursive: true });
       if (before || after) appendVoicePair({ before: String(before ?? ''), after: String(after ?? ''), source: plan.runId }, dataOverride ?? dataDir());
       if (item.proposal.styleWords !== undefined) writeVoiceStyleWords(item.proposal.styleWords, dataOverride ?? dataDir());
       if (item.proposal.terms !== undefined) writeFileSync(join(projectDir(), '.academic-helper', 'terms.json'), JSON.stringify(item.proposal.terms, null, 2), 'utf8');

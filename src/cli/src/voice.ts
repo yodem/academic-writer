@@ -2,10 +2,11 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renam
 import { createHash } from 'node:crypto';
 import { join, resolve, basename } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { dataDir as configuredDataDir, projectDir } from './paths.ts';
+import { dataDir as configuredDataDir, projectDir, projectDirOr } from './paths.ts';
 import { allowedEnv } from './library/backends.ts';
 import { callGemini } from './gemini.ts';
 import { AwError, Budget } from './ledger.ts';
+import { authorKey as authorKeyOf, foreignVoice, setVoiceOwner } from './voice-owner.ts';
 import { troveRead } from './library/trove-read.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
@@ -39,6 +40,8 @@ function paragraphs(text: string): string[] { return text.split(/\n\s*\n/).map(p
 export async function voiceBundle(options: { n: number; pairs: number; runId: string }): Promise<{ exemplars: Exemplar[]; pairs: Pair[]; path: string }> {
   const dir = store();
   if (!existsSync(join(dir, 'profile.json'))) throw new AwError('ERROR', 'voice.bundle', 'exit 3 no voice store — run: aw voice pull (or /academic-writer:setup voice)');
+  const foreign = foreignVoice(projectDirOr(), dataOverride ?? configuredDataDir());
+  if (foreign) throw new AwError('ERROR', 'voice.bundle', `${foreign}; nothing was written in another author's style`);
   const all = readJsonl<Exemplar>(join(dir, 'exemplars.jsonl'));
   const chosen: Exemplar[] = [];
   const sources = new Set<string>();
@@ -249,15 +252,23 @@ function findItem(title: string): string | undefined {
 export function voiceSync(direction: 'push' | 'pull', options: SyncOptions = {}): string {
   const dir = store(); mkdirSync(dir, { recursive: true });
   try {
-    const profileText = readFileSync(join(projectDir(), '.academic-helper', 'profile.md'), 'utf8');
-    const authorKey = /^author_key:\s*["']?([^\s"']+)/m.exec(profileText)?.[1];
+    const data = dataOverride ?? configuredDataDir();
+    const authorKey = authorKeyOf(projectDir());
     if (!authorKey) throw new AwError('ERROR', `voice.${direction}`, 'author_key missing from project profile');
     const title = `Voice Store — ${authorKey}`;
     if (direction === 'push' && !existsSync(join(dir, 'profile.json'))) throw new AwError('ERROR', 'voice.push', `no local voice store to push — run: ${awVoice('pull')} (or /academic-writer:setup voice)`);
     const id = findItem(title);
-    if (direction === 'push') return pushStore(dir, title, id, readState(dir), options);
+    if (direction === 'push') {
+      const foreign = foreignVoice(projectDir(), data);
+      if (foreign) throw new AwError('ERROR', 'voice.push', `${foreign}; nothing was pushed`);
+      const pushed = pushStore(dir, title, id, readState(dir), options);
+      setVoiceOwner(data, authorKey);
+      return pushed;
+    }
     if (!id) throw new AwError('ERROR', 'voice.pull', 'no Trove voice store found');
-    return pullStore(dir, title, id, readState(dir), options);
+    const pulled = pullStore(dir, title, id, readState(dir), options);
+    setVoiceOwner(data, authorKey);
+    return pulled;
   } catch (error) {
     if (error instanceof AwError) throw error;
     throw new AwError('ERROR', `voice.${direction}`, error instanceof Error ? error.message : 'Trove sync failed');

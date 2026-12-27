@@ -579,3 +579,26 @@ test('a finding of the scorer that quotes a note lands in that note', () => {
   assert.deepEqual(at({ part: 'footnote:2', p: 0, quote: 'ראו כהן' }, { p: 0, quote: 'ראו כהן' }, { p: 9, quote: 'עמוד 4' }, { p: 9, quote: 'סוף דבר' }), ['footnote:2 0', 'body 0', 'footnote:2 0', 'body 1']);
   assert.deepEqual(at({ part: 'footnote:7', p: 0, quote: 'ראו כהן' }), []); // two places hold the words, and neither is the one named
 });
+
+test('the language readers get the saved style rules only when they are this author\'s', { skip }, () => {
+  const { store, root } = project();
+  const data = join(root, '..', 'data');
+  mkdirSync(join(data, 'voice'), { recursive: true });
+  writeFileSync(join(data, 'voice', 'rules.md'), 'never write this\n');
+  writeFileSync(join(data, 'voice', 'style-words.json'), JSON.stringify({ banned: [{ word: 'נשוב', replacement: 'נחזור' }], capped: [], filler: [] }));
+  writeFileSync(join(data, 'voice', 'owner.txt'), 'noa\n');
+  const profile = (key: string): void => writeFileSync(join(root, '.academic-helper', 'profile.md'), `author_key: ${key}\ntargetLanguage: Hebrew\n`);
+  const named = (plan: Plan & { warnings?: string[] }): boolean => plan.agents.some((agent) => agent.prompt.includes('style-rules.md'));
+  const styleWord = (): boolean => [...loadState(store).comments.values()].some((c) => c.quote === 'נשוב');
+  profile('dana');
+  const other = prepare(store, { round: 'language', geminiOnly: false }) as Plan & { warnings?: string[] };
+  assert.ok(other.agents.length > 0);
+  assert.ok(!named(other));
+  assert.ok(!styleWord());
+  assert.match(other.warnings!.join(' '), /belongs to noa, and this project's author is dana/u);
+  profile('noa');
+  const own = prepare(store, { round: 'language', geminiOnly: false }) as Plan & { warnings?: string[] };
+  assert.ok(named(own));
+  assert.ok(styleWord());
+  assert.equal(own.warnings, undefined);
+});
