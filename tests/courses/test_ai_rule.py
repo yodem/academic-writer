@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +9,13 @@ ROOT = Path(__file__).resolve().parents[2]
 COURSES_DIR = ROOT / "src" / "scripts" / "courses"
 sys.path.insert(0, str(COURSES_DIR))
 import ai_rule
+
+
+@pytest.fixture(autouse=True)
+def own_home(tmp_path, monkeypatch):
+    """The developer's own ai-rules-off switch must not reach the tests."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
 
 
 def rule(allowed, scope="course", **extra):
@@ -108,6 +114,6 @@ def test_the_author_can_turn_the_check_off(tmp_path, is_off):
     (tmp_path / "c.json").write_text(json.dumps({"slug": "c", "ai_rule": [rule([])]}))
     for slug in ("c", "nope"):
         proc = subprocess.run([sys.executable, str(COURSES_DIR / "courses.py"), "ai-rule", slug, "--registry", str(tmp_path)],
-                              capture_output=True, text=True, env={**os.environ, "HOME": str(tmp_path)})
+                              capture_output=True, text=True)
         assert (proc.returncode == 0) == (is_off or slug == "c")
         assert ("every action is allowed" in proc.stdout) == is_off
