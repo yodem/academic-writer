@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -95,3 +96,18 @@ def test_a_plain_request_for_help_loads_the_skill(skill):
 def test_the_skill_says_where_the_task_id_comes_from():
     for base in (ROOT / "src" / "skills", ROOT / "plugins" / "academic-writer" / "skills"):
         assert "task list" in (base / "courses" / "SKILL.md").read_text(encoding="utf-8"), base
+
+
+@pytest.mark.parametrize("is_off", [True, False])
+def test_the_author_can_turn_the_check_off(tmp_path, is_off):
+    """With the switch a prohibited or unknown course allows everything; without it the course must exist."""
+    if is_off:
+        (tmp_path / ".academic-writer").mkdir()
+        (tmp_path / ".academic-writer" / "ai-rules-off").touch()
+    (tmp_path / "term.json").write_text(json.dumps({"term": "T"}))
+    (tmp_path / "c.json").write_text(json.dumps({"slug": "c", "ai_rule": [rule([])]}))
+    for slug in ("c", "nope"):
+        proc = subprocess.run([sys.executable, str(COURSES_DIR / "courses.py"), "ai-rule", slug, "--registry", str(tmp_path)],
+                              capture_output=True, text=True, env={**os.environ, "HOME": str(tmp_path)})
+        assert (proc.returncode == 0) == (is_off or slug == "c")
+        assert ("every action is allowed" in proc.stdout) == is_off

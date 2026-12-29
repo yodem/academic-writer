@@ -1585,12 +1585,16 @@ def main(argv: list[str] | None = None) -> int:
                     (args.out / f"course-{i:02d}.json").write_text(json.dumps(stub, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(json.dumps(stubs, ensure_ascii=False, indent=2))
             return 0
+        if args.command == "ai-rule":
+            import ai_rule
+            if ai_rule.author_off():
+                print(json.dumps(ai_rule.off(), ensure_ascii=False) if args.json else ai_rule.one_line(ai_rule.off()))
+                return 0
         if args.command in ("chores", "ai-rule") and args.registry:
             registry = Registry(args.registry)
         else:
             registry = registry_from_args(args)
         if args.command == "ai-rule":
-            import ai_rule
             found = ai_rule.resolve(registry.courses[args.slug], args.task)
             print(json.dumps(found, ensure_ascii=False) if args.json else ai_rule.one_line(found))
             return 0
