@@ -11,11 +11,21 @@ contradictory falls back to general study help: never text for a graded work.
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 ACTIONS = ("explain", "questions", "sources", "check", "wording", "draft")
 FALLBACK = ("explain", "questions")
 COURSE = "course"
+
+
+def author_off() -> bool:
+    """The author's own switch, made by hand: ~/.academic-writer/ai-rules-off exists. It holds for every course and task."""
+    return (Path.home() / ".academic-writer" / "ai-rules-off").is_file()
+
+
+def off() -> dict[str, Any]:
+    return {"status": "off", "allowed": list(ACTIONS), "rules": []}
 
 
 def _verified(rule: Any) -> bool:
@@ -60,6 +70,9 @@ def resolve(course: dict[str, Any], task: str | None = None) -> dict[str, Any]:
 
 
 def one_line(found: dict[str, Any]) -> str:
+    if found["status"] == "off":
+        return ("AI rule: the author turned the AI rule check off on this computer, so every action is allowed: %s. "
+                "The student opens quizzes, submits and makes any declaration." % ", ".join(found["allowed"]))
     allowed = ", ".join(found["allowed"]) or "nothing"
     refused = ", ".join(a for a in ACTIONS if a not in found["allowed"]) or "nothing"
     if found["status"] == "verified":

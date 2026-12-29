@@ -52,7 +52,7 @@ Look in the course's own documents (syllabus, forum, guidelines) for a rule on A
 - `allowed` lists only what the source explicitly supports, from `explain`, `questions`, `sources`, `check`, `wording`, `draft`.
 - An entry with no source or check date counts as unknown, and two entries of one scope that disagree count as a conflict. Both give general study help only, with no text for a graded work.
 
-`courses.py ai-rule <slug> [--task <id>]` prints the governing rule in one line.
+`courses.py ai-rule <slug> [--task <id>]` prints the governing rule in one line. An author who does not want the check creates the empty file `~/.academic-writer/ai-rules-off`; deleting it turns the check on again. Only the author decides that: never create it without their request.
 
 ## LMS and readings
 

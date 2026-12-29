@@ -3,6 +3,8 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+### Added
+- **A switch for the AI rule check.** The empty file `~/.academic-writer/ai-rules-off` turns it off on your computer: drafts are then allowed for every course. Without the file nothing changes.
 
 ## [0.26.0] — 2026-12-24
 ### Added
