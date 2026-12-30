@@ -152,7 +152,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     input_path = Path(args.input)
     texts, warnings = read_corpus(input_path)
-    if args.contrastive or args.baseline:
+    if args.contrastive or args.baseline is not None:
         warnings = [*warnings, CONTRASTIVE_OFF_REASON]
 
     if not texts:

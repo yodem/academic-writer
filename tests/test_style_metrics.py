@@ -231,7 +231,12 @@ class ContrastiveSwitchedOffTest(unittest.TestCase):
 
     def test_old_command_gives_no_comparison_and_says_why(self):
         plain = self._extract()
-        for flags in (("--baseline", "BASELINE", "--contrastive"), ("--contrastive",)):
+        for flags in (
+            ("--baseline", "BASELINE", "--contrastive"),
+            ("--contrastive",),
+            ("--baseline", "BASELINE"),
+            ("--baseline", "missing.md"),
+        ):
             for corpus in (True, False):
                 for aggregate in (True, False):
                     with self.subTest(flags=flags, corpus=corpus, aggregate=aggregate):
