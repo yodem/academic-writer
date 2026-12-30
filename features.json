@@ -450,6 +450,12 @@
           "name": "gate.py cited-works: every work the article cites, the fields a full entry lacks, both-way match with the author's reference list",
           "status": "ok",
           "tested": "unit"
+        },
+        {
+          "id": "ai-use-facts",
+          "name": "activity.py facts: what the run record proves about the tool's part, for the author's own AI-use declaration",
+          "status": "ok",
+          "tested": "unit"
         }
       ],
       "tested": "manual",

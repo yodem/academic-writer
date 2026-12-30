@@ -103,6 +103,14 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/gate.py"
 
 Add `--references <file>` when the author has a reference list of their own (plain text or markdown, one entry per line). This is a report, not a block: exit 1 means there is something to tell the author, exit 2 that it could not run (say so). In the closing report give them `works` with each one's `missing` fields, `unresolved` citations, and with a list `citedNotListed` and `listedNotCited`. Never fill in a missing field from memory and never add it to the article. Matching is by title and author name, so an entry written very differently may appear in both lists.
 
+#### Step 9a.8: AI-use facts
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/activity.py" facts .academic-helper/runs/<run-id>
+```
+
+Show the author these facts in plain words: which steps ran, which model drafted which step, how many paragraphs passed or failed the citation audit, and what the record does not hold (`notRecorded`). Add what you yourself did in this session (outline, abstract, corrections). When this article is for a course, add the course's recorded rule (`courses.py ai-rule <slug>`). Give facts only: the author words and makes the declaration, and you never write that a rule was followed. If they give their wording now, put it in the cover file as `aiUseDeclaration`; otherwise a cover page carries one general sentence, which they should edit. If the command fails, say that there is no run record.
+
 #### Step 9b: DOCX Output
 
 Call `aw docx` to read the draft units in outline order, structure `[^KEY]` markers as Word

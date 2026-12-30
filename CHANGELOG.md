@@ -4,6 +4,7 @@ All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
 ### Added
+- **Facts for your AI-use declaration.** At the end of a new article you get what the run record shows: the steps, the models and how paragraphs fared in the citation check. You word the declaration.
 - **Claims from sources in another language are checked more closely.** The citation check compares numbers, names, negation, hedges and scope one by one, and tags a translated quotation that is not marked as your translation.
 - **A check of the cited works.** After a new article is written you get the list of every work it cites, what a full entry of each still lacks, and, if you give your own reference list, what appears in only one of the two. Nothing is filled in for you.
 - **A switch for the AI rule check.** The empty file `~/.academic-writer/ai-rules-off` turns it off on your computer: drafts are then allowed for every course. Without the file nothing changes.

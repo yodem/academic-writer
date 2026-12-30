@@ -6,6 +6,7 @@ This module turns a run folder into a `RunView` for the dashboard's Writing page
 workspaces. It never writes, never calls a model, and never raises on a bad line: a line that is torn
 (a run killed mid-write) or not an event is skipped and counted in `unreadable`.
 
+    python3 activity.py facts <run folder>...      (what the record proves, for the author's AI-use declaration)
     python3 activity.py list --workspaces <workspaces.json> [--limit N]
     python3 activity.py show <path/to/activity.jsonl>
 """
@@ -82,24 +83,31 @@ def _read_events(path: Path) -> "tuple[List[Dict[str, Any]], int]":
     return events, unreadable
 
 
-def _usage(run_dir: Path) -> "tuple[Optional[int], Optional[float]]":
-    """(tokens, cost_usd) summed from usage.jsonl; None for a field when any row has it null, or no file."""
-    path = run_dir / "usage.jsonl"
+def _read_usage_rows(run_dir: Path) -> "tuple[List[Dict[str, Any]], bool]":
+    """(the rows of usage.jsonl that can be read, whether the file is there)."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = (run_dir / "usage.jsonl").read_text(encoding="utf-8")
     except OSError:
-        return None, None
-    tokens: Optional[int] = 0
-    cost: Optional[float] = 0.0
+        return [], False
+    rows: List[Dict[str, Any]] = []
     for line in text.split("\n"):
-        if not line.strip():
-            continue
         try:
             row = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(row, dict):
-            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows, True
+
+
+def _usage(run_dir: Path) -> "tuple[Optional[int], Optional[float]]":
+    """(tokens, cost_usd) summed from usage.jsonl; None for a field when any row has it null, or no file."""
+    rows, found = _read_usage_rows(run_dir)
+    if not found:
+        return None, None
+    tokens: Optional[int] = 0
+    cost: Optional[float] = 0.0
+    for row in rows:
         tin, tout = row.get("input_tokens"), row.get("output_tokens")
         if tokens is not None:
             tokens = tokens + tin + tout if isinstance(tin, int) and isinstance(tout, int) else None
@@ -262,6 +270,39 @@ def list_runs(workspaces: List[Dict[str, Any]], limit: int = 50, now: Optional[f
     }
 
 
+# What no file of a run holds, said with the facts so that nobody reads them as the whole story.
+NOT_RECORDED = [
+    "Work done by the Claude session itself (outline, abstract, hand corrections) and the model of the Claude agents.",
+    "What the author wrote, read or checked.",
+]
+
+
+def run_facts(run_dir: Path) -> Optional[Dict[str, Any]]:
+    """What the files of one run prove: finished steps, models by step, drafted units and the last audit verdict of each paragraph."""
+    events, unreadable = _read_events(run_dir / "activity.jsonl")
+    if not events:
+        return None
+    verdicts: Dict[tuple, str] = {}
+    for e in events:
+        if e["kind"] == "audit_verdict":
+            verdict = e.get("verdict")
+            verdicts[(e.get("unit"), e.get("paragraph"))] = verdict if verdict in ("PASS", "FAIL", "PARTIAL") else "unknown"
+    models: Dict[tuple, int] = {}
+    rows, _ = _read_usage_rows(run_dir)
+    for row in rows:
+        key = (str(row.get("step")), str(row.get("provider")), str(row.get("model")))
+        models[key] = models.get(key, 0) + 1
+    return {
+        "run": run_dir.name,
+        "flows": sorted({str(e.get("flow")) for e in events if e.get("flow")}),
+        "steps": list(dict.fromkeys(e["step"] for e in events if e["kind"] == "step_end" and e.get("step"))),
+        "models": [{"step": s, "provider": p, "model": m, "calls": n} for (s, p, m), n in models.items()],
+        "unitsDrafted": list(dict.fromkeys(e["unit"] for e in events if e["kind"] == "unit_drafted" and e.get("unit"))),
+        "audit": {v: list(verdicts.values()).count(v) for v in ("PASS", "FAIL", "PARTIAL", "unknown")},
+        "unreadableLines": unreadable,
+    }
+
+
 def _main(argv: List[str]) -> int:
     if len(argv) >= 2 and argv[0] == "show":
         print(json.dumps(read_run(Path(argv[1])), ensure_ascii=False, indent=2))
@@ -271,7 +312,15 @@ def _main(argv: List[str]) -> int:
         limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else 50
         print(json.dumps(list_runs(rows, limit), ensure_ascii=False, indent=2))
         return 0
-    print("usage: activity.py show <activity.jsonl> | list --workspaces <workspaces.json> [--limit N]", file=sys.stderr)
+    if len(argv) >= 2 and argv[0] == "facts":
+        found = [run_facts(Path(folder)) for folder in argv[1:]]
+        missing = [folder for folder, facts in zip(argv[1:], found) if facts is None]
+        if missing:
+            print(f"no activity record in {', '.join(missing)}", file=sys.stderr)
+            return 2
+        print(json.dumps({"runs": found, "notRecorded": NOT_RECORDED}, ensure_ascii=False, indent=2))
+        return 0
+    print("usage: activity.py facts <run folder>... | show <activity.jsonl> | list --workspaces <workspaces.json> [--limit N]", file=sys.stderr)
     return 2
 
 
