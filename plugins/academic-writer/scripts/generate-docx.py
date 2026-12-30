@@ -119,17 +119,15 @@ BIBLIOGRAPHY_TITLES = frozenset({
 
 # --- Default AI-use disclosure text (cover page) ---
 # Used when a caller supplies a `coverPage` object but omits
-# `aiUseDeclaration`. Kept short, generic (no product names), and factual,
-# per the researcher's institution's disclosure requirements. Reviewed and
-# editable by a human -- do not bury this inline in the rendering code.
+# `aiUseDeclaration`. Short, generic (no product names) and limited to what is
+# known: it never says that any institution's rules were followed, because
+# nothing checks that. The author edits it.
 DEFAULT_AI_USE_DECLARATION_HE = (
-    "בהכנת עבודה זו נעשה שימוש בכלי בינה מלאכותית לצורך מחקר, עריכה ו/או ניסוח, "
-    "בהתאם לכללי הגילוי הנאות של המוסד האקדמי."
+    "בהכנת עבודה זו נעשה שימוש בכלי בינה מלאכותית לצורך מחקר, עריכה ו/או ניסוח."
 )
 DEFAULT_AI_USE_DECLARATION_EN = (
     "AI tools were used in the preparation of this work for research, editing, "
-    "and/or drafting assistance, in accordance with the academic institution's "
-    "disclosure requirements."
+    "and/or drafting assistance."
 )
 
 

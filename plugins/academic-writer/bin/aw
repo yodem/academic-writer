@@ -22419,10 +22419,10 @@ function realPath(path2) {
   try {
     return realpathSync(path2);
   } catch (error) {
-    const missing = error.code === "ENOENT";
+    const missing2 = error.code === "ENOENT";
     try {
       const entry = lstatSync(path2, { throwIfNoEntry: false });
-      if (entry && (entry.isSymbolicLink() || !missing)) return void 0;
+      if (entry && (entry.isSymbolicLink() || !missing2)) return void 0;
     } catch {
       return void 0;
     }
@@ -23244,13 +23244,13 @@ function troveToRoutePages(trove2, routePages) {
     byTrove.set(troveNumber, list);
   });
   const route = [];
-  const missing = [];
+  const missing2 = [];
   for (const page of trove2) {
     const found = byTrove.get(page);
     if (found) route.push(...found);
-    else missing.push(page);
+    else missing2.push(page);
   }
-  return { route, missing };
+  return { route, missing: missing2 };
 }
 function routeToTrovePage(page, routePages) {
   if (routePages.kind === "identity") return page;
@@ -23364,11 +23364,11 @@ function* troveRead(book, wanted, extra = []) {
     break;
   }
   const expected = wanted === "all" ? Array.from({ length: pageCount }, (_, index) => index + 1) : [...new Set(wanted)].filter((page) => page <= pageCount).sort((a, b) => a - b);
-  const missing = expected.filter((page) => {
+  const missing2 = expected.filter((page) => {
     const have = got.get(page);
     return !have || have.part < have.parts;
   });
-  if (missing.length) throw fail6(`only ${expected.length - missing.length} of ${expected.length} pages arrived complete (missing ${formatPageRanges(missing)})`);
+  if (missing2.length) throw fail6(`only ${expected.length - missing2.length} of ${expected.length} pages arrived complete (missing ${formatPageRanges(missing2)})`);
   return { pages: expected.map((page) => ({ page, text: got.get(page)?.text ?? "" })), pageCount, version, title };
 }
 
@@ -42527,7 +42527,7 @@ async function proofreadRun(options) {
   const hspell = deterministic.filter((change) => change.class === "typo" && change.after === null);
   const paidPath = join6(outDir, ".proofread-paid.jsonl");
   const paid = paidReplies(paidPath);
-  const missing = [];
+  const missing2 = [];
   let limit = "";
   const orMissing = async (what, fallback, call) => {
     try {
@@ -42535,7 +42535,7 @@ async function proofreadRun(options) {
     } catch (error) {
       if (!atLimit(error)) throw error;
       limit = error.message;
-      missing.push(what);
+      missing2.push(what);
       return fallback;
     }
   };
@@ -42608,13 +42608,13 @@ ${content}`];
   } catch (error) {
     if (!atLimit(error)) throw error;
     limit = error.message;
-    missing.push("the editorial memo");
+    missing2.push("the editorial memo");
     memo = `The editorial memo was not written: ${error.message}`;
     process.stderr.write(`warning: ${memo}
 `);
   }
   stepEnd("memo");
-  const incomplete = missing.length ? `Incomplete, the dollar limit was reached (${limit}). Missing: ${missing.join("; ")}. Run the same command with the same --out again to finish; what is done is not paid for again.` : void 0;
+  const incomplete = missing2.length ? `Incomplete, the dollar limit was reached (${limit}). Missing: ${missing2.join("; ")}. Run the same command with the same --out again to finish; what is done is not paid for again.` : void 0;
   if (incomplete) process.stderr.write(`warning: ${incomplete}
 `);
   stepStart("apply");
@@ -47795,8 +47795,8 @@ function normalizeText(text4) {
   return text4.normalize("NFC").replace(INVISIBLE, "").replace(HEBREW_MARKS, "").replace(INWORD_QUOTES, "").replace(/[\p{P}\p{S}]+/gu, " ").toLowerCase().replace(/\s+/gu, " ").trim();
 }
 function tokens(text4) {
-  const normal = normalizeText(text4);
-  return normal ? normal.split(" ") : [];
+  const normal2 = normalizeText(text4);
+  return normal2 ? normal2.split(" ") : [];
 }
 function jaccard(a, b) {
   const left = new Set(tokens(a));
@@ -48287,11 +48287,11 @@ var Library = class _Library {
     const wantedAll = wanted === "all";
     const { book, pages: routePages } = await this.resolveBook(route, source);
     let routeWanted = "all";
-    let missing = [];
+    let missing2 = [];
     if (!wantedAll) {
       const mapped = troveToRoutePages(wanted, routePages);
       routeWanted = mapped.route;
-      missing = mapped.missing;
+      missing2 = mapped.missing;
     }
     const backend = this.backend(route);
     const raw = routeWanted === "all" || routeWanted.length > 0 ? await backend.read(book, routeWanted) : { pages: [] };
@@ -48299,14 +48299,14 @@ var Library = class _Library {
     const canonical = split.complete;
     if (!wantedAll) {
       const have = new Set(canonical.map((page) => page.page));
-      missing = [.../* @__PURE__ */ new Set([...missing, ...wanted.filter((page) => !have.has(page))])].sort((a, b) => a - b);
-      if (canonical.length === 0) throw new LibraryError("page_missing", `ERROR library read: ${route} has none of the requested pages of ${source} (missing ${missing.join(",")})`);
+      missing2 = [.../* @__PURE__ */ new Set([...missing2, ...wanted.filter((page) => !have.has(page))])].sort((a, b) => a - b);
+      if (canonical.length === 0) throw new LibraryError("page_missing", `ERROR library read: ${route} has none of the requested pages of ${source} (missing ${missing2.join(",")})`);
     }
     if (wantedAll && routePages.kind === "pagemap") {
       const have = new Set(canonical.map((page) => page.page));
-      missing = [...new Set(routePages.pdfToTrove)].filter((page) => !have.has(page)).sort((a, b) => a - b);
+      missing2 = [...new Set(routePages.pdfToTrove)].filter((page) => !have.has(page)).sort((a, b) => a - b);
     }
-    return { book, routePages, raw, canonical, missing };
+    return { book, routePages, raw, canonical, missing: missing2 };
   }
   // ------------------------------------------------------------ ledger and shadow
   /** The shadow for one lookup, started before the answering route is asked so the two overlap. Never throws, never waits for the worker. */
@@ -48442,7 +48442,7 @@ var Library = class _Library {
     const op = request.op ?? "read";
     try {
       const got = await this.fetchPages(route, source, wanted);
-      const { raw, canonical, routePages, missing } = got;
+      const { raw, canonical, routePages, missing: missing2 } = got;
       const plain3 = canonical.map((page) => ({ page: page.page, text: page.text }));
       const title = raw.title ?? await this.backend(route).title(got.book);
       const chars2 = canonical.reduce((sum3, page) => sum3 + page.text.length, 0);
@@ -48485,7 +48485,7 @@ var Library = class _Library {
         title: title ?? null,
         page_count: raw.pageCount ?? null,
         pages: canonical.map((page) => ({ trove_page: page.page, text: page.text, route_pages: page.routePages })),
-        missing_pages: missing,
+        missing_pages: missing2,
         latency_ms: latencyMs,
         chars: chars2
       };
@@ -48739,7 +48739,7 @@ async function buildEvidence(options) {
   const paid = new Set(Array.isArray(earlier2) && earlier2.every((entry) => typeof entry === "string") ? earlier2 : []);
   const hashOf2 = (source, text4) => createHash4("sha256").update(JSON.stringify([source.id, text4, intent, source.isCoreText])).digest("hex");
   const done = [...paid];
-  const missing = /* @__PURE__ */ new Set();
+  const missing2 = /* @__PURE__ */ new Set();
   let limit = "";
   const jobs = [];
   for (const source of fetched) {
@@ -48765,7 +48765,7 @@ async function buildEvidence(options) {
       } catch (error) {
         if (!(error instanceof AwError && error.code === "CAP_REACHED")) throw error;
         limit = error.message;
-        missing.add(source.id);
+        missing2.add(source.id);
       }
     }
   }));
@@ -48796,9 +48796,9 @@ async function buildEvidence(options) {
     }
   }
   const output = { readVersion: READ_VERSION, sources, passages };
-  if (missing.size) {
-    const note = `The evidence is incomplete: extraction did not finish for ${[...missing].join(", ")}${limit ? ` (${limit})` : ""}. Run the command again to extract them; the sources already done are not sent again.`;
-    output.incomplete = { note, missing: [...missing], done };
+  if (missing2.size) {
+    const note = `The evidence is incomplete: extraction did not finish for ${[...missing2].join(", ")}${limit ? ` (${limit})` : ""}. Run the command again to extract them; the sources already done are not sent again.`;
+    output.incomplete = { note, missing: [...missing2], done };
     process.stderr.write(`${note}
 `);
   }
@@ -51660,12 +51660,12 @@ ${asData([{ rules: readFileSync10(rules, "utf8") }])}
 `;
   }
   const words = lane === "proofread" && isHebrew(paragraphs2) ? unknownWords(paragraphs2) : [];
-  const missing = [];
+  const missing2 = [];
   let limit = "";
   const atLimit2 = (error, what) => {
     if (!(error instanceof AwError && error.code === "CAP_REACHED")) throw error;
     limit = error.message;
-    missing.push(what);
+    missing2.push(what);
   };
   const spot = (item) => item.part === "body" ? `paragraph ${item.p}` : item.part;
   const nameOf = ({ targets }) => whole4 ? "the article" : `${spot(targets[0])} to ${spot(targets.at(-1))}`;
@@ -51734,8 +51734,8 @@ ${asData(toCheck)}
     });
     for (const [code, n] of Object.entries(part.refused)) refused[code] = (refused[code] ?? 0) + n;
   }
-  if (!missing.length) removeWork(paidPath);
-  return { comments, doubts, refused, ...missing.length ? { incomplete: `the dollar limit was reached (${limit}). Missing: ${missing.join("; ")}. Run the same command again to finish; what is done is not paid for again.` } : {} };
+  if (!missing2.length) removeWork(paidPath);
+  return { comments, doubts, refused, ...missing2.length ? { incomplete: `the dollar limit was reached (${limit}). Missing: ${missing2.join("; ")}. Run the same command again to finish; what is done is not paid for again.` } : {} };
 }
 var USAGE = "expected: aw review checks --paragraphs <file> [--out <file>] [--unknown-words <file>], or aw review --lane logic|flow|hebrew|grammar|proofread --gemini-only --paragraphs <file> --run <id> [--out <file>] [--doubts <file>]";
 function write(path2, value) {
@@ -52472,8 +52472,8 @@ function readVerdicts(file, answerPath) {
   const problems = answer === void 0 ? ["not JSON"] : shapeProblems("checkerVerdicts", answer);
   if (problems.length) throw fail(`the second reader's answer is not a list of verdicts (${problems.slice(0, 3).join("; ")}). Nothing was marked.`);
   const { verdicts } = answer;
-  const missing = asked.filter((id) => !verdicts.some((row) => row.id === id));
-  if (missing.length) throw fail(`the second reader gave no verdict for ${missing.length} comment(s): ${missing.slice(0, 10).join(", ")}. Nothing was marked; ask it again.`);
+  const missing2 = asked.filter((id) => !verdicts.some((row) => row.id === id));
+  if (missing2.length) throw fail(`the second reader gave no verdict for ${missing2.length} comment(s): ${missing2.slice(0, 10).join(", ")}. Nothing was marked; ask it again.`);
   return { asked, verdicts: verdicts.filter((row) => asked.includes(row.id)) };
 }
 function checkerApply(store2) {
@@ -52560,7 +52560,7 @@ function didNotRun(state, round, chapter) {
   });
   return failed;
 }
-function report2(store2, round, counts, state, where, skipped, missing) {
+function report2(store2, round, counts, state, where, skipped, missing2) {
   const file = join16(store2.folder, "report.md");
   const line = (c) => `- ${DISPLAY[c.reviewer] ?? c.reviewer}, ${c.part !== "body" ? c.part : c.p === null ? "no paragraph" : `paragraph ${c.p + 1}`}, "${wordsOf(c)}": ${c.body}${c.replacement === void 0 ? "" : ` (suggested: "${c.replacement}")`}`;
   const block2 = (title, rows) => rows.length ? `
@@ -52572,7 +52572,7 @@ ${rows.join("\n")}
   writeText(file, `# Review report
 
 Word file: ${round.word}
-` + block2("Comments per reviewer", Object.entries(counts).map(([name, n]) => `- ${DISPLAY[name] ?? name}: ${n.inWord} in Word, ${n.doubted} doubted, ${n.held} low left here, ${n.unchecked} not checked, ${n.rejectedBefore} rejected before, ${n.moved} whose words changed, ${n.skipped} not written${n.refused ? `; besides these, ${n.refused} that quoted no place in the text and were not kept` : ""}`)) + block2("Did not run", missing.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`)) + block2("Doubted by the second reader (not in Word)", where.doubted.map((c) => `${line(c)}
+` + block2("Comments per reviewer", Object.entries(counts).map(([name, n]) => `- ${DISPLAY[name] ?? name}: ${n.inWord} in Word, ${n.doubted} doubted, ${n.held} low left here, ${n.unchecked} not checked, ${n.rejectedBefore} rejected before, ${n.moved} whose words changed, ${n.skipped} not written${n.refused ? `; besides these, ${n.refused} that quoted no place in the text and were not kept` : ""}`)) + block2("Did not run", missing2.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`)) + block2("Doubted by the second reader (not in Word)", where.doubted.map((c) => `${line(c)}
   Why doubted: ${c.reason ?? ""}`)) + block2(`Small points (not in Word): all of those from the ${thresholds_default.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(" and ")} reviewers, and from the others those beyond the limit for a section`, where.held.map(line)) + block2("Not checked yet by the second reader (not in Word)", where.unchecked.map(line)) + block2("Rejected before: you already said no to this change (not in Word)", (round.rejectedBefore ?? []).map(line)) + block2("Could not be written into Word", [...skipped.map((item) => {
     const c = state.comments.get(item.id);
     return `- ${item.what} (${item.reason}${item.detail ? `: ${item.detail}` : ""})${c ? `
@@ -52581,7 +52581,7 @@ Word file: ${round.word}
   return file;
 }
 var REPORT_ONLY = `Small points from the ${thresholds_default.review.lowInReportOnly.map((name) => DISPLAY[name] ?? name).join(" and ")} reviewers are listed in the report only, not in the Word file.`;
-function summary(word, wrote, counts, missing, reportFile, asText) {
+function summary(word, wrote, counts, missing2, reportFile, asText) {
   const lines = ["Comments per reviewer:"];
   for (const [name, n] of Object.entries(counts)) {
     const extra = [[n.doubted, "doubted by the second reader"], [n.held, "small ones left in the report"], [n.unchecked, "not checked yet"], [n.rejectedBefore, "you already said no to"], [n.moved, "whose words are gone or changed, in the report"], [n.skipped, "could not be written"]].filter(([count3]) => count3).map(([count3, what]) => `${count3} ${what}`);
@@ -52589,7 +52589,7 @@ function summary(word, wrote, counts, missing, reportFile, asText) {
   }
   if (Object.entries(counts).some(([name, n]) => n.held > 0 && reportOnly(name))) lines.push(REPORT_ONLY);
   if (asText) lines.push(`Suggestions that could not be written as a tracked change: ${asText}. Their wording is in the comment.`);
-  if (missing.length) lines.push("Did not run:", ...missing.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`), "Run the same command again to run only what did not finish.");
+  if (missing2.length) lines.push("Did not run:", ...missing2.map((item) => `- ${DISPLAY[item.reviewer] ?? item.reviewer}: ${item.why}`), "Run the same command again to run only what did not finish.");
   lines.push(
     `Word file: ${word}${wrote ? "" : " (nothing new to add, so no new file was written)"}`,
     `Report: ${reportFile}`,
@@ -52653,13 +52653,13 @@ function build(store2, parts = [store2]) {
   const counts = countsBy(where, round);
   const inWord2 = new Set(where.inWord.map((c) => c.id));
   const asText = new Set(all.filter((item) => item.what === "suggestion" && inWord2.has(item.id) && !after.comments.get(item.id)?.revisionIds?.length).map((item) => item.id)).size;
-  const missing = [...rounds.flatMap((one, i2) => didNotRun(after, one, parts[i2].chapter)), ...round.notRun];
+  const missing2 = [...rounds.flatMap((one, i2) => didNotRun(after, one, parts[i2].chapter)), ...round.notRun];
   const shown3 = relative2(store2.project, current).replace(/\\/gu, "/");
-  const reportFile = report2(store2, { ...round, word: shown3 }, counts, after, where, all, missing);
+  const reportFile = report2(store2, { ...round, word: shown3 }, counts, after, where, all, missing2);
   rounds.forEach((one, i2) => saveRound(parts[i2], { ...one, word: shown3, ...again.length ? { rejectedBefore: round.rejectedBefore ?? [] } : {} }));
   emit(round.run, flowOf(round), "step_end", { step: "word" }, store2.project);
   if (!round.book) emit(round.run, "review", "run_end", { exit: "OK" }, store2.project);
-  return { wrote, word: shown3, counts, skipped: all.length, notRun: missing, report: reportFile, message: [...moved, summary(shown3, wrote, counts, missing, reportFile, asText)].join("\n") };
+  return { wrote, word: shown3, counts, skipped: all.length, notRun: missing2, report: reportFile, message: [...moved, summary(shown3, wrote, counts, missing2, reportFile, asText)].join("\n") };
 }
 var RUN_COMMANDS = ["prepare", "collect", "gemini", "checker", "build"];
 var USAGE2 = `expected aw review <command> --article <file.docx or file.md>, one of:
@@ -54909,8 +54909,8 @@ function buildRevision(store2, options = {}) {
   revision.leftOut = revision.outcomes.filter((outcome) => !chosen.includes(outcome)).map((outcome) => outcome.id);
   let next;
   for (; ; ) {
-    const missing = missingAudits(store2, revision, chosen, paragraphs2, options.confirmUnchecked ?? []);
-    if (missing) return missing;
+    const missing2 = missingAudits(store2, revision, chosen, paragraphs2, options.confirmUnchecked ?? []);
+    if (missing2) return missing2;
     const tried = writeWord(store2, revision, word, chosen, state);
     next = tried.next;
     if (!tried.unmade.size) break;
@@ -56126,6 +56126,52 @@ async function synthesizeUnits(options) {
 
 // src/edit.ts
 import { readFileSync as readFileSync19, writeFileSync as writeFileSync11 } from "node:fs";
+
+// src/fact-diff.ts
+var MARKER2 = /\[\^[^\]\n]+\]:?/gu;
+var CITATION = /^\[\^[^\]\n]+\]:.*$|\[\^[^\]\n]+\]|\([^()\n]*\)/gmu;
+var LETTERED = /(?<![\p{L}"'])(?:(?:ה')?ת[א-ת]{0,3}"[א-ת]|ע"[אב]|ט"[וז]|[י-צ]"[א-ט]|[א-ת]')(?![\p{L}"'])/gu;
+var normal = (text4) => text4.normalize("NFC").replace(/[״“”„]/gu, '"').replace(/[׳‘’]/gu, "'");
+function facts(text4) {
+  const citations = [...text4.matchAll(CITATION)].map((m2) => normal(m2[0]));
+  const body = text4.replace(MARKER2, " ");
+  const quotations = body.split("\n").flatMap((line) => {
+    const { closed, open: open4 } = quotationsIn(line);
+    const inner = closed.map(([from, to]) => line.slice(from + 1, to - 1));
+    if (open4 !== void 0) inner.push(line.slice(open4 + 1));
+    return inner.map((words) => normal(words).replace(/\s+/gu, " ").trim());
+  });
+  return {
+    numbers: body.match(/\d+(?:[.,:]\d+)*/gu) ?? [],
+    // a Hebrew letter before the year is a prefix (בתשפ"ד), so it is taken off first
+    years: normal(body).replace(/(?<![\p{L}])[ובלמשכ]{1,2}-?(?=(?:ה')?ת[א-ת]{1,3}"[א-ת])/gu, " ").match(LETTERED) ?? [],
+    quotations,
+    citations
+  };
+}
+function missing(from, other) {
+  const left = /* @__PURE__ */ new Map();
+  for (const item of other) left.set(item, (left.get(item) ?? 0) + 1);
+  return from.filter((item) => {
+    const count3 = left.get(item) ?? 0;
+    left.set(item, count3 - 1);
+    return count3 <= 0;
+  });
+}
+function factDiff(before, after) {
+  const old = facts(before);
+  const next = facts(after);
+  const differences = [];
+  for (const kind of ["numbers", "years", "quotations", "citations"]) {
+    if (JSON.stringify(old[kind]) === JSON.stringify(next[kind])) continue;
+    const removed = missing(old[kind], next[kind]);
+    const added = missing(next[kind], old[kind]);
+    differences.push({ kind, removed, added, ...removed.length || added.length ? {} : { reordered: true } });
+  }
+  return { changed: differences.length > 0, differences };
+}
+
+// src/edit.ts
 var schema2 = { type: "object", required: ["revised_text"], properties: { revised_text: { type: "string" } } };
 async function editText(options) {
   return endRunOnError(options.runId, options.section ? "edit-section" : "edit", () => editRun(options));
@@ -56162,7 +56208,7 @@ Return one JSON object with revised_text.`;
   }
   emit(options.runId, flow, "step_end", { step: "edit" });
   emit(options.runId, flow, "run_end", { exit: "OK" });
-  return { revised_text: result.revised_text };
+  return { revised_text: result.revised_text, facts: factDiff(original, result.revised_text) };
 }
 
 // src/ocr.ts
@@ -58767,15 +58813,15 @@ async function locateOnce(options, claim, route, group) {
 }
 function sumReturned(a, b) {
   if (a.returned_chars === null && b.returned_chars === null) return { chars: null, est: null };
-  const missing = (x2) => x2.returned_chars !== null && x2.returned_est_tokens === null;
-  return { chars: (a.returned_chars ?? 0) + (b.returned_chars ?? 0), est: missing(a) || missing(b) ? null : (a.returned_est_tokens ?? 0) + (b.returned_est_tokens ?? 0) };
+  const missing2 = (x2) => x2.returned_chars !== null && x2.returned_est_tokens === null;
+  return { chars: (a.returned_chars ?? 0) + (b.returned_chars ?? 0), est: missing2(a) || missing2(b) ? null : (a.returned_est_tokens ?? 0) + (b.returned_est_tokens ?? 0) };
 }
 async function locate3(options, claim, route, group) {
   let total = null;
   let violations = [];
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    const { run, missing } = await locateOnce(options, claim, route, group);
-    if (missing) throw new LibraryError("config", `ERROR library eval run: the ${options.engine} command was not found. The evaluation needs ${options.engine === "claude" ? "Claude Code" : "Codex"} installed on this computer (it cannot run in Cowork).`);
+    const { run, missing: missing2 } = await locateOnce(options, claim, route, group);
+    if (missing2) throw new LibraryError("config", `ERROR library eval run: the ${options.engine} command was not found. The evaluation needs ${options.engine === "claude" ? "Claude Code" : "Codex"} installed on this computer (it cannot run in Cowork).`);
     violations = [.../* @__PURE__ */ new Set([...violations, ...run.violations])].slice(0, 10);
     total = total === null ? { ...run, attempts: 1 } : {
       ...run,
@@ -58951,16 +58997,16 @@ async function buildPairs(options) {
   if (existsSync23(paths2.pairs) && !options.force) throw new LibraryError("usage", "ERROR library eval pairs: pairs already exist for this evaluation (--force builds them again, with a new hidden order)");
   const routes = plan2.routes;
   const runs = /* @__PURE__ */ new Map();
-  const missing = [];
+  const missing2 = [];
   const excluded = [];
   for (const claim of plan2.claims) {
     for (const route of routes) {
       const value = await readJson5(runFile2(paths2, claim.id, route));
-      if (value === null || validate("run", value).length > 0 || !runIsCurrent(plan2, claim, route, value)) missing.push(claim.id);
+      if (value === null || validate("run", value).length > 0 || !runIsCurrent(plan2, claim, route, value)) missing2.push(claim.id);
       else runs.set(`${claim.id}:${route}`, value);
     }
   }
-  if (missing.length > 0) throw new LibraryError("usage", `ERROR library eval pairs: ${new Set(missing).size} claim(s) have no finished locate run for this plan; run \`aw library eval run\` first`);
+  if (missing2.length > 0) throw new LibraryError("usage", `ERROR library eval pairs: ${new Set(missing2).size} claim(s) have no finished locate run for this plan; run \`aw library eval run\` first`);
   const claims = plan2.claims.filter((claim) => {
     const bad = routes.some((route) => runs.get(`${claim.id}:${route}`).violations.length > 0);
     if (bad) excluded.push({ claim_id: claim.id, reason: "an agent ran a command outside its allowed list" });
@@ -59258,7 +59304,7 @@ var NoteResolver = class {
 
 // src/library/eval/claims.ts
 var DEFINITION2 = /^\[\^([^\]]+)\]:\s*(.*)$/u;
-var MARKER2 = /\[\^([^\]]+)\]/gu;
+var MARKER3 = /\[\^([^\]]+)\]/gu;
 var ABBREVIATIONS = /* @__PURE__ */ new Set(["e.g", "i.e", "cf", "ca", "vol", "no", "ed", "eds", "pp", "p", "vs", "etc", "fig", "ch", "esp", "trans", "et al", "al"]);
 function normalise(text4) {
   return text4.normalize("NFC").replace(/\s+/gu, " ").trim();
@@ -59319,9 +59365,9 @@ function parseDraft(markdown, unitId) {
     if (!body || body.startsWith("#")) continue;
     paragraphNumber += 1;
     for (const piece of splitSentences(body)) {
-      const keys = [...new Set([...piece.matchAll(MARKER2)].map((match) => match[1]))];
+      const keys = [...new Set([...piece.matchAll(MARKER3)].map((match) => match[1]))];
       if (keys.length === 0) continue;
-      const text4 = normalise(piece.replace(MARKER2, " ")).replace(/\s+([.,;:!?׃])/gu, "$1");
+      const text4 = normalise(piece.replace(MARKER3, " ")).replace(/\s+([.,;:!?׃])/gu, "$1");
       order += 1;
       sentences.push({ text: text4, keys, paragraphId: `${unitId}_p_${paragraphNumber}`, order });
     }
@@ -62164,8 +62210,8 @@ function finalMessage(work, run, given) {
     return chapter ? [`- ${chapter.title}: ${score}`] : [];
   });
   if (scores.length) lines.push("Scorecard of each chapter:", ...scores);
-  const missing = [...new Set(Object.values(run.built).flatMap((item) => item.notRun.map(({ reviewer, why }) => `- ${DISPLAY[reviewer] ?? reviewer}: ${why}`)))];
-  if (missing.length) lines.push("Did not run:", ...missing);
+  const missing2 = [...new Set(Object.values(run.built).flatMap((item) => item.notRun.map(({ reviewer, why }) => `- ${DISPLAY[reviewer] ?? reviewer}: ${why}`)))];
+  if (missing2.length) lines.push("Did not run:", ...missing2);
   const comparison = run.round === "language" ? { notes: [], compare: false } : dueComparison(work);
   if (comparison.compare) lines.push(comparison.notes.length ? `The chapters are not compared yet, because there are no notes on: ${comparison.notes.map((chapter) => chapter.title).join("; ")}` : "The chapters are not compared yet.");
   if (run.round !== "language" && existsSync29(summaryFile(at))) lines.push(`The book as a whole (its thesis, promises kept or not, balance, what to decide first): ${shown(at.project, summaryFile(at))}`);

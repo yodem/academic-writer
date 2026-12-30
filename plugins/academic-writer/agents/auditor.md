@@ -162,6 +162,16 @@ for s in sources:
 
 If the cited title does not match (allowing minor punctuation), tag `[NEEDS REVIEW: title mismatch — registry says "<workTitle>", citation says "<cited title>"]` and FAIL.
 
+**Check H — Source in another language.** When the passage you verified a claim against is in another language than the paragraph, a general sense that it "supports the claim" is not enough. Put the claim beside the sentences of the passage and compare one item at a time:
+
+1. **Numbers**: figures, dates, ordinals and quantities.
+2. **Names**: the same person, work and place, not a similar one.
+3. **Negation**: a "not", "no" or "without" that was dropped or added, also inside a word ("un-", "-less", a German "kein").
+4. **Hedges**: "perhaps", "may", "seems", "it has been suggested" must not turn into a plain statement.
+5. **Scope**: "some", "often" or "in this text" must not turn into "all", "always" or "in general".
+
+A difference in any of them fails the paragraph, with `translation: <item> source says "<source words>", claim says "<claim words>"` in the feedback. A translated sentence in quotation marks that is not marked as the author's translation (for example "תרגום שלי" or "my translation", beside the quotation or in its footnote) is tagged `[NEEDS REVIEW: translated quotation not marked as the author's translation]`; do not add the mark yourself, since the words may come from a published translation that should be cited.
+
 ### Step 3: Verdict
 
 Your default tools are `aw library read` and `aw library verdict` (Check A), WebSearch (Check B) and the registry checks (D, G). A RAG retrieval tool is an optional extra, used only when one is actually in your toolset; if none is present (the usual case), ignore the RAG clauses below.
@@ -172,13 +182,14 @@ Your default tools are `aw library read` and `aw library verdict` (Check A), Web
 - (RAG, only if available) the retrieved passage supports each claim;
 - no high-confidence registry field contradicts the citation; low-confidence or absent fields carry `[NEEDS REVIEW: <field>]` tags;
 - Checks E, F and G raised nothing unresolved.
+- Check H raised nothing unresolved.
 
 **FAIL** if any of these hold:
 - a factual claim has no footnote;
 - the library page does not contain what is claimed, or the passage contradicts or is irrelevant to the claim;
 - (RAG, only if available) no matching passage is found, or the RAG response contains `"error"` (retry once, then FAIL);
 - a `metadata_mismatch` from Check D;
-- an unresolved Check E, F or G flag.
+- an unresolved Check E, F, G or H flag.
 
 Use **PARTIAL** only when verification could not be completed for environmental reasons (the library unavailable, no internet for Check B), never because you are unsure about a claim.
 
