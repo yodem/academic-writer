@@ -55163,12 +55163,16 @@ function hasWord(text4, word) {
     while (from > 0 && HEBREW_LETTER.test(text4[from - 1])) from -= 1;
     const cluster = text4.slice(from, start);
     if (!cluster) {
-      if (!WORD_CHAR.test(text4[start - 1] ?? "")) return true;
+      const joined = /["']/u.test(text4[start - 1] ?? "") && HEBREW_LETTER.test(text4[start - 2] ?? "") && HEBREW_LETTER.test(word[0]);
+      if (!joined && !WORD_CHAR.test(text4[start - 1] ?? "")) return true;
       continue;
     }
     if (HEBREW_LETTER.test(word[0]) && PREFIX_CLUSTER.test(cluster) && !WORD_CHAR.test(text4[from - 1] ?? "")) return true;
   }
   return false;
+}
+function withoutQuotes(text4, spans) {
+  return spans.reduce((rest, span) => [`"${span}"`, `\u05F4${span}\u05F4`, `\u201C${span}\u201D`].reduce((left, whole4) => left.split(whole4).join(" "), rest), text4);
 }
 function runGates(unit, text4, paragraphs2, ctx) {
   const citations = extractCitationKeys(text4);
@@ -55187,7 +55191,7 @@ function runGates(unit, text4, paragraphs2, ctx) {
     if (needle.split(" ").length <= termMaxWords) continue;
     if (!pool.some((passage) => passage.includes(needle))) return { gate: "quote-not-in-evidence", detail: quote2.slice(0, 80) };
   }
-  const ownWords = quoted2.spans.reduce((rest, span) => [`"${span}"`, `\u05F4${span}\u05F4`, `\u201C${span}\u201D`].reduce((left, whole4) => left.split(whole4).join(" "), rest), quoteText);
+  const ownWords = withoutQuotes(quoteText, quoted2.spans);
   for (const banned of ctx.styleWords.banned) {
     if (hasWord(ownWords, banned.word)) return { gate: "style-banned", detail: banned.word };
   }

@@ -65,6 +65,8 @@ def _boundary(line, start, end, word):
         i -= 1
     cluster = line[i:start]
     if not cluster:
+        if start > 1 and line[start - 1] in ('"', "'") and HEB_LETTER.match(line[start - 2]) and HEB_LETTER.match(line[start]):
+            return None  # the other half of an acronym or a geresh
         return "" if not (start and _is_word_char(line[start - 1])) else None
     if not HEB_LETTER.match(line[start]) or len(cluster) > 3 or not set(cluster) <= PREFIX_LETTERS:
         return None

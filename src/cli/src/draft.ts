@@ -241,10 +241,20 @@ export function hasWord(text: string, word: string): boolean {
     let from = start;
     while (from > 0 && HEBREW_LETTER.test(text[from - 1] as string)) from -= 1;
     const cluster = text.slice(from, start);
-    if (!cluster) { if (!WORD_CHAR.test(text[start - 1] ?? '')) return true; continue; }
+    if (!cluster) {
+      // The other half of an acronym or a geresh: the ל of חז"ל is not a word of its own.
+      const joined = /["']/u.test(text[start - 1] ?? '') && HEBREW_LETTER.test(text[start - 2] ?? '') && HEBREW_LETTER.test(word[0] as string);
+      if (!joined && !WORD_CHAR.test(text[start - 1] ?? '')) return true;
+      continue;
+    }
     if (HEBREW_LETTER.test(word[0] as string) && PREFIX_CLUSTER.test(cluster) && !WORD_CHAR.test(text[from - 1] ?? '')) return true;
   }
   return false;
+}
+
+/** The text without what stands in quotation marks: a source keeps its own words. A span goes only with its marks. */
+function withoutQuotes(text: string, spans: string[]): string {
+  return spans.reduce((rest, span) => [`"${span}"`, `\u05f4${span}\u05f4`, `\u201C${span}\u201D`].reduce((left, whole) => left.split(whole).join(' '), rest), text);
 }
 
 function runGates(unit: OutlineUnit, text: string, paragraphs: string[], ctx: { sourceKeys: Set<string>; evidenceQuotes: string[]; styleWords: StyleWords; quoteCheckText?: string }): { gate: string; detail: string } | null {
@@ -268,9 +278,8 @@ function runGates(unit: OutlineUnit, text: string, paragraphs: string[], ctx: { 
   }
 
   // A source keeps its own words: what stands in quotation marks is not the writer's choice.
-  // Read from the model's own text, where an evidence quotation is still a placeholder, and drop a span only with its
-  // marks, so the same word outside them still counts.
-  const ownWords = quoted.spans.reduce((rest, span) => [`"${span}"`, `\u05f4${span}\u05f4`, `\u201C${span}\u201D`].reduce((left, whole) => left.split(whole).join(' '), rest), quoteText);
+  // Read from the model's own text, where an evidence quotation is still a placeholder.
+  const ownWords = withoutQuotes(quoteText, quoted.spans);
   for (const banned of ctx.styleWords.banned) {
     if (hasWord(ownWords, banned.word)) return { gate: 'style-banned', detail: banned.word };
   }
@@ -456,7 +465,8 @@ async function loadVoiceBundle(runId: string): Promise<VoiceBundle> {
 }
 
 async function voiceCheckFallback(paragraph: string, styleWords: StyleWords): Promise<string> {
-  const bannedHits = styleWords.banned.filter((b) => hasWord(paragraph, b.word)).length;
+  const own = withoutQuotes(paragraph, extractQuotedSpans(paragraph).spans);
+  const bannedHits = styleWords.banned.filter((b) => hasWord(own, b.word)).length;
   const fillerHits = styleWords.filler.filter((w) => paragraph.includes(w)).length;
   const cfg = thresholds.styleFingerprint as { passThreshold: number; maxScore: number };
   const score = Math.max(0, cfg.maxScore - bannedHits * 2 - fillerHits);
