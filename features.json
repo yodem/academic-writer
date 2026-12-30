@@ -560,6 +560,12 @@
           "name": "Change integrations",
           "status": "ok",
           "tested": "manual"
+        },
+        {
+          "id": "edit-fact-diff",
+          "name": "aw edit compares numbers, Hebrew-letter years, quotations and citation marks of the old and new text by code; the edit phases audit whenever one changed",
+          "status": "ok",
+          "tested": "unit"
         }
       ],
       "tested": "manual",

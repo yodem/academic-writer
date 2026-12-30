@@ -21,7 +21,7 @@ test('edit uses the model response and writes --out', async () => {
   writeFileSync(join(voice, 'rules.md'), ''); writeFileSync(join(voice, 'style-words.json'), '{"banned":[],"capped":[],"filler":[]}');
   const source = join(root, 'source.md'); const out = join(root, 'revised.md'); writeFileSync(source, 'Original passage.');
   __setTransport(async () => ({ text: JSON.stringify({ revised_text: 'Revised passage.' }), finishReason: 'STOP', usage: { in: 2, out: 2 } }));
-  assert.deepEqual(await editText({ textFile: source, instruction: 'Clarify it', language: 'en', runId: 'edit-test', out }), { revised_text: 'Revised passage.' });
+  assert.deepEqual(await editText({ textFile: source, instruction: 'Clarify it', language: 'en', runId: 'edit-test', out }), { revised_text: 'Revised passage.', facts: { changed: false, differences: [] } });
   assert.equal(readFileSync(out, 'utf8'), 'Revised passage.');
 });
 
