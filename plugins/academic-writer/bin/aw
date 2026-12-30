@@ -52110,17 +52110,17 @@ tools: the integrations enabled in ${join16(project, ".academic-helper", "profil
 }
 function scorePrompt(dump, project) {
   const root = pluginRoot();
-  const references = join16(root, "skills", "write", "references");
+  const references2 = join16(root, "skills", "write", "references");
   let language = "hebrew";
   const profile = join16(project, ".academic-helper", "profile.md");
   if (existsSync11(profile)) language = /^targetLanguage:\s*(\S+)/mu.exec(readText(profile))?.[1]?.toLowerCase() ?? language;
   const pick2 = (path2) => existsSync11(path2(language)) ? path2(language) : path2("hebrew");
   return [
-    `Scorecard (dimensions and criteria): ${join16(references, "scorecard.json")}`,
+    `Scorecard (dimensions and criteria): ${join16(references2, "scorecard.json")}`,
     `Article, one JSON object per line: ${dump}`,
     `The author's profile and style fingerprint: ${profile}`,
     `Linking words: ${pick2((name) => join16(root, `words-${name}.md`))}`,
-    `Academic terminology: ${pick2((name) => join16(references, `academic-terminology-${name}.md`))}`
+    `Academic terminology: ${pick2((name) => join16(references2, `academic-terminology-${name}.md`))}`
   ].join("\n");
 }
 var retryOf = (answer) => answer.replace(/\.txt$/u, ".retry.txt");
@@ -52921,8 +52921,8 @@ function changesQuotation(paragraph, start, end2, replacement) {
   if (touched.some(([from, to]) => start > from || end2 < to)) return true;
   return !holdsEach(replacement, touched.filter(([from]) => open4 === void 0 || from <= open4).map(([from, to]) => {
     const words = text4.slice(from + 1, to - 1);
-    const marks = from === open4 ? void 0 : marksByRule(words, text4[from]);
-    return [.../* @__PURE__ */ new Set([text4.slice(from, to), ...marks ? [`${marks[0]}${words}${marks[1]}`] : []])];
+    const marks2 = from === open4 ? void 0 : marksByRule(words, text4[from]);
+    return [.../* @__PURE__ */ new Set([text4.slice(from, to), ...marks2 ? [`${marks2[0]}${words}${marks2[1]}`] : []])];
   }));
 }
 var placeKey = (part, p) => `${part}#${p}`;
@@ -54113,8 +54113,8 @@ function dumpOnce(at, word, used) {
 var wordsIn = (rows) => rows.reduce((sum3, row) => sum3 + (row.text.match(/\S+/gu)?.length ?? 0), 0);
 function stretch(all, from, to) {
   const body = all.filter((row) => row.part === "body" && row.p >= from && row.p < to && row.text.trim());
-  const marks = new Set(body.flatMap((row) => row.notes ?? []));
-  return [...body, ...all.filter((row) => marks.has(row.part) && row.text.trim())];
+  const marks2 = new Set(body.flatMap((row) => row.notes ?? []));
+  return [...body, ...all.filter((row) => marks2.has(row.part) && row.text.trim())];
 }
 var HOW = 'Open the file in Word, give the title of every chapter the style "Heading 1" (the Styles list on the Home tab), save it and run this again. Or put every chapter in a file of its own, all in one folder, and give the folder.';
 function openingOf(all, first) {
@@ -54302,8 +54302,8 @@ function around(all, places) {
     if (at < 0) continue;
     for (const row of filled.slice(Math.max(0, at - wide), at + wide + 1)) if (row.part === "body") keep.add(row);
   }
-  const marks = new Set([...keep].flatMap((row) => row.notes ?? []));
-  return filled.filter((row) => keep.has(row) || marks.has(row.part));
+  const marks2 = new Set([...keep].flatMap((row) => row.notes ?? []));
+  return filled.filter((row) => keep.has(row) || marks2.has(row.part));
 }
 var shown = (project, path2) => relative4(project, path2).replace(/\\/gu, "/");
 
@@ -55083,20 +55083,20 @@ function readings(text4, char) {
     if (!isAbbreviationMark(text4, index)) sure.push(index);
     else if (canOpen(text4, index)) ambiguous.push(index);
   }
-  const spansOf2 = (marks) => {
+  const spansOf2 = (marks2) => {
     const spans = [];
-    for (let index = 0; index + 1 < marks.length; index += 2) spans.push(text4.slice(marks[index] + 1, marks[index + 1]));
+    for (let index = 0; index + 1 < marks2.length; index += 2) spans.push(text4.slice(marks2[index] + 1, marks2[index + 1]));
     return spans;
   };
   if (ambiguous.length > MAX_AMBIGUOUS_MARKS) return null;
   const plausible = [];
   for (let mask = 0; mask < 1 << ambiguous.length; mask += 1) {
-    const marks = [...sure, ...ambiguous.filter((_, bit) => mask >> bit & 1)].sort((a, b) => a - b);
-    if (marks.length % 2 === 1) continue;
-    if (marks.some((mark) => canOpen(text4, mark) && canClose(text4, mark))) continue;
+    const marks2 = [...sure, ...ambiguous.filter((_, bit) => mask >> bit & 1)].sort((a, b) => a - b);
+    if (marks2.length % 2 === 1) continue;
+    if (marks2.some((mark) => canOpen(text4, mark) && canClose(text4, mark))) continue;
     let ok = true;
-    for (let index = 0; ok && index + 1 < marks.length; index += 2) ok = canOpen(text4, marks[index]) && canClose(text4, marks[index + 1]);
-    if (ok) plausible.push({ spans: spansOf2(marks) });
+    for (let index = 0; ok && index + 1 < marks2.length; index += 2) ok = canOpen(text4, marks2[index]) && canClose(text4, marks2[index + 1]);
+    if (ok) plausible.push({ spans: spansOf2(marks2) });
   }
   return plausible.length ? plausible : null;
 }
@@ -55447,9 +55447,9 @@ function changesBetween(before, after) {
   for (const token of a) offset.push(offset[offset.length - 1] + token.length);
   return last.map((h2) => ({ start: offset[h2.a], end: offset[h2.b], replacement: b.slice(h2.c, h2.d).join("") }));
 }
-function paragraphChanges(text4, marks, after) {
-  if (after.length !== marks.length + 1) return null;
-  const borders = [0, ...marks, text4.length];
+function paragraphChanges(text4, marks2, after) {
+  if (after.length !== marks2.length + 1) return null;
+  const borders = [0, ...marks2, text4.length];
   const changes = [];
   for (let index = 0; index < after.length; index += 1) {
     const from = borders[index];
@@ -55462,12 +55462,12 @@ function paragraphChanges(text4, marks, after) {
   }
   return changes;
 }
-function alignMarks(before, after, marks) {
+function alignMarks(before, after, marks2) {
   const out = [...after];
   let at = 0;
-  for (let index = 0; index < marks.length; index += 1) {
+  for (let index = 0; index < marks2.length; index += 1) {
     at += before[index].length;
-    const delta = marks[index] - at;
+    const delta = marks2[index] - at;
     if (delta < 0 && out[index].endsWith(before[index].slice(delta))) {
       out[index + 1] = out[index].slice(delta) + out[index + 1];
       out[index] = out[index].slice(0, delta);
@@ -55514,9 +55514,9 @@ function openWord(store2) {
   const paragraphs2 = dumpArticle(word);
   const state = loadState(store2);
   if (state.file || state.comments.size) readBack(store2, word, paragraphs2);
-  const marks = python3("docx_marks.py", [word]);
-  if (marks.status !== 0) throw fail5(marks.stderr.trim() || `${basename14(word)} could not be read`);
-  const rows = jsonLines2(marks.stdout);
+  const marks2 = python3("docx_marks.py", [word]);
+  if (marks2.status !== 0) throw fail5(marks2.stderr.trim() || `${basename14(word)} could not be read`);
+  const rows = jsonLines2(marks2.stdout);
   return { word, paragraphs: paragraphs2, marks: new Map(rows.map((row) => [row.p, row.marks])), notes: new Map(rows.map((row) => [row.p, row.notes])) };
 }
 var bodyOf = (open4) => open4.paragraphs.filter((item) => item.part === "body");
@@ -55707,8 +55707,8 @@ function fromSynthesis(open4, edits, batch) {
       lost("the edit adds, removes or moves a footnote mark");
       continue;
     }
-    const marks = open4.marks.get(paragraph.p) ?? [];
-    const changes = paragraphChanges(paragraph.text, marks, marks.length === markerIds(before).length ? alignMarks(segmentsOf(before), segmentsOf(after[0]), marks) : segmentsOf(after[0]));
+    const marks2 = open4.marks.get(paragraph.p) ?? [];
+    const changes = paragraphChanges(paragraph.text, marks2, marks2.length === markerIds(before).length ? alignMarks(segmentsOf(before), segmentsOf(after[0]), marks2) : segmentsOf(after[0]));
     if (!changes) {
       lost("it cannot be shown as a suggestion beside a footnote mark");
       continue;
@@ -55765,10 +55765,10 @@ function fromPunctuation(open4, folder, batch) {
       remark(batch, paragraph, firstWords(paragraph.text), note);
       continue;
     }
-    const marks = open4.marks.get(paragraph.p) ?? [];
-    const borders = [0, ...marks, paragraph.text.length];
+    const marks2 = open4.marks.get(paragraph.p) ?? [];
+    const borders = [0, ...marks2, paragraph.text.length];
     const after = borders.slice(1).map((end2, i2) => paragraph.text.slice(borders[i2], end2).replace(rule[0], rule[1]));
-    const changes = paragraphChanges(paragraph.text, marks, after);
+    const changes = paragraphChanges(paragraph.text, marks2, after);
     if (changes) propose(batch, paragraph, changes, note);
     else remark(batch, paragraph, firstWords(paragraph.text), note);
   }
@@ -55839,11 +55839,11 @@ function extractText(store2, out, pick2 = {}) {
   let n = 0;
   const definitions = [];
   const marked = rows.map((row) => {
-    const marks = open4.marks.get(row.p) ?? [];
+    const marks2 = open4.marks.get(row.p) ?? [];
     const notes = open4.notes.get(row.p) ?? [];
     let text4 = "";
     let last = 0;
-    marks.forEach((mark, i2) => {
+    marks2.forEach((mark, i2) => {
       n += 1;
       const part = notes[i2];
       const note = part ? open4.paragraphs.filter((item) => item.part === part).map((item) => item.text.trim()).join(" ") : "";
@@ -55946,9 +55946,9 @@ ${unmarked(wanted)}` });
         batch.missed.push({ what: firstWords(paragraph.text), why: "the citation check did not pass the new wording, so it is not suggested", wanted: text4 });
         return;
       }
-      const marks = open4.marks.get(paragraph.p) ?? [];
+      const marks2 = open4.marks.get(paragraph.p) ?? [];
       const sameMarks = j === void 0 || markerIds(old[i2]).join() === markerIds(text4).join();
-      const changes = sameMarks ? paragraphChanges(paragraph.text, marks, j === void 0 ? marks.map(() => "").concat("") : segmentsOf(text4)) : null;
+      const changes = sameMarks ? paragraphChanges(paragraph.text, marks2, j === void 0 ? marks2.map(() => "").concat("") : segmentsOf(text4)) : null;
       if (!changes) {
         batch.missed.push({ what: firstWords(paragraph.text), why: "a footnote mark was added, removed or moved, or words stand only beside one", wanted: text4 });
         remark(batch, paragraph, firstWords(paragraph.text), { ...note, body: `${note.body}
@@ -56129,11 +56129,38 @@ import { readFileSync as readFileSync19, writeFileSync as writeFileSync11 } from
 
 // src/fact-diff.ts
 var MARKER2 = /\[\^[^\]\n]+\]:?/gu;
-var CITATION = /^\[\^[^\]\n]+\]:.*$|\[\^[^\]\n]+\]|\([^()\n]*\)/gmu;
-var LETTERED = /(?<![\p{L}"'])(?:(?:ה')?ת[א-ת]{0,3}"[א-ת]|ע"[אב]|ט"[וז]|[י-צ]"[א-ט]|[א-ת]')(?![\p{L}"'])/gu;
+var CITATION = /^\[\^[^\]\n]+\]:.*$|\[\^[^\]\n]+\]|\((?:[^()\n]|\([^()\n]*\))*\)/gmu;
+var BOOKS = "\u05D1\u05E8\u05D0\u05E9\u05D9\u05EA|\u05E9\u05DE\u05D5\u05EA|\u05D5\u05D9\u05E7\u05E8\u05D0|\u05D1\u05DE\u05D3\u05D1\u05E8|\u05D3\u05D1\u05E8\u05D9\u05DD|\u05D9\u05D4\u05D5\u05E9\u05E2|\u05E9\u05D5\u05E4\u05D8\u05D9\u05DD|\u05E9\u05DE\u05D5\u05D0\u05DC|\u05DE\u05DC\u05DB\u05D9\u05DD|\u05D9\u05E9\u05E2\u05D9\u05D4\u05D5|\u05D9\u05E8\u05DE\u05D9\u05D4\u05D5|\u05D9\u05D7\u05D6\u05E7\u05D0\u05DC|\u05D4\u05D5\u05E9\u05E2|\u05D9\u05D5\u05D0\u05DC|\u05E2\u05DE\u05D5\u05E1|\u05E2\u05D5\u05D1\u05D3\u05D9\u05D4|\u05D9\u05D5\u05E0\u05D4|\u05DE\u05D9\u05DB\u05D4|\u05E0\u05D7\u05D5\u05DD|\u05D7\u05D1\u05E7\u05D5\u05E7|\u05E6\u05E4\u05E0\u05D9\u05D4|\u05D7\u05D2\u05D9|\u05D6\u05DB\u05E8\u05D9\u05D4|\u05DE\u05DC\u05D0\u05DB\u05D9|\u05EA\u05D4\u05DC\u05D9\u05DD|\u05DE\u05E9\u05DC\u05D9|\u05D0\u05D9\u05D5\u05D1|\u05E9\u05D9\u05E8 \u05D4\u05E9\u05D9\u05E8\u05D9\u05DD|\u05E8\u05D5\u05EA|\u05D0\u05D9\u05DB\u05D4|\u05E7\u05D4\u05DC\u05EA|\u05D0\u05E1\u05EA\u05E8|\u05D3\u05E0\u05D9\u05D0\u05DC|\u05E2\u05D6\u05E8\u05D0|\u05E0\u05D7\u05DE\u05D9\u05D4|\u05D3\u05D1\u05E8\u05D9 \u05D4\u05D9\u05DE\u05D9\u05DD|\u05D1\u05E8\u05DB\u05D5\u05EA|\u05E9\u05D1\u05EA|\u05E2\u05D9\u05E8\u05D5\u05D1\u05D9\u05DF|\u05E4\u05E1\u05D7\u05D9\u05DD|\u05E9\u05E7\u05DC\u05D9\u05DD|\u05D9\u05D5\u05DE\u05D0|\u05E1\u05D5\u05DB\u05D4|\u05D1\u05D9\u05E6\u05D4|\u05E8\u05D0\u05E9 \u05D4\u05E9\u05E0\u05D4|\u05EA\u05E2\u05E0\u05D9\u05EA|\u05DE\u05D2\u05D9\u05DC\u05D4|\u05DE\u05D5\u05E2\u05D3 \u05E7\u05D8\u05DF|\u05D7\u05D2\u05D9\u05D2\u05D4|\u05D9\u05D1\u05DE\u05D5\u05EA|\u05DB\u05EA\u05D5\u05D1\u05D5\u05EA|\u05E0\u05D3\u05E8\u05D9\u05DD|\u05E0\u05D6\u05D9\u05E8|\u05E1\u05D5\u05D8\u05D4|\u05D2\u05D9\u05D8\u05D9\u05DF|\u05E7\u05D9\u05D3\u05D5\u05E9\u05D9\u05DF|\u05D1\u05D1\u05D0 \u05E7\u05DE\u05D0|\u05D1\u05D1\u05D0 \u05DE\u05E6\u05D9\u05E2\u05D0|\u05D1\u05D1\u05D0 \u05D1\u05EA\u05E8\u05D0|\u05E1\u05E0\u05D4\u05D3\u05E8\u05D9\u05DF|\u05DE\u05DB\u05D5\u05EA|\u05E9\u05D1\u05D5\u05E2\u05D5\u05EA|\u05E2\u05D1\u05D5\u05D3\u05D4 \u05D6\u05E8\u05D4|\u05D4\u05D5\u05E8\u05D9\u05D5\u05EA|\u05D6\u05D1\u05D7\u05D9\u05DD|\u05DE\u05E0\u05D7\u05D5\u05EA|\u05D7\u05D5\u05DC\u05D9\u05DF|\u05D1\u05DB\u05D5\u05E8\u05D5\u05EA|\u05E2\u05E8\u05DB\u05D9\u05DF|\u05EA\u05DE\u05D5\u05E8\u05D4|\u05DB\u05E8\u05D9\u05EA\u05D5\u05EA|\u05DE\u05E2\u05D9\u05DC\u05D4|\u05EA\u05DE\u05D9\u05D3|\u05E0\u05D3\u05D4";
+var NUMERAL = `[\u05D0-\u05EA]{1,3}(?:"[\u05D0-\u05EA])?'?`;
+var REFERENCE = new RegExp(`(?<![\u05D0-\u05EA])[\u05D5\u05D1\u05DC\u05DE\u05E9\u05DB\u05D3]{0,2}((?:${BOOKS})\\s+${NUMERAL},\\s*${NUMERAL}(?![\u05D0-\u05EA"])|(?<![\u05D0-\u05EA])${NUMERAL},?\\s+\u05E2"[\u05D0\u05D1])`, "gu");
+var SENTENCE_END = /(?<!\b(?:p|pp|cf|vs|e\.g|i\.e))[.!?]+(?=["'״”’)\]]*(?:\s|$|\[\^))/gu;
+var YEAR = `(?:\u05D4')?\u05EA{1,2}(?=[\u05D0-\u05EA"]*")[\u05E7\u05E8\u05E9]?"?(?:\u05D8"?[\u05D5\u05D6]|[\u05D9-\u05E6]?"?[\u05D0-\u05EA])`;
+var NUMBERED = `\u05E2"[\u05D0\u05D1]|\u05D8"[\u05D5\u05D6]|[\u05D9-\u05E6]"[\u05D0-\u05D8]`;
+var COUNTED = `(?<=(?<![\\p{L}])[\u05D5\u05D1\u05DC\u05DE\u05E9\u05DB\u05D4]{0,2}(?:\u05E2\u05DE'|\u05E2\u05DE\u05D5\u05D3|\u05E4\u05E8\u05E7|\u05D3\u05E3|\u05E1\u05E2\u05D9\u05E3|\u05E1\u05D9\u05DE\u05DF|\u05D4\u05DC\u05DB\u05D4|\u05DE\u05E9\u05E0\u05D4|\u05E4\u05E1\u05D5\u05E7)\\s{1,3})[\u05D0-\u05EA]'`;
+var LETTERED = new RegExp(`(?<![\\p{L}"'])(?:${YEAR}|${NUMBERED}|${COUNTED})(?![\\p{L}"'])`, "gu");
+var PREFIX = new RegExp(`(?<![\\p{L}"'])[\u05D5\u05D1\u05DC\u05DE\u05E9\u05DB]{1,2}-?(?=(?:${YEAR}|${NUMBERED})(?![\\p{L}"']))`, "gu");
 var normal = (text4) => text4.normalize("NFC").replace(/[״“”„]/gu, '"').replace(/[׳‘’]/gu, "'");
+function marks(text4) {
+  const prose = text4.replace(/^\[\^[^\]\n]+\]:.*$/gmu, "");
+  const sentence = (before) => {
+    const said2 = before.replace(MARKER2, "").replace(/\((?:[^()\n]|\([^()\n]*\))*\)/gu, "").replace(/[\s"'״”’]+$/u, "");
+    const ends = said2.match(SENTENCE_END)?.length ?? 0;
+    return /[.!?]$/u.test(said2) ? ends : ends + 1;
+  };
+  const places = [...prose.matchAll(MARKER2)].map((m2) => sentence(prose.slice(0, m2.index)));
+  let at = 0;
+  return [...text4.matchAll(CITATION)].map((m2) => {
+    const mark = normal(m2[0]);
+    if (!mark.startsWith("[^") || mark.includes("]:")) return mark;
+    return `${mark} (sentence ${places[at++]})`;
+  });
+}
+function references(text4) {
+  const bare2 = normal(text4.replace(CITATION, " "));
+  return [...bare2.matchAll(REFERENCE)].map((m2) => m2[1].replace(/["']/gu, "").replace(/\s+/gu, " "));
+}
 function facts(text4) {
-  const citations = [...text4.matchAll(CITATION)].map((m2) => normal(m2[0]));
+  const citations = [...marks(text4), ...references(text4)];
   const body = text4.replace(MARKER2, " ");
   const quotations = body.split("\n").flatMap((line) => {
     const { closed, open: open4 } = quotationsIn(line);
@@ -56143,8 +56170,7 @@ function facts(text4) {
   });
   return {
     numbers: body.match(/\d+(?:[.,:]\d+)*/gu) ?? [],
-    // a Hebrew letter before the year is a prefix (בתשפ"ד), so it is taken off first
-    years: normal(body).replace(/(?<![\p{L}])[ובלמשכ]{1,2}-?(?=(?:ה')?ת[א-ת]{1,3}"[א-ת])/gu, " ").match(LETTERED) ?? [],
+    years: normal(body).replace(PREFIX, " ").match(LETTERED) ?? [],
     quotations,
     citations
   };
