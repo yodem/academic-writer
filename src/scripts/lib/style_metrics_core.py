@@ -422,7 +422,7 @@ def compute_transitions(
     # words per paragraph against an illustrative baseline of 122.6 reads 8x low on
     # the per-paragraph rate and only ~1.1x low once normalized. This second
     # figure is the length-independent one. It is deliberately NOT added to
-    # CONTRASTIVE_METRIC_PATHS — the published baseline carries no
+    # CONTRASTIVE_METRIC_PATHS — the illustrative baseline carries no
     # per-1000-words value, so a contrastive entry for it would be
     # "unavailable" on every run.
     frequency_per_1000_words = (
