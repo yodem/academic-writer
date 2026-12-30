@@ -318,6 +318,12 @@
           "name": "Max rewrite cycles then [NEEDS REVIEW]",
           "status": "ok",
           "tested": "unit"
+        },
+        {
+          "id": "translation-check",
+          "name": "A claim resting on a source in another language is compared item by item: numbers, names, negation, hedges, scope; unmarked translated quotations are tagged",
+          "status": "ok",
+          "tested": "unit"
         }
       ],
       "tested": "unit",
