@@ -384,4 +384,13 @@ test('a banned word matches as a whole word, with prefixes, and never inside ano
   assert.ok(!hasWord('הרגלים שלו', 'הרגל'));
   assert.ok(hasWord('ראו §12', '§'));
   assert.ok(hasWord('מן הראוי לציין שהדבר', 'מן הראוי לציין ש'));
+  assert.ok(hasWord('זה חשוב לציין', ' חשוב לציין'));
+});
+
+test('gate: a banned word outside quotation marks counts even when the same word is also quoted', async () => {
+  freshProject('aw-draft-banned-quoted-');
+  __stubs({ gen: async (u) => u.id === 'U1' ? 'היתר וגם "היתר".' : 'המקור אומר "היתר".', evidenceQuotes: [],
+            voice: { ...noVoice, styleWords: { banned: [{ word: 'היתר', replacement: null }], capped: [], filler: [] } } });
+  const r = await draftAll({ units: [{ id: 'U1', dependsOn: [] }, { id: 'U2', dependsOn: [] }] }, { runId: 'banned-quoted' });
+  assert.deepEqual(r.failures, [{ unit: 'U1', gate: 'style-banned', detail: 'היתר' }]);
 });

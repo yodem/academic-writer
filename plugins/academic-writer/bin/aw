@@ -48940,7 +48940,7 @@ ${JSON.stringify(part)}
 function unpageStore(text4) {
   if (!text4.trimStart().startsWith("# Voice store ")) return text4;
   const parts = [...text4.matchAll(PAGE_PART)];
-  if (!parts.length || parts.some((part, i2) => Number(part[1]) !== i2 + 1 || Number(part[2]) !== parts.length)) throw new AwError("ERROR", "voice.sync", "the Trove voice store is missing a page; nothing changed");
+  if (!parts.length || text4.replace(PAGE_PART, "").trim() || parts.some((part, i2) => Number(part[1]) !== i2 + 1 || Number(part[2]) !== parts.length)) throw new AwError("ERROR", "voice.sync", "the Trove voice store is missing a page; nothing changed");
   return parts.map((part) => JSON.parse(part[3])).join("");
 }
 var STORE_FILES = ["profile.json", "exemplars.jsonl", "pairs.jsonl", "style-words.json", "rules.md", "CHANGELOG.jsonl"];
@@ -55154,6 +55154,7 @@ function hasWord(text4, word) {
     const end2 = start + word.length;
     const after = text4[end2] ?? "";
     if (!openEnd && (WORD_CHAR.test(after) || (after === '"' || after === "'") && HEBREW_LETTER.test(text4[end2 + 1] ?? ""))) continue;
+    if (/^\s/u.test(word)) return true;
     let from = start;
     while (from > 0 && HEBREW_LETTER.test(text4[from - 1])) from -= 1;
     const cluster = text4.slice(from, start);
@@ -55182,7 +55183,7 @@ function runGates(unit, text4, paragraphs2, ctx) {
     if (needle.split(" ").length <= termMaxWords) continue;
     if (!pool.some((passage) => passage.includes(needle))) return { gate: "quote-not-in-evidence", detail: quote2.slice(0, 80) };
   }
-  const ownWords = quoted2.spans.reduce((rest, span) => rest.split(span).join(" "), text4);
+  const ownWords = quoted2.spans.reduce((rest, span) => [`"${span}"`, `\u05F4${span}\u05F4`, `\u201C${span}\u201D`].reduce((left, whole4) => left.split(whole4).join(" "), rest), quoteText);
   for (const banned of ctx.styleWords.banned) {
     if (hasWord(ownWords, banned.word)) return { gate: "style-banned", detail: banned.word };
   }

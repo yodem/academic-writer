@@ -117,7 +117,7 @@ export function pageStore(json: string): string {
 export function unpageStore(text: string): string {
   if (!text.trimStart().startsWith('# Voice store ')) return text;
   const parts = [...text.matchAll(PAGE_PART)];
-  if (!parts.length || parts.some((part, i) => Number(part[1]) !== i + 1 || Number(part[2]) !== parts.length)) throw new AwError('ERROR', 'voice.sync', 'the Trove voice store is missing a page; nothing changed');
+  if (!parts.length || text.replace(PAGE_PART, '').trim() || parts.some((part, i) => Number(part[1]) !== i + 1 || Number(part[2]) !== parts.length)) throw new AwError('ERROR', 'voice.sync', 'the Trove voice store is missing a page; nothing changed');
   return parts.map((part) => JSON.parse(part[3] as string) as string).join('');
 }
 const STORE_FILES = ['profile.json', 'exemplars.jsonl', 'pairs.jsonl', 'style-words.json', 'rules.md', 'CHANGELOG.jsonl'];

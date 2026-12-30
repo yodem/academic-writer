@@ -282,5 +282,6 @@ test('the paged form reads pages joined without a line break, and refuses a miss
   const json = JSON.stringify({ 'rules.md': 'א'.repeat(30000) });
   assert.equal(unpageStore(pageStore(json).replace(/\n\n(?=# )/g, '')), json);
   assert.equal(unpageStore(json), json);
+  assert.throws(() => unpageStore(`${pageStore(json)}\nstray text`), /missing a page/);
   assert.throws(() => unpageStore(pageStore(json).split(/^(?=# Voice store )/m).slice(1).join('')), /missing a page/);
 });

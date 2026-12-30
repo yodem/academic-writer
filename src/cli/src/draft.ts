@@ -237,6 +237,7 @@ export function hasWord(text: string, word: string): boolean {
     const after = text[end] ?? '';
     // A quote mark followed by a letter is an acronym or a geresh that continues the word.
     if (!openEnd && (WORD_CHAR.test(after) || ((after === '"' || after === "'") && HEBREW_LETTER.test(text[end + 1] ?? '')))) continue;
+    if (/^\s/u.test(word)) return true;
     let from = start;
     while (from > 0 && HEBREW_LETTER.test(text[from - 1] as string)) from -= 1;
     const cluster = text.slice(from, start);
@@ -267,7 +268,9 @@ function runGates(unit: OutlineUnit, text: string, paragraphs: string[], ctx: { 
   }
 
   // A source keeps its own words: what stands in quotation marks is not the writer's choice.
-  const ownWords = quoted.spans.reduce((rest, span) => rest.split(span).join(' '), text);
+  // Read from the model's own text, where an evidence quotation is still a placeholder, and drop a span only with its
+  // marks, so the same word outside them still counts.
+  const ownWords = quoted.spans.reduce((rest, span) => [`"${span}"`, `\u05f4${span}\u05f4`, `\u201C${span}\u201D`].reduce((left, whole) => left.split(whole).join(' '), rest), quoteText);
   for (const banned of ctx.styleWords.banned) {
     if (hasWord(ownWords, banned.word)) return { gate: 'style-banned', detail: banned.word };
   }
