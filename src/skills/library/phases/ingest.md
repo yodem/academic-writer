@@ -74,8 +74,10 @@ One `# ` header per Trove page.
 
 ## 5. Upload
 
+Text enters Trove only through the trove:book-writer agent. Exceptions: an exact copy of the source starts with `TROVE_WRITER=source-copy`; a course book's pages start with `TROVE_WRITER=course-pages`. A new book needs the author's yes. Keep page 1 a bare `# ` heading in the file; after the import give the guide to the book-writer (book, page 1, exact text) and read it back.
+
 ```bash
-trove items import /tmp/article-ingest.md --title "<title>" --no-session
+TROVE_WRITER=source-copy trove items import /tmp/article-ingest.md --title "<title>" --no-session
 trove items enrich <BOOK_ID> --author "<author>" --description "<one-sentence description>" --no-session
 ```
 
@@ -121,7 +123,7 @@ After the read-back passes, when a PageIndex helper is ready, index the same tex
 
 ## Adding to a book you already have
 
-When the author wants this reading added to an item that already exists in Trove (a course book, a collected volume), do not create a new book. Follow `${CLAUDE_SKILL_DIR}/references/existing-item.md`: snapshot the table of contents, append the new pages with `trove items append`, re-apply the merged table of contents last, run the read-back there, then step 7 for the whole item. Never write new content with `trove items put`; it resets the table of contents.
+When the author wants this reading added to an item that already exists in Trove (a course book, a collected volume), do not create a new book. Follow `${CLAUDE_SKILL_DIR}/references/existing-item.md`: snapshot the table of contents, append the new pages with `TROVE_WRITER=source-copy trove items append`, re-apply the merged table of contents last, run the read-back there, then step 7 for the whole item. Never write new content with `trove items put`; it resets the table of contents.
 
 ## Boundary with /academic-writer:library ingest-book
 

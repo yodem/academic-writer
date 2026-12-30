@@ -60,9 +60,11 @@ Five phases; finish and sanity-check each before the next, so a failure is easy 
 ### Phase B — Combine & Upload
 
 3. **Combine volumes** into one file: reserve page 1 for the reading guide (fleshed out in Phase C), then for each volume a divider page followed by that volume's pages. Restart page numbering at 1 per volume — `build_crosswalk.py` detects volume boundaries from those resets.
+Text enters Trove only through the trove:book-writer agent. Exceptions: an exact copy of the source starts with `TROVE_WRITER=source-copy`; a course book's pages start with `TROVE_WRITER=course-pages`. A new book needs the author's yes. Page 1 stays a bare heading in the combined file.
+
 4. **Upload** with `trove items import` — it creates the book and uploads in chunks that cut only at `# ` boundaries (30 MB ceiling; `trove items create` has no `--file` flag, and whole-document `put --file` caps at 1 MB). Record the BOOK_ID it prints.
    ```bash
-   trove items import /tmp/combined.md --title "<title>" --no-session
+   TROVE_WRITER=source-copy trove items import /tmp/combined.md --title "<title>" --no-session
    trove items enrich <BOOK_ID> --author "<authors>" --description "<one-line>" --no-session
    ```
 
@@ -90,7 +92,7 @@ Five phases; finish and sanity-check each before the next, so a failure is easy 
      --out /tmp/toc_enrich.json --apply <BOOK_ID>
    ```
    Levels: volume=1, unit=2, section=3, subsection=4, sub-subsection=5; appendices/glossary/index=3. Include the appendices, glossary and any combined index — readers specifically want those findable.
-8. **Flesh out page 1** as the "How to read and cite this book" guide, built from `${CLAUDE_SKILL_DIR}/references/reading-page-template.md` (English or Hebrew variant). It carries the full bibliographic record, how the printed page markers work and the rule **cite the printed page, never the Trove page**, the covered pages and gaps, and footnote templates in **three** citation styles: Chicago notes-bibliography (first note + short note), the Hebrew academic convention (שם המחבר, שם הספר, מקום תשנ״ה, עמ׳ N; short form for subsequent notes), and a third style chosen from the profile's `citationStyle` (MLA or APA) so the author's own style always appears. For a primary text it also carries the structural-locus form (chapter/premise/paragraph). Rewrite it in place with `trove items put <BOOK_ID>:1 --file /tmp/reading-guide.md --no-session`. **`put` makes Trove rebuild the whole table of contents from the page headings, so every hint and level is lost: run step 7's command with `--apply <BOOK_ID>` again right after it, and always as the last write to the book.**
+8. **Flesh out page 1** as the "How to read and cite this book" guide, built from `${CLAUDE_SKILL_DIR}/references/reading-page-template.md` (English or Hebrew variant). It carries the full bibliographic record, how the printed page markers work and the rule **cite the printed page, never the Trove page**, the covered pages and gaps, and footnote templates in **three** citation styles: Chicago notes-bibliography (first note + short note), the Hebrew academic convention (שם המחבר, שם הספר, מקום תשנ״ה, עמ׳ N; short form for subsequent notes), and a third style chosen from the profile's `citationStyle` (MLA or APA) so the author's own style always appears. For a primary text it also carries the structural-locus form (chapter/premise/paragraph). Give it to the trove:book-writer agent to rewrite page 1 in place (in a course book run `TROVE_WRITER=course-pages trove items put <BOOK_ID>:1 --file /tmp/reading-guide.md --no-session` yourself), then read it back. **`put` makes Trove rebuild the whole table of contents from the page headings, so every hint and level is lost: run step 7's command with `--apply <BOOK_ID>` again right after it, and always as the last write to the book.**
 
 ### Phase D — Read-back (mandatory)
 
@@ -125,7 +127,7 @@ A book whose table of contents is still flat (`page N` entries) has no hints to 
 
 ## Adding to a book you already have
 
-When the author wants a reading or volume added to an item that already exists in Trove, do not create a new book. Follow `${CLAUDE_SKILL_DIR}/references/existing-item.md`: snapshot the table of contents, append the new pages with `trove items append`, re-apply the merged table of contents **last**, run the read-back there, then Phase E for the whole item. Never write new content with `trove items put <id>:<page>`: it resets the whole table of contents and loses every hint and level.
+When the author wants a reading or volume added to an item that already exists in Trove, do not create a new book. Follow `${CLAUDE_SKILL_DIR}/references/existing-item.md`: snapshot the table of contents, append the new pages with `TROVE_WRITER=source-copy trove items append`, re-apply the merged table of contents **last**, run the read-back there, then Phase E for the whole item. Never write new content with `trove items put <id>:<page>`: it resets the whole table of contents and loses every hint and level.
 
 ## Troubleshooting
 

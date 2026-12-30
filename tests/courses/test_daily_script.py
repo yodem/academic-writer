@@ -77,6 +77,15 @@ def test_chrome_running_plans_watch_in_order(tmp_path):
     assert not any("bookmarks" in p for p in plans)  # the Chrome bookmarks step is gone (it crashes Chrome; a dashboard replaces it)
 
 
+def test_steps_that_write_trove_allow_the_named_writer_commands():
+    """A write starts with TROVE_WRITER=..., which the plain `Bash(trove items:*)` pattern does not match."""
+    lines = [ln for ln in SCRIPT.read_text(encoding="utf-8").splitlines() if "Bash(trove items:*)" in ln]
+    assert sorted(ln.split("=", 1)[0] for ln in lines) == ["EXTRACT_TOOLS", "LESSON_TOOLS", "NOTES_TOOLS"]
+    for line in lines:
+        for name in ("course-pages", "source-copy"):
+            assert f"Bash(TROVE_WRITER={name} trove items:*)" in line
+
+
 def test_chrome_missing_adds_manual_chore_and_skips_watch(tmp_path):
     out, plans = run_dry(tmp_path, False)
     assert out.returncode == 0, out.stderr
