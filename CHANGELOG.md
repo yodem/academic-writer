@@ -5,6 +5,8 @@ All notable changes to the academic-writer plugin are documented here.
 ## [Unreleased]
 ### Added
 - **A switch for the AI rule check.** The empty file `~/.academic-writer/ai-rules-off` turns it off on your computer: drafts are then allowed for every course. Without the file nothing changes.
+### Fixed
+- **The citation floor runs on a new article.** It reads `evidence.json` as well as `sources.json`, so a missing `sources.json` no longer stops it, and it prints the counts of each unit.
 
 ## [0.26.0] — 2026-12-24
 ### Added

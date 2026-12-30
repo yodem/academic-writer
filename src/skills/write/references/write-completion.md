@@ -85,13 +85,13 @@ The per-paragraph auditor is a **presence** check — it verifies that claims wh
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/gate.py" citation-floor "$MD_PATH" \
-  --sources .academic-helper/sources.json --json
+  --sources .academic-helper/sources.json --drafts .academic-helper/drafts --json
 ```
 
 Only **secondary** citations count toward the floor: primary sources are quoted inline in this field, so a raw citation count reads healthy on an article carrying almost no scholarly engagement. Floors live in `thresholds.json > citationFloor` — never hardcode them here.
 
-- **Exit 1** — the article is under a floor. Do not ship it. Either the argument genuinely lacks scholarly engagement (send the thin units back through W4 with the gate's per-section counts, as a redraft feedback file), or the drafts cite too little.
-- **Exit 2** — the gate could not run (missing `sources.json`, unreadable markdown). Fix the cause; an unrun gate is not a passed gate.
+- **Exit 1** — the article is under a floor. Do not ship it. Either the argument genuinely lacks scholarly engagement (send the thin units back through W4 with the gate's per-unit counts, `units` in its output, as a redraft feedback file), or the drafts cite too little.
+- **Exit 2** — the gate could not run (neither `sources.json` nor `evidence.json`, unreadable markdown). Fix the cause; an unrun gate is not a passed gate.
 - **Exit 0** — continue to Step 9b.
 
 #### Step 9b: DOCX Output

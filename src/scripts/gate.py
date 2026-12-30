@@ -69,7 +69,9 @@ Subcommands:
       matching architect.md:41 ("If chapter_coverage is absent ... proceed
       ... as normal").
 
-  citation-floor <article.md> --sources <sources.json>
+  citation-floor <article.md> --sources <sources.json> [--drafts <dir>]
+      `evidence.json` beside sources.json is read too, so a missing sources.json alone does not stop
+      the gate. `--drafts` adds per-unit counts (`units`).
       New gate, implements VER-18: the per-paragraph auditor is a
       PRESENCE check -- it verifies that claims which ARE cited are cited
       correctly, and is structurally blind to a paragraph that cites
@@ -722,17 +724,48 @@ def classify_citations(article_text: str, sources: list, citation_guard_module) 
     return {"secondary": secondary, "primary": primary}
 
 
+def _records(data: object) -> Optional[list]:
+    """sources.json is an array or {"sources": [...]}; evidence.json is {"sources": [...]}."""
+    if isinstance(data, dict):
+        data = data.get("sources")
+    return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else None
+
+
+def _load_registry(sources_path: str) -> tuple[list, list, Optional[str]]:
+    """(sources.json records, evidence.json records, error). evidence.json sits beside sources.json;
+    a new article may have only that one (`aw evidence build` writes it, nothing writes sources.json).
+    """
+    given = Path(sources_path)
+    evidence = given.with_name("evidence.json")
+    found: list = [[], []]
+    present = False
+    for index, path in enumerate((given, evidence)):
+        if not path.exists() or (index == 1 and path == given):
+            continue
+        data, err = _read_json_file(str(path))
+        if err:
+            return [], [], err
+        records = _records(data)
+        if records is None:
+            return [], [], f"{path} holds no list of sources"
+        found[index] = records
+        present = True
+    if not present:
+        return [], [], f"cannot read {given}: neither it nor {evidence.name} beside it exists"
+    return found[0], found[1], None
+
+
 def cmd_citation_floor(args) -> tuple[int, dict]:
     try:
         article_text = Path(args.article).read_text(encoding="utf-8")
     except OSError as exc:
         return 2, _make_result("citation-floor", "error", f"cannot read --article: {exc}", [])
 
-    sources_data, err = _read_json_file(args.sources)
+    listed, gathered, err = _load_registry(args.sources)
     if err:
         return 2, _make_result("citation-floor", "error", err, [])
-    if not isinstance(sources_data, list):
-        return 2, _make_result("citation-floor", "error", "--sources JSON must be an array", [])
+    # A source evidence.json marks primary is not scholarship, so its author does not count.
+    sources_data = listed + [r for r in gathered if r.get("role") != "primary"]
 
     thresholds, err = _read_json_file(args.thresholds)
     if err:
@@ -801,9 +834,16 @@ def cmd_citation_floor(args) -> tuple[int, dict]:
         )
 
     detail = f"secondary={secondary} primary={counts['primary']} words={word_count}"
-    if violations:
-        return 1, _make_result("citation-floor", "fail", detail, violations)
-    return 0, _make_result("citation-floor", "pass", detail, [])
+    status = "fail" if violations else "pass"
+    result = _make_result("citation-floor", status, detail, violations)
+    if args.drafts:
+        units = []
+        for draft in sorted(Path(args.drafts).glob("*.md")):
+            text = draft.read_text(encoding="utf-8")
+            per_unit = classify_citations(text, sources_data, citation_guard_module)
+            units.append({"unit": draft.stem, **per_unit, "words": len(text.split())})
+        result["units"] = units
+    return (1 if violations else 0), result
 
 
 # --- subcommand: changes-schema ----------------------------------------------
@@ -1043,7 +1083,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "citation-floor", parents=[common], help="Enforce the secondary-citation floor (VER-18)."
     )
     p_cf.add_argument("article", help="Path to article.md")
-    p_cf.add_argument("--sources", required=True, help="Path to sources.json")
+    p_cf.add_argument("--sources", required=True, help="Path to sources.json (evidence.json beside it is read too)")
+    p_cf.add_argument("--drafts", help="Folder of unit drafts, for per-unit counts")
 
     p_cs = subparsers.add_parser(
         "changes-schema", parents=[common], help="Validate a changes.json payload against the canonical schema."
