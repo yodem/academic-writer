@@ -27,12 +27,12 @@ The new pages become Trove pages N+1, N+2, and so on, in the order they appear i
 ## 3. Append, then re-apply a merged table of contents last
 
 ```bash
-trove items append <ITEM_ID> --file /tmp/new-pages.md --no-session
+TROVE_WRITER=source-copy trove items append <ITEM_ID> --file /tmp/new-pages.md --no-session
 ```
 
 `append` adds to the end; do not use `--prepend`, which would shift every existing page number and so every old table-of-contents entry.
 
-If the author also wants page 1 (the reading guide) updated, do it now with `trove items put <ITEM_ID>:1 --file /tmp/reading-guide.md --no-session`, **before** the next command, because `put` resets the table of contents.
+If the author also wants page 1 (the reading guide) updated, have the trove:book-writer agent do it now (in a course book run `TROVE_WRITER=course-pages trove items put <ITEM_ID>:1 --file /tmp/reading-guide.md --no-session`) and read it back, **before** the next command, because `put` resets the table of contents.
 
 Build the merged table of contents: every entry of `/tmp/toc-before.json` unchanged, then one entry per new page or section with its Trove page (N + position), a level that matches how the item already nests (for a course book of readings: the reading's own title one level under its source, its sections one level deeper; read the old entries and copy their pattern), and the `Title - hint` form with a hint of up to 3 sentences in the document's language. Save it as `/tmp/toc-merged.json` and apply it:
 

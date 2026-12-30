@@ -26,7 +26,7 @@ One entry per page, written as `Title - hint`, nested in tree order: siblings in
 metadata (`trove items enrich <book_id> --toc ...`), not from headings in the pages. Rebuild it with
 `tools/toc_rebuild.py` after appending pages; `tools/toc_audit.py --all` must exit 0.
 
-**Replacing a page resets the whole ToC.** `trove items put <book_id>:<page>` makes Trove regenerate the book's
+**Replacing a page resets the whole ToC.** `TROVE_WRITER=course-pages trove items put <book_id>:<page>` makes Trove regenerate the book's
 ToC from the page headings: every hint and the nesting are lost, for all pages, not just the edited one. After a
 `put`, run `toc_rebuild.py --course <slug> --hints <registry>/toc-work/hints.json --apply` and confirm with
 `toc_audit.py --course <slug>`. The rebuild keeps the title, hint and level of every page whose heading is unchanged
@@ -45,6 +45,8 @@ exported natively.
 
 ## Creating a book for a new course
 
-`trove items create "<title from the term's naming template>" -d "<one line: what the course is>" -c "<page 1>" --json --no-session`,
+A new book needs the author's yes. Text writes to a course book start with `TROVE_WRITER=course-pages`.
+
+`TROVE_WRITER=course-pages trove items create "<title from the term's naming template>" -d "<one line: what the course is>" -c "<page 1>" --json --no-session`,
 then record the returned id as `book_id` in the course JSON and run `courses.py validate`. Do not create a
 manuscript for it.
