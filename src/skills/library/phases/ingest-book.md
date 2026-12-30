@@ -60,7 +60,7 @@ Five phases; finish and sanity-check each before the next, so a failure is easy 
 ### Phase B — Combine & Upload
 
 3. **Combine volumes** into one file: reserve page 1 for the reading guide (fleshed out in Phase C), then for each volume a divider page followed by that volume's pages. Restart page numbering at 1 per volume — `build_crosswalk.py` detects volume boundaries from those resets.
-Text enters Trove only through the trove:book-writer agent. Exceptions: an exact copy of the source starts with `TROVE_WRITER=source-copy`; a course book's pages, and every page of your own that a job run (courses-daily, no book-writer there) writes for a course source, its own book included, start with `TROVE_WRITER=course-pages`. A new book needs the author's yes. Page 1 stays a bare heading in the combined file.
+Text enters Trove only through the trove:book-writer agent. Exceptions: an exact copy of the source starts with `TROVE_WRITER=source-copy`; a course book's pages, and every page of your own that a job run (courses-daily, no book-writer there) writes for a course source, its own book included, start with `TROVE_WRITER=course-pages`. A new book needs the author's yes, except the own book of a long course source in a job run. Page 1 stays a bare heading in the combined file.
 
 4. **Upload** with `trove items import` — it creates the book and uploads in chunks that cut only at `# ` boundaries (30 MB ceiling; `trove items create` has no `--file` flag, and whole-document `put --file` caps at 1 MB). Record the BOOK_ID it prints.
    ```bash
