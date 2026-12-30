@@ -48916,7 +48916,7 @@ function readTroveItem(id, run) {
   return step.value.pages.map((page) => page.text).join("");
 }
 var PAGE_BYTES = 18e3;
-var PAGE_PART = /# Voice store (\d+)\/(\d+)\s+("(?:[^"\\\n]+|\\.)*")/g;
+var PAGE_PART = /# Voice store (\d+)\/(\d+)\s+("[^"\\\n]*(?:\\.[^"\\\n]*)*")/g;
 function pageStore(json) {
   const slices = [];
   let slice = "";
@@ -55162,12 +55162,9 @@ function hasWord(text4, word) {
     let from = start;
     while (from > 0 && HEBREW_LETTER.test(text4[from - 1])) from -= 1;
     const cluster = text4.slice(from, start);
-    if (!cluster) {
-      const joined = /["']/u.test(text4[start - 1] ?? "") && HEBREW_LETTER.test(text4[start - 2] ?? "") && HEBREW_LETTER.test(word[0]);
-      if (!joined && !WORD_CHAR.test(text4[start - 1] ?? "")) return true;
-      continue;
-    }
-    if (HEBREW_LETTER.test(word[0]) && PREFIX_CLUSTER.test(cluster) && !WORD_CHAR.test(text4[from - 1] ?? "")) return true;
+    const joined = /["']/u.test(text4[from - 1] ?? "") && HEBREW_LETTER.test(text4[from - 2] ?? "") && HEBREW_LETTER.test(text4[from] ?? "");
+    if (joined || WORD_CHAR.test(text4[from - 1] ?? "")) continue;
+    if (!cluster || HEBREW_LETTER.test(word[0]) && PREFIX_CLUSTER.test(cluster)) return true;
   }
   return false;
 }

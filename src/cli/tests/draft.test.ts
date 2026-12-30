@@ -386,6 +386,7 @@ test('a banned word matches as a whole word, with prefixes, and never inside ano
   assert.ok(hasWord('מן הראוי לציין שהדבר', 'מן הראוי לציין ש'));
   assert.ok(hasWord('זה חשוב לציין', ' חשוב לציין'));
   assert.ok(!hasWord('לפי חז"ל כך', 'ל'));
+  assert.ok(!hasWord("ג'ודו", 'דו'));
 });
 
 test('gate: a banned word outside quotation marks counts even when the same word is also quoted', async () => {

@@ -44,6 +44,11 @@ def _open_end(word):
     return word.endswith((" ", "\t")) or (" " in word and 0 < len(last) <= 3 and set(last) <= PREFIX_LETTERS)
 
 
+def _inside_word(line, at):
+    """True when line[at] is the other half of an acronym or a geresh (חז"ל, ג'ודו)."""
+    return bool(at > 1 and line[at - 1] in ('"', "'") and HEB_LETTER.match(line[at - 2]) and HEB_LETTER.match(line[at]))
+
+
 def _boundary(line, start, end, word):
     """None when line[start:end] is not a whole word; else the prefix cluster (possibly
     empty) that stands before it. A cluster of one to three prefix letters at a word
@@ -65,12 +70,12 @@ def _boundary(line, start, end, word):
         i -= 1
     cluster = line[i:start]
     if not cluster:
-        if start > 1 and line[start - 1] in ('"', "'") and HEB_LETTER.match(line[start - 2]) and HEB_LETTER.match(line[start]):
-            return None  # the other half of an acronym or a geresh
+        if _inside_word(line, start):
+            return None
         return "" if not (start and _is_word_char(line[start - 1])) else None
     if not HEB_LETTER.match(line[start]) or len(cluster) > 3 or not set(cluster) <= PREFIX_LETTERS:
         return None
-    return cluster if not (i and _is_word_char(line[i - 1])) else None
+    return cluster if not (_inside_word(line, i) or (i and _is_word_char(line[i - 1]))) else None
 
 
 def _mark_kind(line, i):

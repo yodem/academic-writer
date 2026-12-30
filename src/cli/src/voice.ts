@@ -101,7 +101,7 @@ export function readTroveItem(id: string, run: (args: string[]) => string): stri
 }
 // Trove refuses a page over 20,000 bytes, so the store travels as numbered pages: each holds one JSON string, a slice of the store.
 const PAGE_BYTES = 18_000;
-const PAGE_PART = /# Voice store (\d+)\/(\d+)\s+("(?:[^"\\\n]+|\\.)*")/g;
+const PAGE_PART = /# Voice store (\d+)\/(\d+)\s+("[^"\\\n]*(?:\\.[^"\\\n]*)*")/g;
 export function pageStore(json: string): string {
   const slices: string[] = [];
   let slice = ''; let size = 0;
