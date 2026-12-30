@@ -104,7 +104,7 @@ function normalize(value: string): string {
 
 // The text without its footnote definitions: each `[^id]:` line and the indented lines that continue it.
 function withoutFootnoteDefinitions(text: string): string {
-  return text.replace(/^\[\^[^\]]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*$/gmu, '');
+  return text.replace(/\r\n?/gu, '\n').replace(/^\[\^[^\]]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*$/gmu, '');
 }
 
 function splitParagraphs(text: string): string[] {

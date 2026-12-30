@@ -55031,7 +55031,7 @@ function normalize2(value) {
   return value.normalize("NFC").replace(/\s+/gu, " ").trim();
 }
 function withoutFootnoteDefinitions(text4) {
-  return text4.replace(/^\[\^[^\]]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*$/gmu, "");
+  return text4.replace(/\r\n?/gu, "\n").replace(/^\[\^[^\]]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*$/gmu, "");
 }
 function splitParagraphs(text4) {
   return text4.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
