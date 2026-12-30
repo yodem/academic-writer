@@ -376,3 +376,12 @@ test('quote gate: a nested quotation whose inner marks touch punctuation fails c
   const r = await draftAll({ units: [{ id: 'U1', dependsOn: [] }] }, { runId: 'q17' });
   assert.deepEqual(r.failures.map((f) => [f.unit, f.gate]), [['U1', 'quote-not-in-evidence']]);
 });
+
+test('a banned word matches as a whole word, with prefixes, and never inside another word', async () => {
+  const { hasWord } = await import('../src/draft.ts');
+  for (const text of ['היתר', 'ההיתר הזה', 'ומהיתר.', 'זהו "היתר" גמור', 'לפי היתר, כך']) assert.ok(hasWord(text, 'היתר'), text);
+  for (const text of ['היתרון', 'היתרים', 'מיותר', 'דהיתר']) assert.ok(!hasWord(text, 'היתר'), text);
+  assert.ok(!hasWord('הרגלים שלו', 'הרגל'));
+  assert.ok(hasWord('ראו §12', '§'));
+  assert.ok(hasWord('מן הראוי לציין שהדבר', 'מן הראוי לציין ש'));
+});

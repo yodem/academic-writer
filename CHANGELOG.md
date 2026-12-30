@@ -3,6 +3,9 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+### Fixed
+- **Your writing style is kept in Trove in pages.** A store over the size of one Trove page is now split and joined again, with nothing lost. An older plugin cannot read the new form and says so without changing anything; update it on every computer.
+- **A banned word counts only as a whole word.** Drafting no longer stops on a longer word that only contains it, or on a source you quote.
 ### Added
 - **A switch for the AI rule check.** The empty file `~/.academic-writer/ai-rules-off` turns it off on your computer: drafts are then allowed for every course. Without the file nothing changes.
 

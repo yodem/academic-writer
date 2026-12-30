@@ -99,6 +99,27 @@ export function readTroveItem(id: string, run: (args: string[]) => string): stri
   while (!step.done) step = steps.next(run(step.value));
   return step.value.pages.map((page) => page.text).join('');
 }
+// Trove refuses a page over 20,000 bytes, so the store travels as numbered pages: each holds one JSON string, a slice of the store.
+const PAGE_BYTES = 18_000;
+const PAGE_PART = /# Voice store (\d+)\/(\d+)\s+("(?:[^"\\\n]+|\\.)*")/g;
+export function pageStore(json: string): string {
+  const slices: string[] = [];
+  let slice = ''; let size = 0;
+  for (const char of json) {
+    const bytes = Buffer.byteLength(JSON.stringify(char)) - 2;
+    if (size + bytes > PAGE_BYTES) { slices.push(slice); slice = ''; size = 0; }
+    slice += char; size += bytes;
+  }
+  slices.push(slice);
+  return slices.map((part, i) => `# Voice store ${i + 1}/${slices.length}\n\n${JSON.stringify(part)}\n`).join('\n');
+}
+/** Reads the paged form, and the older form of one bare JSON page. A missing or repeated page is an error, never a shorter store. */
+export function unpageStore(text: string): string {
+  if (!text.trimStart().startsWith('# Voice store ')) return text;
+  const parts = [...text.matchAll(PAGE_PART)];
+  if (!parts.length || parts.some((part, i) => Number(part[1]) !== i + 1 || Number(part[2]) !== parts.length)) throw new AwError('ERROR', 'voice.sync', 'the Trove voice store is missing a page; nothing changed');
+  return parts.map((part) => JSON.parse(part[3] as string) as string).join('');
+}
 const STORE_FILES = ['profile.json', 'exemplars.jsonl', 'pairs.jsonl', 'style-words.json', 'rules.md', 'CHANGELOG.jsonl'];
 // The changelog only records pushes, so it never decides whether a side changed.
 const CONTENT_FILES = STORE_FILES.filter(name => name !== 'CHANGELOG.jsonl');
@@ -148,7 +169,7 @@ function trove(args: string[]): string { return execFileSync('trove', args, { en
 function readRemote(id: string, step: string): { version: number; files: Store } {
   const version = (JSON.parse(trove(['items', 'history', id, '--json', '--no-session'])) as { currentVersion?: unknown }).currentVersion;
   if (typeof version !== 'number') throw new AwError('ERROR', step, 'Trove gave no version number for the voice store, so a checked write is not possible; nothing changed');
-  const text = readTroveItem(id, trove);
+  const text = unpageStore(readTroveItem(id, trove));
   return { version, files: text.trim() ? JSON.parse(text) as Store : {} };
 }
 /** Stages every file first, so a failure there leaves the store untouched; `pending` lets a retry finish a half-done swap. */
@@ -228,7 +249,7 @@ function pushStore(dir: string, title: string, id: string | undefined, state: Sy
   }
   local = readStore(dir);
   const file = join(dir, '.trove-voice.md');
-  writeFileSync(file, JSON.stringify(local, null, 2));
+  writeFileSync(file, pageStore(JSON.stringify(local, null, 2)));
   let itemId = id;
   if (itemId) trove(['items', 'put', itemId, '-f', file, '--expect-version', String(version)]);
   else {
