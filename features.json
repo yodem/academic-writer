@@ -156,6 +156,12 @@
           "name": "Frame a research question",
           "status": "ok",
           "tested": "manual"
+        },
+        {
+          "id": "question-test",
+          "name": "ideate tests each question (too broad, assumes its answer, settled by a yes or a lookup) and words a gap as a gap in the author's library",
+          "status": "ok",
+          "tested": "unit"
         }
       ],
       "tested": "manual",

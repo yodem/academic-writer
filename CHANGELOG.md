@@ -13,6 +13,8 @@ All notable changes to the academic-writer plugin are documented here.
 - The Gemini key notice says that on the free tier Google may use what you send.
 - The architect is pointed at the outline schema where it really is.
 - **The citation floor runs on a new article.** It reads `evidence.json` as well as `sources.json`, so a missing `sources.json` no longer stops it, and it prints the counts of each unit.
+### Changed
+- **`write ideate` tests each research question** (too broad, assumes its answer, settled by a yes or a lookup) and calls a gap what it is: something not found in your library.
 
 ## [0.26.0] — 2026-12-24
 ### Added
