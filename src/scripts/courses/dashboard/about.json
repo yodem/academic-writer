@@ -38,6 +38,13 @@
           "subfeatures": []
         },
         {
+          "id": "hebrew-baseline-fetch",
+          "name": "Fetch Hebrew linguistic baseline from Trove",
+          "status": "ok",
+          "tested": "manual",
+          "subfeatures": []
+        },
+        {
           "id": "source-indexing",
           "name": "Index + enrich Trove library",
           "status": "ok",
