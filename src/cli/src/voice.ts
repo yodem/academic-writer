@@ -114,11 +114,12 @@ export function pageStore(json: string): string {
   return slices.map((part, i) => `# Voice store ${i + 1}/${slices.length}\n\n${JSON.stringify(part)}\n`).join('\n');
 }
 /** Reads the paged form, and the older form of one bare JSON page. A missing or repeated page is an error, never a shorter store. */
-export function unpageStore(text: string): string {
+export function unpageStore(text: string, step = 'voice.sync'): string {
   if (!text.trimStart().startsWith('# Voice store ')) return text;
   const parts = [...text.matchAll(PAGE_PART)];
-  if (!parts.length || text.replace(PAGE_PART, '').trim() || parts.some((part, i) => Number(part[1]) !== i + 1 || Number(part[2]) !== parts.length)) throw new AwError('ERROR', 'voice.sync', 'the Trove voice store is missing a page; nothing changed');
-  return parts.map((part) => JSON.parse(part[3] as string) as string).join('');
+  if (!parts.length || text.replace(PAGE_PART, '').trim() || parts.some((part, i) => Number(part[1]) !== i + 1 || Number(part[2]) !== parts.length)) throw new AwError('ERROR', step, 'the Trove voice store is missing a page; nothing changed');
+  try { return parts.map((part) => JSON.parse(part[3] as string) as string).join(''); }
+  catch { throw new AwError('ERROR', step, 'a page of the Trove voice store cannot be read; nothing changed'); }
 }
 const STORE_FILES = ['profile.json', 'exemplars.jsonl', 'pairs.jsonl', 'style-words.json', 'rules.md', 'CHANGELOG.jsonl'];
 // The changelog only records pushes, so it never decides whether a side changed.
@@ -169,7 +170,7 @@ function trove(args: string[]): string { return execFileSync('trove', args, { en
 function readRemote(id: string, step: string): { version: number; files: Store } {
   const version = (JSON.parse(trove(['items', 'history', id, '--json', '--no-session'])) as { currentVersion?: unknown }).currentVersion;
   if (typeof version !== 'number') throw new AwError('ERROR', step, 'Trove gave no version number for the voice store, so a checked write is not possible; nothing changed');
-  const text = unpageStore(readTroveItem(id, trove));
+  const text = unpageStore(readTroveItem(id, trove), step);
   return { version, files: text.trim() ? JSON.parse(text) as Store : {} };
 }
 /** Stages every file first, so a failure there leaves the store untouched; `pending` lets a retry finish a half-done swap. */

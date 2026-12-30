@@ -48,6 +48,8 @@ def _boundary(line, start, end, word):
     """None when line[start:end] is not a whole word; else the prefix cluster (possibly
     empty) that stands before it. A cluster of one to three prefix letters at a word
     start is allowed, since Hebrew attaches ו ה ב כ ל מ ש to the word."""
+    if not word:
+        return None
     if not any(c.isalpha() for c in word):
         return ""  # a sign such as § is matched wherever it stands
     after = line[end:end + 1]

@@ -48937,11 +48937,15 @@ function pageStore(json) {
 ${JSON.stringify(part)}
 `).join("\n");
 }
-function unpageStore(text4) {
+function unpageStore(text4, step = "voice.sync") {
   if (!text4.trimStart().startsWith("# Voice store ")) return text4;
   const parts = [...text4.matchAll(PAGE_PART)];
-  if (!parts.length || text4.replace(PAGE_PART, "").trim() || parts.some((part, i2) => Number(part[1]) !== i2 + 1 || Number(part[2]) !== parts.length)) throw new AwError("ERROR", "voice.sync", "the Trove voice store is missing a page; nothing changed");
-  return parts.map((part) => JSON.parse(part[3])).join("");
+  if (!parts.length || text4.replace(PAGE_PART, "").trim() || parts.some((part, i2) => Number(part[1]) !== i2 + 1 || Number(part[2]) !== parts.length)) throw new AwError("ERROR", step, "the Trove voice store is missing a page; nothing changed");
+  try {
+    return parts.map((part) => JSON.parse(part[3])).join("");
+  } catch {
+    throw new AwError("ERROR", step, "a page of the Trove voice store cannot be read; nothing changed");
+  }
 }
 var STORE_FILES = ["profile.json", "exemplars.jsonl", "pairs.jsonl", "style-words.json", "rules.md", "CHANGELOG.jsonl"];
 var CONTENT_FILES = STORE_FILES.filter((name) => name !== "CHANGELOG.jsonl");
@@ -49002,7 +49006,7 @@ function trove(args2) {
 function readRemote(id, step) {
   const version = JSON.parse(trove(["items", "history", id, "--json", "--no-session"])).currentVersion;
   if (typeof version !== "number") throw new AwError("ERROR", step, "Trove gave no version number for the voice store, so a checked write is not possible; nothing changed");
-  const text4 = unpageStore(readTroveItem(id, trove));
+  const text4 = unpageStore(readTroveItem(id, trove), step);
   return { version, files: text4.trim() ? JSON.parse(text4) : {} };
 }
 function replaceStore(dir, files, state, next) {
