@@ -82,8 +82,9 @@ def test_steps_that_write_trove_allow_the_named_writer_commands():
     lines = [ln for ln in SCRIPT.read_text(encoding="utf-8").splitlines() if "Bash(trove items:*)" in ln]
     assert sorted(ln.split("=", 1)[0] for ln in lines) == ["EXTRACT_TOOLS", "LESSON_TOOLS", "NOTES_TOOLS"]
     for line in lines:
-        for name in ("course-pages", "source-copy"):
-            assert f"Bash(TROVE_WRITER={name} trove items:*)" in line
+        assert "Bash(TROVE_WRITER=course-pages trove items:*)" in line
+        # only the extract step copies source texts
+        assert ("Bash(TROVE_WRITER=source-copy trove items:*)" in line) == line.startswith("EXTRACT_TOOLS=")
 
 
 def test_chrome_missing_adds_manual_chore_and_skips_watch(tmp_path):
