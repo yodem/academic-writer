@@ -16,6 +16,7 @@ import { allowedEnv } from './library/backends.ts';
 import { programPath, runScript } from './python.ts';
 import { inWork, removeWork, writeWork } from './work-files.ts';
 import { applyNext, strayCopies } from './writes.ts';
+import { foreignVoice, ownVoiceFile } from './voice-owner.ts';
 import { runChecks, runLane, sectionsOf, unknownWords, type Lane, type Paragraph } from './review.ts';
 
 export const SUBSTANCE = ['logic', 'flow', 'citations', 'scorecard'] as const;
@@ -426,7 +427,8 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
   const state = loadState(store);
   const choice = book?.choice ?? chooseReviewers(state, store.project, asked);
   const shown = relative(store.project, word.path).replace(/\\/gu, '/');
-  const warnings = [...(word.warning ? [word.warning] : []), ...(read.warnings ?? []), ...strayCopies(store)];
+  const foreign = foreignVoice(store.project, dataDir());
+  const warnings = [...(word.warning ? [word.warning] : []), ...(read.warnings ?? []), ...strayCopies(store), ...(foreign ? [`Style rules were not used: ${foreign}.`] : [])];
   const plan: ReviewPlan = { run: '', round: choice.round, why: choice.why, word: shown, created: word.created, agents: [], gemini: [], notRun: choice.notRun, checks: 0, more: '', ...(warnings.length ? { warnings } : {}) };
   recordNotRun(store, state, choice.notRun);
   if (!choice.members.length) return plan;
@@ -448,9 +450,9 @@ export function prepare(store: Store, asked: { round?: RoundName; only?: Member;
 
   const filled = paragraphs.filter((item) => item.text.trim());
   const sections = sectionsOf(paragraphs, sectionWords(round));
-  const rulesSource = join(dataDir(), 'voice', 'rules.md');
+  const rulesSource = ownVoiceFile(store.project, dataDir(), 'rules.md');
   const rules = join(folder, 'style-rules.md');
-  if (existsSync(rulesSource)) writeText(rules, readText(rulesSource));
+  if (rulesSource) writeText(rules, readText(rulesSource));
   const unknown = choice.members.includes('proofread') && !asked.geminiOnly && hebrewShare(filled.map((item) => item.text).join('\n')) ? unknownWords(paragraphs) : [];
   sections.forEach((section, index) => {
     const own = new Set(section.targets);

@@ -1,3 +1,4 @@
+import { ownVoiceFile } from './voice-owner.ts';
 import { pluginRoot } from './paths.ts';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -152,11 +153,13 @@ async function proofreadRun(options: RunProofreadOptions): Promise<ProofreadResu
   startRunOnce(options.runId, 'proofread', act);
   const stepStart = (step: string): void => emit(options.runId, 'proofread', 'step_start', { step }, act);
   const stepEnd = (step: string): void => emit(options.runId, 'proofread', 'step_end', { step }, act);
+  const voiceData = options.dataDir ?? process.env.CLAUDE_PLUGIN_DATA ?? '';
+  const voiceProject = options.projectDir ?? process.env.CLAUDE_PROJECT_DIR ?? '';
   let deterministic: Change[] = [];
   if (article) {
-    const stylesPath = join(options.dataDir ?? process.env.CLAUDE_PLUGIN_DATA ?? '', 'voice', 'style-words.json');
     const termsPath = join(options.projectDir ?? process.env.CLAUDE_PROJECT_DIR ?? '', '.academic-helper', 'terms.json');
-    const actualStyles = existsSync(stylesPath) ? stylesPath : join(outDir, '.empty-style-words.json');
+    const stylesPath = ownVoiceFile(voiceProject, voiceData, 'style-words.json');
+    const actualStyles = stylesPath ?? join(outDir, '.empty-style-words.json');
     const actualTerms = existsSync(termsPath) ? termsPath : join(outDir, '.empty-terms.json');
     if (actualStyles !== stylesPath) writeFileSync(actualStyles, JSON.stringify({}));
     if (actualTerms !== termsPath) writeFileSync(actualTerms, JSON.stringify({}));
@@ -165,8 +168,8 @@ async function proofreadRun(options: RunProofreadOptions): Promise<ProofreadResu
     deterministic = (JSON.parse(result) as { changes: Change[] }).changes;
   }
   if (stubs.mustCatch) deterministic = await stubs.mustCatch();
-  const voicePath = join(options.dataDir ?? process.env.CLAUDE_PLUGIN_DATA ?? '', 'voice', 'rules.md');
-  const voiceRules = options.voiceRules ?? (existsSync(voicePath) ? readFileSync(voicePath, 'utf8') : '');
+  const voicePath = ownVoiceFile(voiceProject, voiceData, 'rules.md');
+  const voiceRules = options.voiceRules ?? (voicePath ? readFileSync(voicePath, 'utf8') : '');
   const venueProfile = resolveVenueProfile(options.venue, project, root);
   const stageOptions = { ...options, voiceRules, venueProfile };
   const hspell = deterministic.filter((change) => change.class === 'typo' && change.after === null);

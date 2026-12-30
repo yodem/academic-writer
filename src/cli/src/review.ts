@@ -1,3 +1,4 @@
+import { ownVoiceFile } from './voice-owner.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -178,7 +179,7 @@ function wordListChecks(paragraphs: Paragraph[], say: Say): NewComment[] {
       const spelling = Object.entries(FULL_SPELLING).filter(([short]) => !own.has(short));
       const termsFile = join(dir, 'terms.json'); const stylesFile = join(dir, 'styles.json');
       writeFileSync(termsFile, JSON.stringify({ canon: [...terms, ...spelling.map(([short, form]) => ({ form, variants: [short] }))] }));
-      writeFileSync(stylesFile, JSON.stringify(readJson<object>(join(dataDir(), 'voice', 'style-words.json'), {})));
+      writeFileSync(stylesFile, JSON.stringify(readJson<object>(ownVoiceFile(projectDir(), dataDir(), 'style-words.json') ?? '', {})));
       const { changes } = JSON.parse(runPython('must-catch.py', ['--text', textFile, '--style-words', stylesFile, '--terms', termsFile, '--json'])) as { changes: Found[] };
       const comments: NewComment[] = [];
       for (const change of changes) {
@@ -411,8 +412,8 @@ export async function runLane({ lane, paragraphs, runId, sectionWords }: LaneOpt
 
   let extra = '';
   if (!whole) {
-    const rules = join(dataDir(), 'voice', 'rules.md');
-    if (existsSync(rules)) extra += `<style_rules>\n${asData([{ rules: readFileSync(rules, 'utf8') }])}\n</style_rules>\n\n`;
+    const rules = ownVoiceFile(projectDir(), dataDir(), 'rules.md');
+    if (rules) extra += `<style_rules>\n${asData([{ rules: readFileSync(rules, 'utf8') }])}\n</style_rules>\n\n`;
   }
   const words = lane === 'proofread' && isHebrew(paragraphs) ? unknownWords(paragraphs) : [];
 

@@ -36,6 +36,10 @@ test('voice pull on an empty data dir writes the Trove store instead of failing 
   assert.equal(profile.voiceVersion, 'remote-v');
   assert.ok(existsSync(join(data, 'voice/exemplars.jsonl')));
   assert.equal(readFileSync(join(data, 'voice/rules.md'), 'utf8'), 'rule\n');
+  assert.equal(readFileSync(join(data, 'voice/owner.txt'), 'utf8'), 'tester\n');
+  writeFileSync(join(root, 'proj/.academic-helper/profile.md'), 'author_key: other\n');
+  process.env.PATH = `${bin}:${savedPath ?? ''}`;
+  try { assert.throws(() => voiceSync('push'), /belongs to tester.*nothing was pushed/); } finally { process.env.PATH = savedPath; }
 });
 
 test('voice push with no local store says to pull first instead of failing on a missing profile.json', () => {
