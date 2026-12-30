@@ -50,6 +50,25 @@ class FloorRegistry(unittest.TestCase):
         code, out = self.run_floor(article("Cohen", 8))
         self.assertEqual(code, 2, out)
 
+    def test_evidence_primary_overrides_a_listed_record_without_a_role(self):
+        (self.root / "sources.json").write_text(json.dumps([{"id": "s2", "author": "Levi"}]), encoding="utf-8")
+        code, out = self.run_floor(article("Levi", 8))
+        self.assertEqual(code, 1, out)
+        self.assertIn("secondary=0", out["detail"])
+
+    def test_unreadable_article_or_draft_is_could_not_run(self):
+        drafts = self.root / "drafts"
+        drafts.mkdir()
+        (drafts / "u1.md").write_bytes("כהן".encode("cp1255"))
+        code, out = self.run_floor(article("Cohen", 8), "--drafts", str(drafts))
+        self.assertEqual((code, out["status"]), (2, "error"), out)
+        (self.root / "a.md").write_bytes("כהן".encode("cp1255"))
+        proc = subprocess.run(
+            [sys.executable, str(GATE), "citation-floor", str(self.root / "a.md"), "--sources",
+             str(self.root / "sources.json"), "--json", "--ledger", str(self.root / "ledger.json")],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+
     def test_drafts_give_per_unit_counts(self):
         drafts = self.root / "drafts"
         drafts.mkdir()

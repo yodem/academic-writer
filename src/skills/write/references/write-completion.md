@@ -91,7 +91,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/gate.py"
 Only **secondary** citations count toward the floor: primary sources are quoted inline in this field, so a raw citation count reads healthy on an article carrying almost no scholarly engagement. Floors live in `thresholds.json > citationFloor` — never hardcode them here.
 
 - **Exit 1** — the article is under a floor. Do not ship it. Either the argument genuinely lacks scholarly engagement (send the thin units back through W4 with the gate's per-unit counts, `units` in its output, as a redraft feedback file), or the drafts cite too little.
-- **Exit 2** — the gate could not run (neither `sources.json` nor `evidence.json`, unreadable markdown). Fix the cause; an unrun gate is not a passed gate.
+- **Exit 2** — the gate could not run (neither `sources.json` nor `evidence.json`, or an article or draft that is not readable UTF-8 text). Fix the cause; an unrun gate is not a passed gate.
 - **Exit 0** — continue to Step 9b.
 
 #### Step 9a.7: Cited works
@@ -101,7 +101,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/gate.py"
   --sources .academic-helper/sources.json --json
 ```
 
-Add `--references <file>` when the author has a reference list of their own (plain text or markdown, one entry per line). This is a report, not a block: exit 1 means there is something to tell the author, exit 2 that it could not run (say so). In the closing report give them `works` with each one's `missing` fields, `unresolved` citations, and with a list `citedNotListed` and `listedNotCited`. Never fill in a missing field from memory and never add it to the article. Matching is by title and author name, so an entry written very differently may appear in both lists.
+Add `--references <file>` when the author has a reference list of their own (plain text or markdown, one entry per line). This is a report, not a block: exit 1 means there is something to tell the author, exit 2 that it could not run (say so; a reference list must be UTF-8 text, not a Word file). If `status` is `no-citation-recognised`, nothing was checked: tell the author that the check recognised no citation in the article, so it says nothing about the works or their list, and have them check both by hand. Otherwise give them in the closing report `works` with each one's `missing` fields, the `unresolved` citations, the `ambiguous` ones with their candidate works, and with a list `citedNotListed`, `listedNotCited` and `listUnchecked` (entries that an unresolved or ambiguous citation may mean). The check can miss citations written in other forms, so present `listedNotCited` as entries it found no citation of, to be checked before removing any. Never fill in a missing field from memory and never add it to the article. Matching is by title and author name, so an entry written very differently may appear in both lists.
 
 #### Step 9a.8: AI-use facts
 

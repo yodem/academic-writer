@@ -24,3 +24,24 @@ test('Hebrew abbreviations with gershayim are not quotations or years', () => {
 test('the same numbers in another order are reported', () => {
   assert.deepEqual(factDiff('A in 1900, B in 1950.', 'A in 1950, B in 1900.').differences, [{ kind: 'numbers', removed: [], added: [], reordered: true }]);
 });
+
+test('changed source references are reported', () => {
+  for (const [a, b] of [['ברכות כב, ב', 'ברכות כג, ב'], ['בראשית א, ב', 'בראשית א, ג'], ['ברכות י ע"א', 'ברכות יא ע"א'],
+    ['(שמות ב, ג; (רש"י שם))', '(שמות ב, ד; (רש"י שם))']] as const) assert.ok(kinds(a, b).includes('citations'), a);
+});
+
+test('a prefixed numeral in letters is seen', () => {
+  assert.ok(kinds('נולד בט"ו בשבט', 'נולד בט"ז בשבט').includes('years'));
+  assert.ok(kinds('נפטר בכ"ג באדר', 'נפטר בכ"ד באדר').includes('years'));
+});
+
+test('a footnote marker moved to another claim is a change', () => {
+  assert.deepEqual(kinds('א.[^1] ב.', 'א. ב.[^1]'), ['citations']);
+  assert.deepEqual(kinds('א[^1]. ב.', 'א.[^1] ב.'), []);
+});
+
+test('geresh abbreviations are not numbers', () => {
+  assert.deepEqual(kinds("ר' עקיבא ה' אמר", "ר' עקיבא אמר"), []);
+  assert.deepEqual(kinds('ראו תוס"פ שם', 'ראו שם'), []);
+  assert.deepEqual(kinds("פרק ג' דן בכך", "פרק ד' דן בכך"), ['years']);
+});

@@ -95,7 +95,8 @@ Subcommands:
   cited-works <article.md> --sources <sources.json> [--references <list>]
       Lists every work the article cites (registry: sources.json and evidence.json), names the
       fields a full entry lacks, and with `--references` matches the author's list both ways. It
-      reports; it never fills a field in. Exit 1 means there is something to report.
+      reports; it never fills a field in. Exit 1 means there is something to report, including the
+      status `no-citation-recognised` (nothing was checked); exit 2 that an input could not be read.
 
   changes-schema <changes.json>
       Validates against the canonical on-disk
@@ -170,12 +171,20 @@ def _read_json_file(path) -> tuple[Optional[object], Optional[str]]:
     """
     try:
         text = Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         return None, f"cannot read {path}: {exc}"
     try:
         return json.loads(text), None
     except json.JSONDecodeError as exc:
         return None, f"invalid JSON in {path}: {exc}"
+
+
+def _read_text(path) -> str:
+    """A UTF-8 text file. Anything else (cp1255, UTF-16, a .docx) raises OSError or ValueError: did not run."""
+    text = Path(path).read_text(encoding="utf-8-sig")
+    if "\x00" in text:
+        raise ValueError(f"{path} is not UTF-8 text")
+    return text
 
 
 def _load_citation_guard() -> types.ModuleType:
@@ -729,6 +738,10 @@ def classify_citations(article_text: str, sources: list, citation_guard_module) 
     return {"secondary": secondary, "primary": primary}
 
 
+def _record_id(record: dict) -> str:
+    return str(record.get("sourceId") or record.get("id") or "")
+
+
 def _records(data: object) -> Optional[list]:
     """sources.json is an array or {"sources": [...]}; evidence.json is {"sources": [...]}."""
     if isinstance(data, dict):
@@ -762,15 +775,17 @@ def _load_registry(sources_path: str) -> tuple[list, list, Optional[str]]:
 
 def cmd_citation_floor(args) -> tuple[int, dict]:
     try:
-        article_text = Path(args.article).read_text(encoding="utf-8")
-    except OSError as exc:
+        article_text = _read_text(args.article)
+    except (OSError, ValueError) as exc:
         return 2, _make_result("citation-floor", "error", f"cannot read --article: {exc}", [])
 
     listed, gathered, err = _load_registry(args.sources)
     if err:
         return 2, _make_result("citation-floor", "error", err, [])
     # A source evidence.json marks primary is not scholarship, so its author does not count.
-    sources_data = listed + [r for r in gathered if r.get("role") != "primary"]
+    primary_ids = {_record_id(r) for r in gathered if r.get("role") == "primary"} - {""}
+    sources_data = [r for r in listed if _record_id(r) not in primary_ids]
+    sources_data += [r for r in gathered if r.get("role") != "primary"]
 
     thresholds, err = _read_json_file(args.thresholds)
     if err:
@@ -844,7 +859,10 @@ def cmd_citation_floor(args) -> tuple[int, dict]:
     if args.drafts:
         units = []
         for draft in sorted(Path(args.drafts).glob("*.md")):
-            text = draft.read_text(encoding="utf-8")
+            try:
+                text = _read_text(draft)
+            except (OSError, ValueError) as exc:
+                return 2, _make_result("citation-floor", "error", f"cannot read draft {draft.name}: {exc}", [])
             per_unit = classify_citations(text, sources_data, citation_guard_module)
             units.append({"unit": draft.stem, **per_unit, "words": len(text.split())})
         result["units"] = units
@@ -863,11 +881,77 @@ def _plain(text: str) -> str:
 
 def _names_work(text: str, work: dict) -> bool:
     """True when `text` holds the work's title and, if it has an author, one of the author's names."""
-    haystack, title = _plain(text), _plain(work["title"] or "")
+    haystack, title = _plain(text), _plain(str(work["title"] or ""))
     if not title.strip() or title not in haystack:
         return False
-    names = _plain(work["author"] or "").split()
+    names = _plain(str(work["author"] or "")).split()
     return not names or any(f" {name} " in haystack for name in names if len(name) > 1)
+
+
+def _surname(work: dict) -> set:
+    """The words of the family name: before the comma in "Levi, Rachel", else the last word."""
+    author = str(work["author"] or "")
+    if "," in author:
+        return set(_plain(author.split(",")[0]).split())
+    return set(_plain(author).split()[-1:])
+
+
+def _title_matches(text: str, works: dict) -> tuple[list, list]:
+    """(works `text` names for certain, works it could equally mean). A title found only inside a longer
+    matched title is not named; two works under one title cannot be told apart.
+    """
+    by_title: dict = {}
+    for key, work in works.items():
+        if _names_work(text, work):
+            by_title.setdefault(_plain(str(work["title"])), []).append(key)
+    rest, sure, unsure = _plain(text), [], []
+    for title in sorted(by_title, key=len, reverse=True):
+        if title not in rest:
+            continue
+        rest = rest.replace(title, " | ")
+        (sure if len(by_title[title]) == 1 else unsure).extend(by_title[title])
+    return sure, unsure
+
+
+_LEAD_WORDS = frozenset("ראו ראה וראו וראה השוו גם see also cf e g".split())
+_LOCATOR_WORDS = frozenset("עמ עמוד עמודים שם p pp page pages ibid".split())
+
+
+def _author_page(text: str, work: dict) -> bool:
+    """True when `text` is this author's name followed by nothing but a locator or a year. Another first
+    name or another title means another work, so it does not count.
+    """
+    surname, names = _surname(work), set(_plain(str(work["author"] or "")).split())
+    pieces = re.split(r"(?=[,\d])", text.strip(" ()."), maxsplit=1)
+    head = [w for w in _plain(pieces[0]).split() if w not in _LEAD_WORDS]
+    if not surname or not surname <= set(head) or not set(head) <= names:
+        return False
+    tail = _plain(pieces[1] if len(pieces) > 1 else "").split()
+    years = {w for w in tail if re.fullmatch(r"(1[5-9]|20)\d\d", w)}
+    if years and work["year"] and str(work["year"]) not in years:
+        return False
+    return all(w in names or w in _LOCATOR_WORDS or w.isdigit() for w in tail)
+
+
+def _resolve(text: str, works: dict) -> tuple[list, list]:
+    """(works cited for certain, candidates of an ambiguous citation)."""
+    sure, unsure = _title_matches(text, works)
+    if sure or unsure:
+        return sure, unsure
+    found = [key for key, work in works.items() if _author_page(text, work)]
+    return (found, []) if len(found) == 1 else ([], found)
+
+
+def _is_citation(text: str, works: dict) -> bool:
+    """Whether a parenthetical reads as a citation. Wider than citation-guard's pattern, and kept here so
+    that what the other callers of that pattern accept does not change.
+    """
+    if re.search(r"\d{4}|עמ['׳]|\bpp?\.|,\s*\d+(?:[-–]\d+)?\s*\)$", text):
+        return True
+    words = set(_plain(text).split())
+    if (any(c.isdigit() for c in text) or "שם" in words) and any(_surname(w) and _surname(w) <= words for w in works.values()):
+        return True
+    return any(_names_work(text, w) for w in works.values())
 
 
 def _works_by_id(listed: list, gathered: list) -> dict:
@@ -897,32 +981,53 @@ def cmd_cited_works(args) -> tuple[int, dict]:
         return 2, _make_result("cited-works", "error", detail, [])
 
     try:
-        article = Path(args.article).read_text(encoding="utf-8")
-        references = Path(args.references).read_text(encoding="utf-8") if args.references else None
+        article = _read_text(args.article)
+        references = _read_text(args.references) if args.references else None
         guard = _load_citation_guard()
-    except (OSError, ImportError) as exc:
+    except (OSError, ValueError, ImportError) as exc:
         return could_not_run(str(exc))
     listed, gathered, err = _load_registry(args.sources)
     if err:
         return could_not_run(err)
     works = _works_by_id(listed, gathered)
     evidence, _ = _read_json_file(str(Path(args.sources).with_name("evidence.json")))
-    passages = {str(p.get("id")): p for p in (evidence.get("passages", []) if isinstance(evidence, dict) else [])}
+    listed_passages = evidence.get("passages") if isinstance(evidence, dict) else None
+    passages = {str(p.get("id")): p for p in (listed_passages if isinstance(listed_passages, list) else [])
+                if isinstance(p, dict)}
 
     cited: dict = {}  # source id -> True when a cited passage of it has no locator
     unresolved: list = []
+    ambiguous: list = []
+    recognised = 0
 
     def cite(text: str, key: str = "") -> None:
         passage = passages.get(key)
         source = str(passage.get("sourceId")) if passage else key.split("#")[0]
-        if source in works:
-            found = [source]
-        else:
-            found = [k for k, w in works.items() if _names_work(text, w)]
-        for k in found:
-            cited[k] = cited.get(k, False) or bool(passage and not passage.get("locator"))
-        if not found and text not in unresolved:
-            unresolved.append(text)
+        keyed = source if source in works else None
+        whole_title = any(";" in str(w["title"]) and str(w["title"]) in text for w in works.values())
+        parts = [text] if whole_title or ";" not in text else [p.strip() for p in text.strip(" ()").split(";") if p.strip()]
+        found: set = set()
+        unmatched: list = []
+        unsure = False
+        for part in parts:
+            sure, candidates = _resolve(part, works)
+            found.update(sure)
+            if candidates and keyed not in candidates:
+                unsure = True
+                if not any(a["citation"] == part for a in ambiguous):
+                    ambiguous.append({"citation": part, "candidates": candidates})
+            elif not sure and not candidates:
+                unmatched.append(part)
+        if keyed:
+            if keyed not in found and unmatched:
+                unmatched.pop(0)  # the key already says which work this part is
+            found.add(keyed)
+        loose = [p for p in unmatched if len(parts) == 1 or "," in p or any(c.isdigit() for c in p)]
+        if not (found or unsure or loose):
+            loose = [text]
+        unresolved.extend(p for p in loose if p not in unresolved)
+        for k in sorted(found):
+            cited[k] = cited.get(k, False) or bool(k == keyed and passage and not passage.get("locator"))
 
     definitions = _extract_footnote_defs(article)
     for line in article.splitlines():
@@ -930,9 +1035,19 @@ def cmd_cited_works(args) -> tuple[int, dict]:
             continue
         for match in guard.FOOTNOTE_RE.finditer(line):
             key = match.group(0).rstrip(":")[2:-1]
+            recognised += 1
             cite(definitions.get(key) or f"[^{key}]", key)
-        for match in guard.PAREN_CITATION_RE.finditer(line):
-            cite(match.group(0))
+        for match in re.finditer(r"\([^()\n]*\)", line):
+            if _is_citation(match.group(0), works):
+                recognised += 1
+                cite(match.group(0))
+
+    if not recognised:
+        detail = "no citation recognised: nothing was checked"
+        result = _make_result("cited-works", "no-citation-recognised", detail,
+                              [{"check": "no-citation-recognised", "nodeId": "article", "detail": detail}])
+        result.update({"works": [], "unresolved": [], "ambiguous": []})
+        return 1, result
 
     entries = []
     for key, no_locator in cited.items():
@@ -949,15 +1064,35 @@ def cmd_cited_works(args) -> tuple[int, dict]:
         for w in entries if w["missing"]
     ]
     violations += [{"check": "unresolved-citation", "nodeId": "article", "detail": t} for t in unresolved]
-    extra: dict = {"works": entries, "unresolved": unresolved}
+    violations += [
+        {"check": "ambiguous-citation", "nodeId": "article", "detail": f"{a['citation']}: {', '.join(a['candidates'])}"}
+        for a in ambiguous
+    ]
+    extra: dict = {"works": entries, "unresolved": unresolved, "ambiguous": ambiguous}
     if references is not None:
-        lines = [
-            re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", line).strip()
-            for line in references.splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-        extra["citedNotListed"] = [w for w in entries if not any(_names_work(e, w) for e in lines)]
-        extra["listedNotCited"] = [e for e in lines if not any(_names_work(e, w) for w in entries)]
+        lines = []
+        for line in references.splitlines():
+            line = re.sub(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", line).strip()
+            if line and not line.startswith("#") and not re.fullmatch(r"(\*\*|__)[^*_]+\1:?", line):
+                lines.append(re.sub(r"^(?:[-*+]|\d+\.)\s+", "", line).strip())
+        named = {e: set().union(*_title_matches(e, works)) for e in lines}
+        extra["citedNotListed"] = [w for w in entries if not any(w["id"] in keys for keys in named.values())]
+        # An entry that an ambiguous or unresolved citation may mean is never called "not cited".
+        doubted = {k for a in ambiguous for k in a["candidates"]}
+        shaky = set(_plain(" ".join(unresolved + [a["citation"] for a in ambiguous])).split())
+        doubted_names = [_surname(w) for w in works.values() if _surname(w) and _surname(w) <= shaky]
+
+        def may_be_cited(entry: str) -> bool:
+            words = _plain(entry).split()
+            return bool(
+                named[entry] & doubted
+                or any(name <= set(words) for name in doubted_names)
+                or (words and len(words[0]) > 1 and not words[0].isdigit() and words[0] in shaky)
+            )
+
+        uncited = [e for e in lines if not named[e] & set(cited)]
+        extra["listUnchecked"] = [e for e in uncited if may_be_cited(e)]
+        extra["listedNotCited"] = [e for e in uncited if not may_be_cited(e)]
         violations += [
             {"check": "cited-not-listed", "nodeId": w["id"], "detail": w["title"] or w["id"]}
             for w in extra["citedNotListed"]

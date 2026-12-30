@@ -152,7 +152,7 @@
           "id": "question-test",
           "name": "ideate tests each question (too broad, assumes its answer, settled by a yes or a lookup) and words a gap as a gap in the author's library",
           "status": "ok",
-          "tested": "unit",
+          "tested": "manual",
           "subfeatures": []
         }
       ]
@@ -311,7 +311,7 @@
           "id": "translation-check",
           "name": "A claim resting on a source in another language is compared item by item: numbers, names, negation, hedges, scope; unmarked translated quotations are tagged",
           "status": "ok",
-          "tested": "unit",
+          "tested": "manual",
           "subfeatures": []
         }
       ]
@@ -423,7 +423,7 @@
         },
         {
           "id": "cited-works",
-          "name": "gate.py cited-works: every work the article cites, the fields a full entry lacks, both-way match with the author's reference list",
+          "name": "gate.py cited-works: the cited works it can recognise, the fields a full entry lacks, both-way match with the author's reference list",
           "status": "ok",
           "tested": "unit",
           "subfeatures": []
