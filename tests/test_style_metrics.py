@@ -236,6 +236,7 @@ class ContrastiveSwitchedOffTest(unittest.TestCase):
             ("--contrastive",),
             ("--baseline", "BASELINE"),
             ("--baseline", "missing.md"),
+            ("--baseline", ""),
         ):
             for corpus in (True, False):
                 for aggregate in (True, False):
