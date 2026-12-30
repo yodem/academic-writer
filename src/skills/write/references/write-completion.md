@@ -94,6 +94,15 @@ Only **secondary** citations count toward the floor: primary sources are quoted 
 - **Exit 2** — the gate could not run (neither `sources.json` nor `evidence.json`, unreadable markdown). Fix the cause; an unrun gate is not a passed gate.
 - **Exit 0** — continue to Step 9b.
 
+#### Step 9a.7: Cited works
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/gate.py" cited-works "$MD_PATH" \
+  --sources .academic-helper/sources.json --json
+```
+
+Add `--references <file>` when the author has a reference list of their own (plain text or markdown, one entry per line). This is a report, not a block: exit 1 means there is something to tell the author, exit 2 that it could not run (say so). In the closing report give them `works` with each one's `missing` fields, `unresolved` citations, and with a list `citedNotListed` and `listedNotCited`. Never fill in a missing field from memory and never add it to the article. Matching is by title and author name, so an entry written very differently may appear in both lists.
+
 #### Step 9b: DOCX Output
 
 Call `aw docx` to read the draft units in outline order, structure `[^KEY]` markers as Word

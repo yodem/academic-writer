@@ -92,6 +92,11 @@ Subcommands:
       matches are "secondary") is this script's own logic on top of those
       spans, driven by `sources.json`.
 
+  cited-works <article.md> --sources <sources.json> [--references <list>]
+      Lists every work the article cites (registry: sources.json and evidence.json), names the
+      fields a full entry lacks, and with `--references` matches the author's list both ways. It
+      reports; it never fills a field in. Exit 1 means there is something to report.
+
   changes-schema <changes.json>
       Validates against the canonical on-disk
       src/skills/write/references/changes-schema.json (Draft 2020-12,
@@ -846,6 +851,125 @@ def cmd_citation_floor(args) -> tuple[int, dict]:
     return (1 if violations else 0), result
 
 
+# --- subcommand: cited-works -------------------------------------------------
+
+
+def _plain(text: str) -> str:
+    """Lower case, no punctuation (gershayim and geresh dropped), single spaces, padded."""
+    text = re.sub(r"[\"'\u05f3\u05f4\u2018\u2019\u201c\u201d]", "", _nfc(text) or "").casefold()
+    words = re.sub(r"[^\w]+|_", " ", text).split()
+    return f" {' '.join(words)} "
+
+
+def _names_work(text: str, work: dict) -> bool:
+    """True when `text` holds the work's title and, if it has an author, one of the author's names."""
+    haystack, title = _plain(text), _plain(work["title"] or "")
+    if not title.strip() or title not in haystack:
+        return False
+    names = _plain(work["author"] or "").split()
+    return not names or any(f" {name} " in haystack for name in names if len(name) > 1)
+
+
+def _works_by_id(listed: list, gathered: list) -> dict:
+    """One record per source; sources.json fills what evidence.json does not hold."""
+    merged: dict = {}
+    for record in gathered + listed:
+        key = str(record.get("sourceId") or record.get("id") or "")
+        if key:
+            target = merged.setdefault(key, {})
+            target.update({k: v for k, v in record.items() if v not in (None, "")})
+    return {
+        key: {
+            "id": key,
+            "author": rec.get("author"),
+            "title": rec.get("workTitle") or rec.get("title"),
+            "year": rec.get("year"),
+            "publisher": rec.get("publisher"),
+            "journal": rec.get("journal"),
+            "role": rec.get("role"),
+        }
+        for key, rec in merged.items()
+    }
+
+
+def cmd_cited_works(args) -> tuple[int, dict]:
+    def could_not_run(detail: str) -> tuple[int, dict]:
+        return 2, _make_result("cited-works", "error", detail, [])
+
+    try:
+        article = Path(args.article).read_text(encoding="utf-8")
+        references = Path(args.references).read_text(encoding="utf-8") if args.references else None
+        guard = _load_citation_guard()
+    except (OSError, ImportError) as exc:
+        return could_not_run(str(exc))
+    listed, gathered, err = _load_registry(args.sources)
+    if err:
+        return could_not_run(err)
+    works = _works_by_id(listed, gathered)
+    evidence, _ = _read_json_file(str(Path(args.sources).with_name("evidence.json")))
+    passages = {str(p.get("id")): p for p in (evidence.get("passages", []) if isinstance(evidence, dict) else [])}
+
+    cited: dict = {}  # source id -> True when a cited passage of it has no locator
+    unresolved: list = []
+
+    def cite(text: str, key: str = "") -> None:
+        passage = passages.get(key)
+        source = str(passage.get("sourceId")) if passage else key.split("#")[0]
+        if source in works:
+            found = [source]
+        else:
+            found = [k for k, w in works.items() if _names_work(text, w)]
+        for k in found:
+            cited[k] = cited.get(k, False) or bool(passage and not passage.get("locator"))
+        if not found and text not in unresolved:
+            unresolved.append(text)
+
+    definitions = _extract_footnote_defs(article)
+    for line in article.splitlines():
+        if _FOOTNOTE_DEF_START_RE.match(line):
+            continue
+        for match in guard.FOOTNOTE_RE.finditer(line):
+            key = match.group(0).rstrip(":")[2:-1]
+            cite(definitions.get(key) or f"[^{key}]", key)
+        for match in guard.PAREN_CITATION_RE.finditer(line):
+            cite(match.group(0))
+
+    entries = []
+    for key, no_locator in cited.items():
+        work = works[key]
+        missing = [name for name in ("author", "title", "year") if not work[name]]
+        if not (work["publisher"] or work["journal"]):
+            missing.append("publisher or journal")
+        if no_locator:
+            missing.append("locator")
+        entries.append({**work, "missing": missing})
+
+    violations = [
+        {"check": "missing-fields", "nodeId": w["id"], "detail": ", ".join(w["missing"])}
+        for w in entries if w["missing"]
+    ]
+    violations += [{"check": "unresolved-citation", "nodeId": "article", "detail": t} for t in unresolved]
+    extra: dict = {"works": entries, "unresolved": unresolved}
+    if references is not None:
+        lines = [
+            re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", line).strip()
+            for line in references.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        extra["citedNotListed"] = [w for w in entries if not any(_names_work(e, w) for e in lines)]
+        extra["listedNotCited"] = [e for e in lines if not any(_names_work(e, w) for w in entries)]
+        violations += [
+            {"check": "cited-not-listed", "nodeId": w["id"], "detail": w["title"] or w["id"]}
+            for w in extra["citedNotListed"]
+        ]
+        violations += [{"check": "listed-not-cited", "nodeId": "references", "detail": e} for e in extra["listedNotCited"]]
+
+    status = "fail" if violations else "pass"
+    result = _make_result("cited-works", status, f"works={len(entries)} to check={len(violations)}", violations)
+    result.update(extra)
+    return (1 if violations else 0), result
+
+
 # --- subcommand: changes-schema ----------------------------------------------
 
 
@@ -1040,6 +1164,7 @@ def cmd_outline_v2(args) -> tuple[int, dict]:
 GATE_HANDLERS = {
     "argument-graph": cmd_argument_graph,
     "coverage": cmd_coverage,
+    "cited-works": cmd_cited_works,
     "citation-floor": cmd_citation_floor,
     "changes-schema": cmd_changes_schema,
     "stale-evidence-ownership": cmd_stale_evidence_ownership,
@@ -1085,6 +1210,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_cf.add_argument("article", help="Path to article.md")
     p_cf.add_argument("--sources", required=True, help="Path to sources.json (evidence.json beside it is read too)")
     p_cf.add_argument("--drafts", help="Folder of unit drafts, for per-unit counts")
+
+    p_cw = subparsers.add_parser(
+        "cited-works", parents=[common], help="List the cited works and what a full entry of each still lacks."
+    )
+    p_cw.add_argument("article", help="Path to article.md")
+    p_cw.add_argument("--sources", required=True, help="Path to sources.json (evidence.json beside it is read too)")
+    p_cw.add_argument("--references", help="The author's reference list, one entry per line")
 
     p_cs = subparsers.add_parser(
         "changes-schema", parents=[common], help="Validate a changes.json payload against the canonical schema."

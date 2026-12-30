@@ -438,6 +438,12 @@
           "issue": "Hebrew inline-parenthetical citations omit the year ((מחבר, עמ' N)); coverage of that rule differs by prompt.",
           "notes": "The Gemini MCP server named in earlier notes was removed in 0.14.0. write-synthesize.md recognises Hebrew no-year citations; write-draft.md cites with [^KEY] footnote markers and has no style-specific rule; aw edit only preserves citations. No test asserts the Hebrew no-year form in generated output.",
           "tested": "manual"
+        },
+        {
+          "id": "cited-works",
+          "name": "gate.py cited-works: every work the article cites, the fields a full entry lacks, both-way match with the author's reference list",
+          "status": "ok",
+          "tested": "unit"
         }
       ],
       "tested": "manual",

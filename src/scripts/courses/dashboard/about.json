@@ -406,6 +406,13 @@
           "status": "partial",
           "tested": "manual",
           "subfeatures": []
+        },
+        {
+          "id": "cited-works",
+          "name": "gate.py cited-works: every work the article cites, the fields a full entry lacks, both-way match with the author's reference list",
+          "status": "ok",
+          "tested": "unit",
+          "subfeatures": []
         }
       ]
     },
