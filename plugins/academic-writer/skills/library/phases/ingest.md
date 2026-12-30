@@ -74,7 +74,7 @@ One `# ` header per Trove page.
 
 ## 5. Upload
 
-Text enters Trove only through the trove:book-writer agent. Exceptions: an exact copy of the source starts with `TROVE_WRITER=source-copy`; a course book's pages start with `TROVE_WRITER=course-pages`, and in a job run (courses-daily, no book-writer there) so does page 1 of a course source's own book. A new book needs the author's yes, except the own book of a long course source in a job run. Keep page 1 a bare `# ` heading in the file; after the import give the guide to the book-writer (book, page 1, exact text; in that job run use `TROVE_WRITER=course-pages trove items put <BOOK_ID>:1` yourself) and read it back. Do this before the table-of-contents step below, because `put` resets the table of contents.
+Text enters Trove only through the trove:book-writer agent. Exceptions: an exact copy of the source starts with `TROVE_WRITER=source-copy`; a course book's pages start with `TROVE_WRITER=course-pages`, and in a job run (courses-daily, no book-writer there) so does page 1 of a course source's own book. A new book needs the author's yes, except the own book of a long course source in a job run. Keep page 1 a bare `# ` heading in the file; after the import give the guide to the book-writer (book, page 1, exact text; in that job run use `TROVE_WRITER=course-pages trove items put <BOOK_ID>:1 --file <path> --no-session` yourself) and read it back. Do this before the table-of-contents step below, because `put` resets the table of contents.
 
 ```bash
 TROVE_WRITER=source-copy trove items import /tmp/article-ingest.md --title "<title>" --no-session
