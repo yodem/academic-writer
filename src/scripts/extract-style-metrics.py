@@ -15,8 +15,6 @@ Usage (matches the calling convention used by src/skills/init/SKILL.md):
     python3 extract-style-metrics.py \\
       --input past-articles/ \\
       --aggregate \\
-      --baseline .ctx/hebrew-linguistic-reference.md \\
-      --contrastive \\
       --json \\
       --output /tmp/style-metrics.json
 
@@ -31,7 +29,6 @@ Output JSON shape:
         "vocabulary": {"typeTokenRatio": ..., "avgWordLength": ...}
       },
       "frequentTerms": [{"term": ..., "count": ..., "frequency": ...}, ...],
-      "contrastive": {...},   // only present with --contrastive + --baseline
       "meta": {"filesProcessed": [...], "totalWords": ..., "totalSentences": ...,
                "warnings": [...]}
     }
@@ -39,6 +36,10 @@ Output JSON shape:
 --aggregate merges every file in --input into one corpus before computing
 metrics (the mode used by the init skill's style-fingerprint step). Without
 --aggregate, metrics are computed per file and returned under "files".
+
+--contrastive is switched off: it compared the author with a "norm for Hebrew"
+that nobody measured (see CONTRASTIVE_OFF_REASON). The flag and --baseline are
+still accepted, so an old command keeps working, but they only add a warning.
 
 No third-party dependencies — Python 3 standard library only.
 """
@@ -53,7 +54,6 @@ from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
-from style_contrastive import compute_contrastive, extract_baseline_json  # noqa: E402
 from style_frequent_terms import (  # noqa: E402
     compute_frequent_terms,
     find_structural_furniture_terms,
@@ -64,6 +64,12 @@ from style_metrics_core import (  # noqa: E402
     tokenize_words,
 )
 from style_text_extraction import read_corpus  # noqa: E402
+
+CONTRASTIVE_OFF_REASON = (
+    "--contrastive is switched off: the baseline figures in the Hebrew Linguistic "
+    "Reference are illustrative examples copied from a demo, not measured on a "
+    "corpus, so no comparison with a Hebrew norm was made."
+)
 
 DEFAULT_TOP_FREQUENT_TERMS = 30
 DEFAULT_MIN_TERM_LENGTH = 2
@@ -99,12 +105,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--baseline",
         default=None,
-        help="Path to the cached Hebrew Linguistic Reference markdown (for --contrastive).",
+        help="Ignored; accepted so that old commands keep working (see --contrastive).",
     )
     parser.add_argument(
         "--contrastive",
         action="store_true",
-        help="Emit a 'contrastive' section comparing metrics against --baseline.",
+        help="Switched off: only adds a warning, because the baseline was never measured.",
     )
     parser.add_argument(
         "--json",
@@ -146,6 +152,8 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     input_path = Path(args.input)
     texts, warnings = read_corpus(input_path)
+    if args.contrastive or args.baseline:
+        warnings = [*warnings, CONTRASTIVE_OFF_REASON]
 
     if not texts:
         result = {
@@ -214,35 +222,6 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "warnings": warnings,
             },
         }
-
-    if args.contrastive:
-        if not args.baseline:
-            result.setdefault("meta", {}).setdefault("warnings", []).append(
-                "--contrastive requested without --baseline; skipping contrastive section."
-            )
-        else:
-            baseline_path = Path(args.baseline)
-            try:
-                baseline_markdown = baseline_path.read_text(encoding="utf-8")
-                baseline_metrics, baseline_warnings = extract_baseline_json(
-                    baseline_markdown
-                )
-                result.setdefault("meta", {}).setdefault("warnings", []).extend(
-                    baseline_warnings
-                )
-            except OSError as exc:
-                baseline_metrics = None
-                result.setdefault("meta", {}).setdefault("warnings", []).append(
-                    f"Failed to read baseline file {baseline_path}: {exc}"
-                )
-            if baseline_metrics is None:
-                result.setdefault("meta", {}).setdefault("warnings", []).append(
-                    "No baseline JSON code block found in --baseline markdown; skipping contrastive section."
-                )
-            elif args.aggregate:
-                result["contrastive"] = compute_contrastive(
-                    result["computationalMetrics"], baseline_metrics
-                )
 
     _emit(result, args.output)
     return 0

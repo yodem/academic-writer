@@ -44,13 +44,6 @@
           "tested": "unit"
         },
         {
-          "id": "hebrew-baseline-fetch",
-          "name": "Fetch Hebrew linguistic baseline from Trove",
-          "status": "ok",
-          "issue": "Now looked up by exact title (\"Hebrew Linguistic Reference\") via `trove items list --json | jq`, with a loud warning + manual-search instruction if the lookup fails or is ambiguous, and the old hardcoded id kept only as a documented, never-silent last-resort fallback",
-          "tested": "manual"
-        },
-        {
           "id": "source-indexing",
           "name": "Index + enrich Trove library",
           "status": "ok",

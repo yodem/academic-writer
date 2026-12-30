@@ -162,7 +162,9 @@ class HtmlEntityTest(unittest.TestCase):
 
 
 class BaselineSelectionTest(unittest.TestCase):
-    """Bug 2 — the shipped Hebrew baseline has a Hebrew heading."""
+    """Bug 2 — the shipped Hebrew baseline has a Hebrew heading.
+
+    The figures below are illustrative, not a measured norm for Hebrew."""
 
     HEBREW_DOC = """# מדריך לשוני עברי
 
@@ -199,6 +201,62 @@ class BaselineSelectionTest(unittest.TestCase):
         payload, warnings = extract_baseline_json("# כותרת\n\nאין כאן JSON.\n")
         self.assertIsNone(payload)
         self.assertEqual(warnings, [])
+
+
+class ContrastiveSwitchedOffTest(unittest.TestCase):
+    """The baseline figures are examples from a demo, never measured, so the
+    flag must give no comparison and must say why."""
+
+    def _extract(self, *flags, corpus=True, aggregate=True):
+        import json
+        import subprocess
+        import tempfile
+
+        script = os.path.join(ROOT_DIR, "src", "scripts", "extract-style-metrics.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            past = os.path.join(tmp, "past")
+            os.mkdir(past)
+            if corpus:
+                with open(os.path.join(past, "a.md"), "w", encoding="utf-8") as f:
+                    f.write("הטענה שלי היא כי הנושא מורכב. לכן יש לבחון את הראיות.\n")
+            baseline = os.path.join(tmp, "baseline.md")
+            with open(baseline, "w", encoding="utf-8") as f:
+                f.write(BaselineSelectionTest.HEBREW_DOC)
+            command = [sys.executable, script, "--input", past, "--json"]
+            command += ["--aggregate"] if aggregate else []
+            command += [baseline if flag == "BASELINE" else flag for flag in flags]
+            proc = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_old_command_gives_no_comparison_and_says_why(self):
+        plain = self._extract()
+        for flags in (("--baseline", "BASELINE", "--contrastive"), ("--contrastive",)):
+            for corpus in (True, False):
+                for aggregate in (True, False):
+                    with self.subTest(flags=flags, corpus=corpus, aggregate=aggregate):
+                        data = self._extract(*flags, corpus=corpus, aggregate=aggregate)
+                        self.assertNotIn("contrastive", data)
+                        reasons = [w for w in data["meta"]["warnings"] if "switched off" in w]
+                        self.assertEqual(len(reasons), 1)
+                        self.assertIn("illustrative", reasons[0])
+        self.assertEqual(
+            self._extract("--contrastive")["computationalMetrics"],
+            plain["computationalMetrics"],
+        )
+
+    def test_no_warning_without_the_flag(self):
+        self.assertEqual(self._extract()["meta"]["warnings"], [])
+
+    def test_instructions_do_not_ask_for_the_comparison(self):
+        skills = os.path.join(ROOT_DIR, "src", "skills")
+        for folder, _, names in os.walk(skills):
+            for name in names:
+                if name.endswith(".md"):
+                    with open(os.path.join(folder, name), encoding="utf-8") as f:
+                        text = f.read()
+                    self.assertNotIn("--baseline .ctx/", text, name)
+                    self.assertNotIn("BASELINE_ARGS", text, name)
 
 
 class PassiveVoiceTest(unittest.TestCase):

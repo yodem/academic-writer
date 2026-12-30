@@ -5,6 +5,8 @@ All notable changes to the academic-writer plugin are documented here.
 ## [Unreleased]
 ### Added
 - **A switch for the AI rule check.** The empty file `~/.academic-writer/ai-rules-off` turns it off on your computer: drafts are then allowed for every course. Without the file nothing changes.
+### Changed
+- **Your style is no longer compared with a "norm for Hebrew".** The comparison used example numbers that nobody measured. It is switched off, and the old option only says why. Your own style numbers are the same as before.
 
 ## [0.26.0] — 2026-12-24
 ### Added
