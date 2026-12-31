@@ -117,3 +117,82 @@ def test_the_author_can_turn_the_check_off(tmp_path, is_off):
                               capture_output=True, text=True)
         assert (proc.returncode == 0) == (is_off or slug == "c")
         assert ("every action is allowed" in proc.stdout) == is_off
+
+
+def off_line(tmp_path, recorded, *args, slug="c"):
+    (tmp_path / ".academic-writer").mkdir()
+    (tmp_path / ".academic-writer" / "ai-rules-off").touch()
+    (tmp_path / "term.json").write_text(json.dumps({"term": "T"}))
+    (tmp_path / "c.json").write_text(json.dumps({"slug": "c", "ai_rule": recorded}))
+    out = []
+    for extra in ((), ("--json",)):
+        proc = subprocess.run([sys.executable, str(COURSES_DIR / "courses.py"), "ai-rule", slug, "--registry", str(tmp_path), *extra, *args],
+                              capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        out.append(proc.stdout)
+    found = json.loads(out[1])
+    assert found["status"] == "off" and found["allowed"] == list(ai_rule.ACTIONS)      # nothing is refused
+    assert "nothing is refused" in out[0] and "study help only" not in out[0] and out[0].count("\n") == 1
+    return out[0], found
+
+
+def test_switched_off_still_says_the_recorded_rule(tmp_path):
+    line, found = off_line(tmp_path, [rule(["explain", "wording"], note="declaration required")])
+    assert line.index("allowed: explain, wording; not allowed: questions, sources, check, draft") < line.index("turned the AI rule check off")
+    assert "syllabus p. 2, checked 2026-01-05, declaration required" in line
+    assert found["recorded"]["status"] == "verified" and found["recorded"]["allowed"] == ["explain", "wording"]
+
+
+def test_switched_off_names_the_assignment_rule(tmp_path):
+    line, _ = off_line(tmp_path, [rule(["explain", "draft"]), rule(["sources"], scope="t1")], "--task", "t1")
+    assert "allowed: sources; not allowed:" in line
+
+
+@pytest.mark.parametrize("recorded", ["not found", None, [{"scope": "course", "allowed": ["draft"]}]])
+def test_switched_off_says_unknown_when_no_rule_is_recorded(tmp_path, recorded):
+    line, found = off_line(tmp_path, recorded)
+    assert "unknown, no verified rule is recorded" in line and found["recorded"]["status"] == "unknown"
+
+
+def test_switched_off_shows_both_sides_of_a_conflict(tmp_path):
+    line, _ = off_line(tmp_path, [rule(["draft"]), rule([])])
+    assert "contradict each other" in line and "allowed: draft;" in line and "allowed: nothing;" in line
+
+
+def test_switched_off_with_a_course_that_is_not_recorded(tmp_path):
+    line, found = off_line(tmp_path, [rule([])], slug="nope")
+    assert "unknown, this course is not in the course records" in line and found["recorded"] is None
+
+
+def test_switched_off_with_unreadable_records_refuses_nothing(tmp_path):
+    (tmp_path / "broken.json").write_text("{")
+    line, found = off_line(tmp_path, [rule([])])
+    assert "unknown, the course records could not be read" in line and found["unread"] is True
+
+
+def test_an_empty_record_is_a_record_without_a_rule():
+    assert "no verified rule is recorded" in ai_rule.one_line(ai_rule.off(ai_rule.resolve({})))
+
+
+@pytest.mark.parametrize("terms", [(), ("one", "two")])
+def test_switched_off_without_a_chosen_term_still_answers(tmp_path, monkeypatch, terms):
+    """No --registry: the term is looked up, and none, or two without a choice, must not end the command."""
+    for name in ("ACADEMIC_TERM", "ACADEMIC_HOME", "COURSES_TERM_DIR", "CLAUDE_PLUGIN_DATA"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ACADEMIC_COURSES_DIR", str(tmp_path / "terms"))
+    for term in terms:
+        (tmp_path / "terms" / term).mkdir(parents=True)
+        (tmp_path / "terms" / term / "term.json").write_text("{}")
+    (tmp_path / ".academic-writer").mkdir()
+    (tmp_path / ".academic-writer" / "ai-rules-off").touch()
+    proc = subprocess.run([sys.executable, str(COURSES_DIR / "courses.py"), "ai-rule", "c"], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert "the course records could not be read" in proc.stdout and "nothing is refused" in proc.stdout
+
+
+@pytest.mark.parametrize("name", ["phases/term.md", "phases/lesson-notes.md", "references/course-book.md", "references/library-refs.md"])
+def test_the_contents_list_rule_names_every_write(name):
+    for base in (ROOT / "src" / "skills", ROOT / "plugins" / "academic-writer" / "skills"):
+        lines = (base / "courses" / name).read_text(encoding="utf-8").replace("\n", " ").split(". ")
+        assert any(all("%s`" % w in s or "items %s " % w in s for w in ("append", "put", "edit")) or
+                   all("items %s" % w in s for w in ("append", "put", "edit")) for s in lines), (base, name)

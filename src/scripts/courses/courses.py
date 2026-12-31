@@ -1587,8 +1587,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "ai-rule":
             import ai_rule
-            if ai_rule.author_off():
-                print(json.dumps(ai_rule.off(), ensure_ascii=False) if args.json else ai_rule.one_line(ai_rule.off()))
+            if ai_rule.author_off():  # nothing is refused, so this always answers and exits 0
+                try:
+                    courses = (Registry(args.registry) if args.registry else registry_from_args(args)).courses
+                    course = courses.get(args.slug)
+                    found = ai_rule.off(None if course is None else ai_rule.resolve(course, args.task))
+                except (Exception, SystemExit):  # no term chosen, no records, or a record that cannot be read
+                    found = ai_rule.off(unread=True)
+                print(json.dumps(found, ensure_ascii=False) if args.json else ai_rule.one_line(found))
                 return 0
         if args.command in ("chores", "ai-rule") and args.registry:
             registry = Registry(args.registry)

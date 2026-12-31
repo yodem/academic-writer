@@ -18,7 +18,7 @@ Document and preserve these `term.json` fields:
 - `notebook_source_limit`: maximum sources to allow before stopping (default 45).
 - `state.last_voice_memo_scan`: last completed scan boundary, stored as an ISO timestamp.
 
-Each course JSON has `slug`, `code`, `name`, `lecturer`, `slots` (`day`, `start`, `end`, `semester`), `drive_subject_folder`, `drive_folder_id`, `notebook_id`, `book_id`, `lemida_course_id`, `lemida_seen`, and `lessons`. `book_id` identifies the course's Trove book; course books have no manuscript, so they never appear in other sessions' manuscript lists. Lesson records include date, audio SHA-256, NotebookLM source ID, Trove page, and status. Keep unknown schedule details marked for review; do not infer a course, time, or ID.
+Each course JSON has `slug`, `code`, `name`, `lecturer`, `slots` (`day`, `start`, `end`, `semester`), `drive_subject_folder`, `drive_folder_id`, `notebook_id`, `book_id`, `lemida_course_id`, `lemida_seen`, and `lessons`. `book_id` identifies the course's Trove book; course books have no manuscript, so they never appear in other sessions' manuscript lists. Lesson records include date, audio SHA-256, NotebookLM source ID, Trove page, and status. A course that has not started may carry `"status": "planned"` (needed only when it has no slots): the ToC audit then passes over it; remove it when the course begins. Keep unknown schedule details marked for review; do not infer a course, time, or ID.
 
 ## Set up a term from a schedule
 
@@ -52,7 +52,7 @@ Look in the course's own documents (syllabus, forum, guidelines) for a rule on A
 - `allowed` lists only what the source explicitly supports, from `explain`, `questions`, `sources`, `check`, `wording`, `draft`.
 - An entry with no source or check date counts as unknown, and two entries of one scope that disagree count as a conflict. Both give general study help only, with no text for a graded work.
 
-`courses.py ai-rule <slug> [--task <id>]` prints the governing rule in one line. An author who does not want the check creates the empty file `~/.academic-writer/ai-rules-off`; deleting it turns the check on again. Only the author decides that: never create it without their request.
+`courses.py ai-rule <slug> [--task <id>]` prints the governing rule in one line. An author who does not want the check creates the empty file `~/.academic-writer/ai-rules-off`; deleting it turns the check on again. With the file, the line still names the recorded rule of the course, or says that it is unknown, and nothing is refused. Only the author decides that: never create it without their request.
 
 ## LMS and readings
 
@@ -81,7 +81,7 @@ Every source (a Lemida file, an email attachment, a recording) follows one contr
    - **A source and its translation are a pair:** ingest both and cross-link them in their guides.
    - Links that cannot be downloaded (licensed viewers, the library catalogue) and assignments go on the course page as notes.
    Text writes: an exact source text is `TROVE_WRITER=source-copy trove items ...`; a file that also holds your own words (reading guide, index) is `TROVE_WRITER=course-pages trove items ...`.
-4. **Rebuild the course book ToC last** with `enrich`; `append` and `put` flatten the sidebar. Take the version from `trove items history --json`. Then audit it (see "Table of contents rule").
+4. **Rebuild the course book ToC last** with `enrich`; `append`, `put` and `edit` flatten the sidebar, `edit` also when it changes one sentence. Take the version from `trove items history --json`. Then audit it (see "Table of contents rule").
 5. **Close.** `courses.py source-done <slug> <sha8> --trove <book_id>:<page>`, then `courses.py check-source <slug> --sha <sha8>`. It exits 0 only when the file is in Drive, the source is in NotebookLM, and Trove nests the source under `חומרי קריאה`. A course with no sources prints "no sources".
 
 Copyrighted readings stay in the user's own Drive, NotebookLM and Trove.

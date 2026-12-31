@@ -10,6 +10,9 @@ All notable changes to the academic-writer plugin are documented here.
 - **A check of the cited works.** After a new article is written you get the list of the cited works the check could recognise, what a full entry of each still lacks, and, if you give your own reference list, what appears in only one of the two. Citations it cannot tie to one work are listed as unresolved or ambiguous, and some forms may be missed. Nothing is filled in for you.
 ### Fixed
 - The default AI declaration no longer states that your institution's rules were followed.
+- **With the AI rule check switched off, you still hear the rule of the course.** The line used to say only that everything is allowed, also for a course whose recorded rule forbids it. It now names the recorded rule, or says that it is unknown, and still refuses nothing.
+- **The nightly check of contents lists passes over a course that has not started.** A course of the next semester without a book no longer turns the whole check red. A course without a timetable needs `"status": "planned"` in its file.
+- **The rule on contents lists names `trove items edit` too.** A one-sentence edit in a course book also drops the hints and levels of the whole list.
 - The Gemini key notice says that on the free tier Google may use what you send.
 - The architect is pointed at the outline schema where it really is.
 - **The citation floor runs on a new article.** It reads `evidence.json` as well as `sources.json`, so a missing `sources.json` no longer stops it, and it prints the counts of each unit.
