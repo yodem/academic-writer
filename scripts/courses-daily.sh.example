@@ -79,11 +79,11 @@ COVERAGE_LOG=""
 EXTRACT_LOCK="$TERM_DIR/locks/extract.lock"   # flock target; extract.lock.owner names the last holder
 
 WATCH_TOOLS="mcp__claude-in-chrome__*,Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove ms show:*),Bash(nlm source:*),Bash(nlm notebook:*),Bash(rclone:*),Bash(pdftoppm:*),Bash(ls:*),Bash(mkdir:*),Bash(mv:*),Bash(cp:*),Bash(open:*),Bash(screencapture:*),Bash(date:*)"
-LESSON_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove items:*),Bash(trove ms show:*),Bash(trove auth whoami:*),Bash(mkdir:*),Bash(mv:*),Bash(ls:*),Bash(cat:*),Bash(date:*)"
+LESSON_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove items:*),Bash(TROVE_WRITER=course-pages trove items:*),Bash(trove ms show:*),Bash(trove auth whoami:*),Bash(mkdir:*),Bash(mv:*),Bash(ls:*),Bash(cat:*),Bash(date:*)"
 
-EXTRACT_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove items:*),Bash(trove ms show:*),Bash(trove auth whoami:*),Bash(pdftoppm:*),Bash(aw:*),Bash(tesseract:*),Bash($HOME/.academic-writer/bin/book-lock.sh:*),Bash(mkdir:*),Bash(mv:*),Bash(ls:*),Bash(cat:*),Bash(date:*)"
+EXTRACT_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove items:*),Bash(TROVE_WRITER=course-pages trove items:*),Bash(TROVE_WRITER=source-copy trove items:*),Bash(trove ms show:*),Bash(trove auth whoami:*),Bash(pdftoppm:*),Bash(aw:*),Bash(tesseract:*),Bash($HOME/.academic-writer/bin/book-lock.sh:*),Bash(mkdir:*),Bash(mv:*),Bash(ls:*),Bash(cat:*),Bash(date:*)"
 CAL_TOOLS="mcp__claude-in-chrome__*,Read,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(date:*)"
-NOTES_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove items:*),Bash(trove auth whoami:*),Bash($HOME/.academic-writer/bin/book-lock.sh:*),Bash(mkdir:*),Bash(mv:*),Bash(ls:*),Bash(cat:*),Bash(date:*)"
+NOTES_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove items:*),Bash(TROVE_WRITER=course-pages trove items:*),Bash(trove auth whoami:*),Bash($HOME/.academic-writer/bin/book-lock.sh:*),Bash(mkdir:*),Bash(mv:*),Bash(ls:*),Bash(cat:*),Bash(date:*)"
 
 # Tokens (2026-11-04): each claude -p call runs with --output-format json and a --max-budget-usd cap; job-tokens records the
 # usage it reports in ~/.claude/analytics/job-tokens.jsonl and jt_finish prints the text result into the log as before.
