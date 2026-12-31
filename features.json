@@ -156,6 +156,12 @@
           "name": "Frame a research question",
           "status": "ok",
           "tested": "manual"
+        },
+        {
+          "id": "question-test",
+          "name": "ideate tests each question (too broad, assumes its answer, settled by a yes or a lookup) and words a gap as a gap in the author's library",
+          "status": "ok",
+          "tested": "manual"
         }
       ],
       "tested": "manual",
@@ -318,6 +324,12 @@
           "name": "Max rewrite cycles then [NEEDS REVIEW]",
           "status": "ok",
           "tested": "unit"
+        },
+        {
+          "id": "translation-check",
+          "name": "A claim resting on a source in another language is compared item by item: numbers, names, negation, hedges, scope; unmarked translated quotations are tagged",
+          "status": "ok",
+          "tested": "manual"
         }
       ],
       "tested": "unit",
@@ -438,6 +450,18 @@
           "issue": "Hebrew inline-parenthetical citations omit the year ((מחבר, עמ' N)); coverage of that rule differs by prompt.",
           "notes": "The Gemini MCP server named in earlier notes was removed in 0.14.0. write-synthesize.md recognises Hebrew no-year citations; write-draft.md cites with [^KEY] footnote markers and has no style-specific rule; aw edit only preserves citations. No test asserts the Hebrew no-year form in generated output.",
           "tested": "manual"
+        },
+        {
+          "id": "cited-works",
+          "name": "gate.py cited-works: the cited works it can recognise, the fields a full entry lacks, both-way match with the author's reference list",
+          "status": "ok",
+          "tested": "unit"
+        },
+        {
+          "id": "ai-use-facts",
+          "name": "activity.py facts: what the run record proves about the tool's part, for the author's own AI-use declaration",
+          "status": "ok",
+          "tested": "unit"
         }
       ],
       "tested": "manual",
@@ -536,6 +560,12 @@
           "name": "Change integrations",
           "status": "ok",
           "tested": "manual"
+        },
+        {
+          "id": "edit-fact-diff",
+          "name": "aw edit compares numbers, Hebrew-letter years, quotations and citation marks of the old and new text by code; the edit phases audit whenever one changed",
+          "status": "ok",
+          "tested": "unit"
         }
       ],
       "tested": "manual",

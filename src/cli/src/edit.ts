@@ -4,13 +4,14 @@ import { AwError, Budget, budgetFor } from './ledger.ts';
 import { voiceBundle } from './voice.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
+import { factDiff, type FactDiff } from './fact-diff.ts';
 
 export type EditOptions = { textFile: string; instruction: string; language: 'he' | 'en'; runId: string; out?: string; section?: boolean };
 const schema = { type: 'object', required: ['revised_text'], properties: { revised_text: { type: 'string' } } };
-export async function editText(options: EditOptions): Promise<{ revised_text: string }> {
+export async function editText(options: EditOptions): Promise<{ revised_text: string; facts: FactDiff }> {
   return endRunOnError(options.runId, options.section ? 'edit-section' : 'edit', () => editRun(options));
 }
-async function editRun(options: EditOptions): Promise<{ revised_text: string }> {
+async function editRun(options: EditOptions): Promise<{ revised_text: string; facts: FactDiff }> {
   const flow = options.section ? 'edit-section' : 'edit';
   startRunOnce(options.runId, flow);
   emit(options.runId, flow, 'step_start', { step: 'edit' });
@@ -25,5 +26,5 @@ async function editRun(options: EditOptions): Promise<{ revised_text: string }> 
   if (options.out) { writeFileSync(options.out, result.revised_text, 'utf8'); emit(options.runId, flow, 'file_written', { step: 'edit', path: options.out }); }
   emit(options.runId, flow, 'step_end', { step: 'edit' });
   emit(options.runId, flow, 'run_end', { exit: 'OK' });
-  return { revised_text: result.revised_text };
+  return { revised_text: result.revised_text, facts: factDiff(original, result.revised_text) };
 }

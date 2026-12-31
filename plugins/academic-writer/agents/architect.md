@@ -47,7 +47,7 @@ Read both files yourself. Work only from them: do not fetch sources and do not i
 
 ## Output
 
-Write `<project>/.academic-helper/outline.json` directly. Follow `${CLAUDE_PLUGIN_ROOT}/skills/write/references/outline.schema.json` exactly, with no extra properties. `thesisSha256` is the lowercase hexadecimal SHA-256 of the exact UTF-8 bytes of the thesis string. The required structure:
+Write `<project>/.academic-helper/outline.json` directly. Follow `${CLAUDE_PLUGIN_ROOT}/schemas/outline.schema.json` exactly, with no extra properties. `thesisSha256` is the lowercase hexadecimal SHA-256 of the exact UTF-8 bytes of the thesis string. The required structure:
 
 <outline_example>
 ```json

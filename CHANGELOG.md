@@ -3,6 +3,18 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+### Added
+- **An edit now says which facts it changed.** After `edit` or `edit-section` the plugin compares numbers, numbers written in Hebrew letters, quotations, citation marks and the source references it recognises by code, lists every difference, and always runs the citation check when there is one.
+- **Facts for your AI-use declaration.** At the end of a new article you get what the run record shows: the steps, the models and how paragraphs fared in the citation check. You word the declaration.
+- **Claims from sources in another language are checked more closely.** The citation check compares numbers, names, negation, hedges and scope one by one, and tags a translated quotation that is not marked as your translation.
+- **A check of the cited works.** After a new article is written you get the list of the cited works the check could recognise, what a full entry of each still lacks, and, if you give your own reference list, what appears in only one of the two. Citations it cannot tie to one work are listed as unresolved or ambiguous, and some forms may be missed. Nothing is filled in for you.
+### Fixed
+- The default AI declaration no longer states that your institution's rules were followed.
+- The Gemini key notice says that on the free tier Google may use what you send.
+- The architect is pointed at the outline schema where it really is.
+- **The citation floor runs on a new article.** It reads `evidence.json` as well as `sources.json`, so a missing `sources.json` no longer stops it, and it prints the counts of each unit.
+### Changed
+- **`write ideate` tests each research question** (too broad, assumes its answer, settled by a yes or a lookup) and calls a gap what it is: something not found in your library.
 
 ## [0.27.1] — 2026-12-31
 ### Fixed

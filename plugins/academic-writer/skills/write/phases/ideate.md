@@ -68,7 +68,7 @@ The JSON lists `items` with each source's `id`, `title`, `author` and `pageCount
 For each source, check its metadata against the topic:
 - What has been written about this topic in the researcher's sources?
 - What perspectives or arguments are represented?
-- What's missing — which angles are NOT covered?
+- Which angles do you not see in these sources? Titles and authors are all the listing holds, so this is a first impression, not proof.
 
 Present the gap analysis:
 > "Based on your source library:
@@ -77,12 +77,12 @@ Present the gap analysis:
 > - [Source A] addresses [aspect X]
 > - [Source B] discusses [aspect Y]
 >
-> **Gaps I identified:**
-> - No source addresses [aspect Z]
+> **Not found in your library** (judged by titles and authors; this says nothing about what others have written):
+> - I see no source of yours on [aspect Z]
 > - The relationship between [X] and [Y] is unexplored
-> - [Historical period / figure / concept] is mentioned but never analyzed
+> - I see no source of yours that analyses [historical period / figure / concept]
 >
-> These gaps could be fertile ground for a research question."
+> These could lead to a research question. Before claiming that nobody has written about one, search the indexes of your field (for Jewish studies, for example RAMBI) and the bibliographies of the closest works."
 
 If the library is not enabled, ask the researcher which sources they know on the topic and do the gap analysis from their answer. Never invent sources.
 
@@ -113,6 +113,14 @@ If the researcher picks "Other", ask them to describe their method and help fram
 ## Step 5: Research Question Formulation
 
 Based on the topic, gaps, and approach, propose 3 structured research questions in `targetLanguage`:
+
+Test each question before you show it, and reword one that fails:
+
+1. **Too broad**: it cannot be answered in one article from named texts or a named period.
+2. **Assumes its answer**: its wording already takes as given what has to be shown ("why did X reject Y" before it is shown that X did).
+3. **Settled by a yes or a lookup**: one word, one fact or one reference would close it.
+
+Run the same three tests on a question the researcher writes or changes, tell them which one it fails and offer a rewording; the choice stays theirs.
 
 For each question, provide:
 1. **The question** — clear, specific, answerable
@@ -166,7 +174,7 @@ Otherwise, use the `Write` tool to create `.academic-helper/research-brief.md`:
 3. ...
 
 ## Gap This Addresses
-[What's missing in existing scholarship]
+[What was not found in your library, and which indexes were searched beyond it; write "not searched" when none were]
 
 ## Scope
 - Estimated sections: [N]

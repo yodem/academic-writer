@@ -41,11 +41,11 @@ Save the instruction to a temporary file inside the project (never outside it), 
 - Choose one run ID for this edit, e.g. `edit-ashkenazi-creation-20261015-1430` (a short English label, then the date and time). Use only Latin letters, digits and hyphens: transliterate a Hebrew title or use a short English label, because the library refuses any other character in an id. Use the same `<run-id>` for the auditor.
 - For a one-line instruction you may pass `--instruction <text>` instead of `--instruction-file`.
 - Take the language from `.academic-helper/profile.md` (`targetLanguage`); ask the author if it is missing.
-- The command prints `{"revised_text":"..."}` and, with `--out`, writes the output file.
+- The command prints `{"revised_text":"...","facts":{"changed":...,"differences":[...]}}` and, with `--out`, writes the output file. `facts` is a comparison by code of the numbers, Hebrew-letter years, quotations and citation marks of the old and new text. Tell the author every difference it lists. Whether the citation audit runs: **always when `facts.changed` is true**. When it is false, run it only if the meaning of a claim changed (the code does not see a dropped "not" or a number written as a word).
 
 ## 3. Check and apply
 
-**With a Word file** (`"word"` was not null): do not replace or rewrite anything yourself. If the edit touched a factual claim or a citation, audit first (the auditor call described in item 2 of the list below), with `PARAGRAPH_INDEX` counting the paragraphs of `<output-file>` from 0 (footnote definition lines are not paragraphs), and save the auditor's answer exactly as returned to `.academic-helper/runs/<run-id>/audit-edit.json`. Correct FAIL or PARTIAL paragraphs in `<output-file>` and audit again. Then turn the difference into suggestions:
+**With a Word file** (`"word"` was not null): do not replace or rewrite anything yourself. If the rule on `facts` above calls for the citation audit, audit first (the auditor call described in item 2 of the list below), with `PARAGRAPH_INDEX` counting the paragraphs of `<output-file>` from 0 (footnote definition lines are not paragraphs), and save the auditor's answer exactly as returned to `.academic-helper/runs/<run-id>/audit-edit.json`. Correct FAIL or PARTIAL paragraphs in `<output-file>` and audit again. Then turn the difference into suggestions:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/bin/aw" --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" suggest compare \
@@ -57,7 +57,7 @@ Add `--audit .academic-helper/runs/<run-id>/audit-edit.json` when there was an a
 **Without a Word file:**
 
 1. Show the author what changed (a short before/after of each changed passage) before you replace anything in their article.
-2. If the edit touched a factual claim or a citation, send the whole edited unit to the `auditor` agent in one single batched call covering every paragraph, with `runId: <run-id>` (the `--run` value used for `aw edit`) in the prompt. The auditor is the plugin's only hard gate for citations, so it must see edited facts before they are accepted.
+2. If the rule on `facts` above calls for the citation audit, send the whole edited unit to the `auditor` agent in one single batched call covering every paragraph, with `runId: <run-id>` (the `--run` value used for `aw edit`) in the prompt. The auditor is the plugin's only hard gate for citations, so it must see edited facts before they are accepted.
 3. Commit the auditor's `taggedText` for PASS paragraphs only. Correct FAIL or PARTIAL paragraphs and audit them again before accepting them.
 4. Tell the author which passages changed and whether any paragraph still carries a `[NEEDS REVIEW: ...]` tag they should check by hand.
 

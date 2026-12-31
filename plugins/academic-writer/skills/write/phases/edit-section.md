@@ -31,8 +31,8 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/home.py"
 - For a short instruction you may use `--instruction <text>` instead.
 - Take `--lang` from `.academic-helper/profile.md`, or ask the author.
 
-4. Read the returned `revised_text` and the output file. Without a Word file, show the author the before/after before applying it. With one, change nothing yourself: step 7 makes the suggestions.
-5. Keep the section's citations unless the author asked to change them. If a factual claim or citation changed, send every paragraph of the section to the `auditor` agent in one batched call, with `runId: <run-id>` (the `--run` value used for `aw edit`) in the prompt: the auditor is the only gate that checks citations against the real sources.
+4. Read the returned `revised_text`, `facts` and the output file. `facts` is a comparison by code of the numbers, Hebrew-letter years, quotations and citation marks of the old and new text; tell the author every difference it lists. Without a Word file, show the author the before/after before applying it. With one, change nothing yourself: step 7 makes the suggestions.
+5. Keep the section's citations unless the author asked to change them. **Always when `facts.changed` is true**, and also when it is false but the meaning of a claim changed (the code does not see a dropped "not"), send every paragraph of the section to the `auditor` agent in one batched call, with `runId: <run-id>` (the `--run` value used for `aw edit`) in the prompt: the auditor is the only gate that checks citations against the real sources.
 6. Correct and re-audit any FAIL or PARTIAL paragraph. Without a Word file, replace the accepted text only with PASS paragraphs and their `taggedText`.
 7. With a Word file, save the auditor's answer (if there was one) exactly as returned to `.academic-helper/runs/<run-id>/audit-edit.json`, with `PARAGRAPH_INDEX` counting the paragraphs of `<output-file>` from 0 (footnote definition lines are not paragraphs), and run:
 
