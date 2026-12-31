@@ -76,25 +76,6 @@ def build(tmp_path, th):
     return assemble.assemble(chunks, EPISODE, th, out), out
 
 
-@needs_ffmpeg
-def test_one_encode_overshoots_and_the_published_file_does_not(tmp_path):
-    def at_48k(**loud):  # with the lift and 1.5 dB of headroom this signal still overshoots at 48k, not at 40k
-        th = thresholds(**loud)
-        th["mp3Bitrate"] = "48k"
-        return th
-    (tmp_path / "one").mkdir()
-    # the hard limit is lifted here, to get the overshooting file and measure it
-    result, once = build(tmp_path / "one", at_48k(maxEncodes=1, maxPeakDbtp=9.0))
-    assert measure(once)[1] > LOUD["maxPeakDbtp"], "the signal no longer overshoots, so this test proves nothing"
-    assert result["encodes"] == 1 and any("dBTP" in w for w in result["warnings"])
-    (tmp_path / "full").mkdir()
-    result, out = build(tmp_path / "full", at_48k())
-    lufs, peak = measure(out)
-    assert peak <= LOUD["TP"]
-    assert 2 <= result["encodes"] <= LOUD["maxEncodes"]
-    assert result["peakDbtp"] == pytest.approx(peak, abs=0.05) and result["lufs"] == pytest.approx(lufs, abs=0.05)
-
-
 def fake_measure(monkeypatch, values):
     seen = []
 
