@@ -48843,10 +48843,12 @@ function parts(text4, mark) {
 var item = (line) => /^- (.+)$/.exec(line.trim())?.[1]?.trim();
 function readWords(body) {
   const words = { banned: [], capped: [], filler: [] };
-  for (const { title, body: list } of parts(body, "##")) {
-    if (title !== EVERY_KIND && title !== IN_ACADEMIC) continue;
-    for (const line of list.split("\n").map(item)) {
-      if (line === void 0) continue;
+  const lists = new Map(parts(body, "##").map(({ title, body: list }) => [title, list]));
+  for (const title of [EVERY_KIND, IN_ACADEMIC]) {
+    const list = lists.get(title);
+    if (list === void 0) throw fail(`the page "${PREFIX}${WORDS}" of the voice book has no heading "${title}"`);
+    for (const raw of list.split("\n").filter((text4) => text4.trim())) {
+      const line = item(raw) ?? raw;
       const [left = "", better] = line.split(" \u2192 ").map((side) => side.trim());
       const replacement = better || null;
       const never = /^Never: (.+)$/.exec(left);
@@ -48855,12 +48857,14 @@ function readWords(body) {
       if (never) words.banned.push({ word: never[1], replacement });
       else if (atMost) words.capped.push({ word: atMost[3], maxPer: atMost[2], max: Number(atMost[1]), replacement });
       else if (out) words.filler.push(out[1]);
-      else throw fail(`the page "${PREFIX}${WORDS}" of the voice book has a line that cannot be read: "- ${line}"`);
+      else throw fail(`the page "${PREFIX}${WORDS}" of the voice book has a line that cannot be read: "${raw.trim()}"`);
     }
   }
   return words;
 }
 function readPages(text4) {
+  const stray = parts(text4, "#").find(({ title }) => !title.startsWith(PREFIX));
+  if (stray) throw fail(`the voice book has a page that does not start with "${PREFIX}": "${stray.title}"`);
   const pages = new Map(parts(text4, "#").map(({ title, body }) => [title, body.replace(/^> Load this page when:.*\n?/, "").trim()]));
   const page = (title) => pages.get(`${PREFIX}${title}`) ?? "";
   for (const title of [GROUND, ACADEMIC, WORDS, PASSAGES, CORRECTIONS]) if (!page(title)) throw fail(`the voice book has no page "${PREFIX}${title}"`);
@@ -48873,7 +48877,7 @@ function readPages(text4) {
     return { before: side("Before"), after: side("After"), source: title, book: true };
   });
   const pairs = corrections.filter(({ source }) => source.startsWith(`${ACADEMIC} \xB7 `) || source.startsWith("Every kind \xB7 "));
-  return { corrections, files: {
+  return {
     "profile.json": `${JSON.stringify({ schemaVersion: 2, voiceVersion: createHash5("sha256").update(text4.replace(/\s+/g, " ").trim()).digest("hex") }, null, 2)}
 `,
     "exemplars.jsonl": jsonl(parts(page(PASSAGES), "##").map(({ title, body }) => ({ id: title, source: title.split(" \xB7 ")[0], text: body }))),
@@ -48884,7 +48888,7 @@ function readPages(text4) {
 
 ${page(ACADEMIC)}
 `
-  } };
+  };
 }
 var NUMBERED = /# Voice store (\d+)\/(\d+)\s+("[^"\\\n]*(?:\\.[^"\\\n]*)*")/g;
 function joinNumbered(text4) {
@@ -48893,12 +48897,12 @@ function joinNumbered(text4) {
   return found.map((part) => JSON.parse(part[3])).join("");
 }
 function readVoiceBook(pages) {
-  if (pages[0]?.trimStart().startsWith(`# ${PREFIX}`)) return { form: "book", ...readPages(pages.join("\n")) };
+  if (pages[0]?.trimStart().startsWith(`# ${PREFIX}`)) return { form: "book", files: readPages(pages.join("\n")) };
   const start = pages.join("").trim();
-  if (!start) return { form: "json", files: {}, corrections: [] };
+  if (!start) return { form: "json", files: {} };
   try {
     const value = JSON.parse(start.startsWith("# Voice store ") ? joinNumbered(start) : start);
-    if (typeof value === "object" && value !== null && Object.values(value).every((entry) => typeof entry === "string")) return { form: "json", files: value, corrections: [] };
+    if (typeof value === "object" && value !== null && Object.values(value).every((entry) => typeof entry === "string")) return { form: "json", files: value };
   } catch (error) {
     if (error instanceof AwError) throw error;
   }
@@ -49060,9 +49064,9 @@ function readState(dir) {
 function voiceFromBook(dataRoot) {
   return readState(join14(dataRoot ?? dataOverride ?? dataDir(), "voice")).form === "book";
 }
-function unfiled(dir, corrections) {
+function unfiled(dir, bookPairs) {
   const key = (pair) => JSON.stringify([pair.before, pair.after].map((text4) => (text4 ?? "").replace(/\s+/g, " ").trim()));
-  const held = new Set(corrections.map(key));
+  const held = new Set(bookPairs.split("\n").filter(Boolean).map((line) => key(JSON.parse(line))));
   return readJsonl(join14(dir, "pairs.jsonl")).filter((pair) => !pair.book && !held.has(key(pair)));
 }
 function trove(args2) {
@@ -49088,11 +49092,11 @@ function voicePull() {
     const local = readStore(dir);
     const untouched = same(hashStore(local), state.hashes);
     if (untouched && state.itemId === id && state.version === version) return `voice pull: ${title} is already up to date (version ${version})`;
-    const { form, files, corrections } = readVoiceBook(readTroveItem(id, trove));
+    const { form, files } = readVoiceBook(readTroveItem(id, trove));
     if (STORE_FILES.every((name) => !files[name])) throw new AwError("ERROR", "voice.pull", "the Trove voice book is empty; the local copy was kept");
     const localEmpty = STORE_FILES.every((name) => !local[name]);
     if (form === "json" && !localEmpty && !untouched && !same(hashStore(local), hashStore(files))) return `voice pull: the copy on this computer differs from the old store in Trove and was kept \u2014 turn it into a voice book: /academic-writer:setup voice`;
-    const waiting2 = form === "book" ? unfiled(dir, corrections) : [];
+    const waiting2 = form === "book" ? unfiled(dir, files["pairs.jsonl"] ?? "") : [];
     const next = { ...files, "pairs.jsonl": `${files["pairs.jsonl"] ?? ""}${waiting2.map((pair) => `${JSON.stringify(pair)}
 `).join("")}` };
     let kept = "";
@@ -54431,7 +54435,7 @@ async function applyItems(plan2) {
       const wordsInBook = item2.proposal.styleWords !== void 0 && voiceFromBook(dataOverride2 ?? dataDir());
       if (item2.proposal.styleWords !== void 0 && !wordsInBook) writeVoiceStyleWords(item2.proposal.styleWords, dataOverride2 ?? dataDir());
       if (item2.proposal.terms !== void 0) writeFileSync9(join20(projectDir(), ".academic-helper", "terms.json"), JSON.stringify(item2.proposal.terms, null, 2), "utf8");
-      if (wordsInBook) notMade.push({ id: item2.id, reason: 'the style words live on the page "Voice \xB7 Words" of the voice book in Trove; give that change to the trove:book-writer agent. The rest of this item is saved' });
+      if (wordsInBook) notMade.push({ id: item2.id, reason: 'the style words live on the page "Voice \xB7 Words" of the voice book in Trove; give this to the trove:book-writer agent: ' + JSON.stringify(item2.proposal.styleWords) });
       if (wordsInBook && !before && !after && item2.proposal.terms === void 0) deferred.push(item2.id);
       else applied.push(item2.id);
     }

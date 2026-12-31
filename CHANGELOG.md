@@ -22,7 +22,7 @@ All notable changes to the academic-writer plugin are documented here.
 - **The citation floor runs on a new article.** It reads `evidence.json` as well as `sources.json`, so a missing `sources.json` no longer stops it, and it prints the counts of each unit.
 ### Changed
 - **`aw voice push` is gone.** Nothing writes your style into Trove behind your back. An older version of the plugin cannot read the new book: it says so and changes nothing. Update it on every computer.
-- **A course book shows what is open now, not a log.** Its page "Course · Changelog" becomes "Course · מועדים ומטלות": open assignments and exams, the next meeting and the announcements of the last two weeks. A program builds it every night, without a model, and a line leaves when its date has passed. Copy the step `d2` of the example nightly script into your own script.
+- **A course book shows what is open now, not a log.** Its page "Course · Changelog" becomes "Course · מועדים ומטלות": open assignments and exams, the next meeting and the announcements of the last two weeks. A program builds it every night, without a model, and a line leaves when its date has passed. Copy the step `f2` of the example nightly script into your own script.
 - **`write ideate` tests each research question** (too broad, assumes its answer, settled by a yes or a lookup) and calls a gap what it is: something not found in your library.
 
 ## [0.27.1] — 2026-12-31

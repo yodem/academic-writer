@@ -19,6 +19,7 @@ import tempfile
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import toc_rebuild as tr  # noqa: E402
@@ -28,16 +29,19 @@ TITLE = "Course · מועדים ומטלות"
 OLD_TITLE = "Course · Changelog"
 HINT = "מה פתוח עכשיו: מטלות, מבחנים, מפגשים והודעות אחרונות"
 NEWS_DAYS = 14
+ZONE = ZoneInfo("Asia/Jerusalem")
 CLOSED = {"submitted", "done", "closed"}
 DAYS = {"Sun": "יום ראשון", "Mon": "יום שני", "Tue": "יום שלישי", "Wed": "יום רביעי", "Thu": "יום חמישי", "Fri": "יום שישי", "Sat": "שבת"}
 WEEKDAYS = {"Mon": 0, "Tue": 1, "Wed": 2, "Thu": 3, "Fri": 4, "Sat": 5, "Sun": 6}
 
 
 def _when(value: object) -> datetime | None:
+    """A date of the record in the time of the university, without its offset."""
     try:
-        return datetime.fromisoformat(str(value)).replace(tzinfo=None)
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
+    return when.astimezone(ZONE).replace(tzinfo=None) if when.tzinfo else when
 
 
 def _day(when: datetime) -> str:
@@ -66,8 +70,9 @@ def _line(when: datetime | None, title: str, url: str = "") -> str:
 
 
 def open_items(course: dict, chores: list[dict], today: date) -> list[tuple[datetime | None, str, str]]:
-    """Open tasks, exams and dated events that are not over yet, each one once, the nearest first."""
-    out, seen = [], set()
+    """Open tasks, exams and dated events that are not over yet, the nearest first. Every open chore has its line, also two of one name; a
+    task that a chore stands for has none of its own."""
+    out, seen, shown = [], set(), set()
     closed = {str(i) for t in course.get("tasks", []) if t.get("status") in CLOSED for i in t.get("chore_ids", [])}
     for c in chores:
         when = _when(c.get("due_at"))
@@ -77,17 +82,18 @@ def open_items(course: dict, chores: list[dict], today: date) -> list[tuple[date
             continue
         seen.add(str(c.get("id")))
         out.append((when, str(c.get("title", "")), str(c.get("url") or "")))
+        shown.add((when, " ".join(str(c.get("title", "")).split())))
     for t in course.get("tasks", []):
         when = _when(t.get("due_at"))
         if t.get("status") in CLOSED or seen & {str(i) for i in t.get("chore_ids", [])} or when is None or when.date() < today:
             continue
-        out.append((when, str(t.get("title", "")), str(t.get("url") or "")))
-    unique = {(w, " ".join(title.split()), url): (w, title, url) for w, title, url in out}  # two quizzes of one name have two links
-    return sorted(unique.values(), key=lambda row: (row[0] is None, row[0] or datetime.max, row[1]))
+        if (when, " ".join(str(t.get("title", "")).split())) not in shown:  # the same thing without a link between the two records
+            out.append((when, str(t.get("title", "")), str(t.get("url") or "")))
+    return sorted(out, key=lambda row: (row[0] is None, row[0] or datetime.max, row[1]))
 
 
-def next_meeting(course: dict, term: dict, today: date) -> str | None:
-    """The next date of a weekly slot inside its semester."""
+def next_meeting(course: dict, term: dict, now: datetime) -> str | None:
+    """The next date of a weekly slot inside its semester; a meeting that ended today is over."""
     semesters, best = term.get("semesters") or {}, None
     for slot in course.get("slots") or []:
         day = WEEKDAYS.get(str(slot.get("day")))
@@ -98,8 +104,10 @@ def next_meeting(course: dict, term: dict, today: date) -> str | None:
                 start, end = (date.fromisoformat(semesters[name][k]) for k in ("start", "end"))
             except (KeyError, TypeError, ValueError):
                 continue
-            first = max(today, start)
+            first = max(now.date(), start)
             first += timedelta(days=(day - first.weekday()) % 7)
+            if first == now.date() and str(slot.get("end") or "24:00") <= f"{now:%H:%M}":
+                first += timedelta(days=7)
             if first <= end and (best is None or first < best[0]):
                 best = (first, slot)
     if best is None:
@@ -120,31 +128,34 @@ def recent_notes(files: list[Path], today: date) -> list[dict]:
             raise RuntimeError(f"the notes file {f.name} cannot be read ({type(exc).__name__}): repair it or take it away") from exc
         for n in notes:
             when = _when(n.get("date")) if isinstance(n, dict) else None
-            if when is None or n.get("kind") == "assignment" or when.date() < today - timedelta(days=NEWS_DAYS):
+            if when is None:
+                raise RuntimeError(f"the notes file {f.name} has a note without a date: repair it or take it away")
+            if n.get("kind") == "assignment" or when.date() < today - timedelta(days=NEWS_DAYS):
                 continue
-            rows[(n.get("date"), n.get("kind"), n.get("title"))] = n
+            rows[tuple(str(n.get(k)) for k in ("date", "kind", "title", "text", "url"))] = n
     return sorted(rows.values(), key=lambda n: (str(n["date"]), str(n.get("title"))), reverse=True)
 
 
-def freshness(reg: Path, today: date, read_now: bool = False) -> str | None:
+def freshness(reg: Path, today: date) -> str | None:
     """A warning when no night of the last two read the dates to the end; the day it did, so an unchanged state changes no text."""
     try:
         read_at = _when(json.loads((reg / "nightly-status.json").read_text(encoding="utf-8")).get("read_at"))
     except (OSError, ValueError, AttributeError):
         read_at = None
-    if read_now or (read_at and read_at.date() >= today - timedelta(days=1)):
+    if read_at and read_at.date() >= today - timedelta(days=1):
         return None
     since = f"{read_at.day}.{read_at.month}.{read_at.year}" if read_at else "לא ידוע"
     return f"**ייתכן שחסר כאן משהו.** המועדים באתר הקורס נקראו עד הסוף לאחרונה: {since}."
 
 
-def render(course: dict, chores: list[dict], notes: list[dict], term: dict, today: date, warning: str | None = None) -> str:
+def render(course: dict, chores: list[dict], notes: list[dict], term: dict, now: datetime, warning: str | None = None) -> str:
+    today = now.date()
     out = [f"# {TITLE}", "",
            "> Load this page when: you need what is open now in this course: assignments, exams, the next meeting or recent announcements.", "",
            "הדף נבנה מחדש כל לילה מרשומת הקורס, ולכן אין לכתוב בו. שורה יורדת כשהמועד שלה עבר.", "", *([warning, ""] if warning else [])]
     items = open_items(course, chores, today)
     out += ["## מטלות, מבחנים ומועדים", "", *([_line(*i) for i in items] or ["אין כרגע מועד פתוח."]), ""]
-    meeting = next_meeting(course, term, today)
+    meeting = next_meeting(course, term, now)
     if meeting:
         out += ["## המפגש הבא", "", f"{meeting}. ייתכנו שינויים: ראו את ההודעות.", ""]
     if course.get("standing"):
@@ -215,7 +226,7 @@ def good_toc(toc: list[dict], page: int, count: int, saved: Path) -> list[dict]:
     """The contents list to keep. After a run that stopped between the write and the repair, Trove shows bare headings, and the good
     list is the one saved before that write."""
     title = next(str(e["title"]) for e in toc if e["page"] == page and str(e["title"]).startswith((TITLE, OLD_TITLE)))
-    if title == f"{TITLE} - {HINT}" or title.startswith(OLD_TITLE):
+    if " - " in title:  # an entry with its hint: the list was made by hand or by a tool, not from the headings
         return toc
     old = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {}
     if old.get("pages") != count:
@@ -269,10 +280,10 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--all", action="store_true")
     which.add_argument("--course")
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--read-now", action="store_true", help="this run read the course site to the end, so the dates are fresh")
-    ap.add_argument("--date", type=date.fromisoformat, default=None, help="build the page for this day")
+    ap.add_argument("--date", type=date.fromisoformat, default=None, help="build the page as at the start of this day")
     args = ap.parse_args(argv)
-    today, reg = args.date or date.today(), registry_dir()
+    now = datetime.combine(args.date, time(0, 0)) if args.date else datetime.now(ZONE).replace(tzinfo=None)
+    today, reg = now.date(), registry_dir()
     term = load_term(reg)
     courses = [c for c in load_registry()
                if c.get("book_id") and (args.all or c["slug"] == args.course) and not not_started(c, term, today)]
@@ -284,13 +295,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{chores_file} is missing: no page was written", file=sys.stderr)
         return 1
     chores = json.loads(chores_file.read_text(encoding="utf-8"))
-    warning = freshness(reg, today, args.read_now)
+    warning = freshness(reg, today)
     failed = 0
     for c in courses:
         notes = reg / "queue" / "trove-notes"
         waiting = sorted(notes.glob(f"{c['slug']}-20*.json"))
         try:
-            text = render(c, chores, recent_notes(sorted((notes / "done").glob(f"{c['slug']}-20*.json")) + waiting, today), term, today, warning)
+            text = render(c, chores, recent_notes(sorted((notes / "done").glob(f"{c['slug']}-20*.json")) + waiting, today), term, now, warning)
             print(f"{c['slug']}: {update(c, text, reg, waiting)}" if args.apply else f"===== {c['slug']}\n{text}")
         except Exception as exc:  # noqa: BLE001  one course never stops the others
             print(f"{c['slug']}: ERROR {exc}", file=sys.stderr)
