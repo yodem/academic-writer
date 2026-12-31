@@ -106,6 +106,9 @@ test('a new kind of writing or a page in another order changes nothing here', ()
 
 test('a line of words that cannot be read is an error that names the line, and so is a missing ground', () => {
   assert.throws(() => readVoiceBook(BOOK.replace('- Leave out: כמובן', '- כמובן, please')), /"Voice · Words".*"- כמובן, please"; the local copy was kept/);
+  assert.throws(() => readVoiceBook(BOOK.replace('- Leave out: כמובן', '-Leave out: כמובן')), /"-Leave out: כמובן"/);
+  assert.throws(() => readVoiceBook(BOOK.replace('## In academic prose', '## In acadmic prose')), /no heading "In academic prose"/);
+  assert.throws(() => readVoiceBook(BOOK.replace('- Open with', '# Examples\n\n- Open with')), /does not start with "Voice · ": "Examples"/);
   assert.throws(() => readVoiceBook(BOOK.replace('# Voice · Shared ground', '# Voice · The ground')), /no page "Voice · Shared ground"/);
   for (const title of ['Academic prose', 'Words', 'Passages: academic prose', 'Corrections']) assert.throws(() => readVoiceBook(BOOK.replace(`# Voice · ${title}\n`, `# Voice · Old ${title}\n`)), new RegExp(`no page "Voice · ${title}"`));
   assert.throws(() => readVoiceBook(BOOK.replace('- After: חשוב לבחון', '- Afterwards: חשוב לבחון')), /"Academic prose · shorter".*no line "- After: "/);
@@ -116,8 +119,8 @@ test('the older forms are read: one JSON page, and numbered pages of JSON', () =
   const old = { 'profile.json': '{"schemaVersion":1}', 'rules.md': 'one "rule"\n' };
   const json = JSON.stringify(old);
   const numbered = (parts: string[]): string => parts.map((part, i) => `# Voice store ${i + 1}/${parts.length}\n\n${JSON.stringify(part)}\n`).join('\n');
-  assert.deepEqual(readVoiceBook(json), { form: 'json', files: old, corrections: [] });
-  assert.deepEqual(readVoiceBook(numbered([json.slice(0, 20), json.slice(20)])), { form: 'json', files: old, corrections: [] });
+  assert.deepEqual(readVoiceBook(json), { form: 'json', files: old });
+  assert.deepEqual(readVoiceBook(numbered([json.slice(0, 20), json.slice(20)])), { form: 'json', files: old });
   assert.throws(() => readVoiceBook(numbered([json]).replace('1/1', '1/2')), /missing a page/);
   assert.deepEqual(readPages([json.slice(0, 31), json.slice(31)]).files, old); // cut inside a string
 });
@@ -181,7 +184,9 @@ test('a correction from this computer stays in use until the book holds it', (t)
   assert.match(voicePull(), /1 correction\(s\) from this computer are not in the voice book yet/);
   assert.equal(rows(w.file('pairs.jsonl')).length, 2);
   assert.match(voiceUnfiled(), /- Before: ניתן לומר כי הוא צודק\n- After: הוא צודק/);
-  w.set({ version: 3, body: `${BOOK}\n## Academic prose · plain\n\n- Before: ניתן לומר כי הוא צודק\n- After: הוא צודק\n` });
+  w.set({ version: 3, body: `${BOOK}\n## Hebrew posts · plain\n\n- Before: ניתן לומר כי הוא צודק\n- After: הוא צודק\n` });
+  assert.match(voicePull(), /1 correction/); // filed for posts only: it still has to shape academic drafts from here
+  w.set({ version: 4, body: `${BOOK}\n## Academic prose · plain\n\n- Before: ניתן לומר כי הוא צודק\n- After: הוא צודק\n` });
   assert.doesNotMatch(voicePull(), /not in the voice book/);
   assert.equal(rows(w.file('pairs.jsonl')).length, 2);
   assert.equal(voiceUnfiled(), '');

@@ -100,7 +100,7 @@ async function applyItems(plan: RevisePlan): Promise<Applied> {
       const wordsInBook = item.proposal.styleWords !== undefined && voiceFromBook(dataOverride ?? dataDir());
       if (item.proposal.styleWords !== undefined && !wordsInBook) writeVoiceStyleWords(item.proposal.styleWords, dataOverride ?? dataDir());
       if (item.proposal.terms !== undefined) writeFileSync(join(projectDir(), '.academic-helper', 'terms.json'), JSON.stringify(item.proposal.terms, null, 2), 'utf8');
-      if (wordsInBook) notMade.push({ id: item.id, reason: 'the style words live on the page "Voice · Words" of the voice book in Trove; give that change to the trove:book-writer agent. The rest of this item is saved' });
+      if (wordsInBook) notMade.push({ id: item.id, reason: 'the style words live on the page "Voice · Words" of the voice book in Trove; give this to the trove:book-writer agent: ' + JSON.stringify(item.proposal.styleWords) });
       if (wordsInBook && !before && !after && item.proposal.terms === undefined) deferred.push(item.id); else applied.push(item.id);
     }
   }

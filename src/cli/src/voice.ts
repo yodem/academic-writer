@@ -7,7 +7,7 @@ import { allowedEnv } from './library/backends.ts';
 import { callGemini } from './gemini.ts';
 import { AwError, Budget } from './ledger.ts';
 import { troveRead } from './library/trove-read.ts';
-import { STORE_FILES, TAKEN_OUT, draftVoiceBook, readVoiceBook, type Correction, type Form, type Store } from './voice-book.ts';
+import { STORE_FILES, TAKEN_OUT, draftVoiceBook, readVoiceBook, type Form, type Store } from './voice-book.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
 let dataOverride: string | undefined;
@@ -116,9 +116,9 @@ function readState(dir: string): SyncState {
 export function voiceFromBook(dataRoot?: string): boolean { return readState(join(dataRoot ?? dataOverride ?? configuredDataDir(), 'voice')).form === 'book'; }
 type LocalPair = Pair & { book?: boolean };
 /** Corrections saved on this computer that the voice book does not hold yet: they stay in use until the book-writer files them. */
-function unfiled(dir: string, corrections: Correction[]): LocalPair[] {
-  const key = (pair: Correction): string => JSON.stringify([pair.before, pair.after].map(text => (text ?? '').replace(/\s+/g, ' ').trim()));
-  const held = new Set(corrections.map(key));
+function unfiled(dir: string, bookPairs: string): LocalPair[] {
+  const key = (pair: Pair): string => JSON.stringify([pair.before, pair.after].map(text => (text ?? '').replace(/\s+/g, ' ').trim()));
+  const held = new Set(bookPairs.split('\n').filter(Boolean).map(line => key(JSON.parse(line) as Pair)));
   return readJsonl<LocalPair>(join(dir, 'pairs.jsonl')).filter(pair => !pair.book && !held.has(key(pair)));
 }
 function trove(args: string[]): string { return execFileSync('trove', args, { encoding: 'utf8', env: allowedEnv(process.env, 'trove') }); }
@@ -144,12 +144,12 @@ export function voicePull(): string {
     if (typeof version !== 'number') throw new AwError('ERROR', 'voice.pull', 'Trove gave no version number for the voice book; the local copy was kept');
     const state = readState(dir); const local = readStore(dir); const untouched = same(hashStore(local), state.hashes);
     if (untouched && state.itemId === id && state.version === version) return `voice pull: ${title} is already up to date (version ${version})`;
-    const { form, files, corrections } = readVoiceBook(readTroveItem(id, trove));
+    const { form, files } = readVoiceBook(readTroveItem(id, trove));
     if (STORE_FILES.every(name => !files[name])) throw new AwError('ERROR', 'voice.pull', 'the Trove voice book is empty; the local copy was kept');
     const localEmpty = STORE_FILES.every(name => !local[name]);
     // A store in the old JSON form was written from a computer, so a computer may hold a newer one.
     if (form === 'json' && !localEmpty && !untouched && !same(hashStore(local), hashStore(files))) return `voice pull: the copy on this computer differs from the old store in Trove and was kept — turn it into a voice book: /academic-writer:setup voice`;
-    const waiting = form === 'book' ? unfiled(dir, corrections) : [];
+    const waiting = form === 'book' ? unfiled(dir, files['pairs.jsonl'] ?? '') : [];
     const next: Store = { ...files, 'pairs.jsonl': `${files['pairs.jsonl'] ?? ''}${waiting.map(pair => `${JSON.stringify(pair)}\n`).join('')}` };
     let kept = '';
     if (!localEmpty && !untouched && !same(hashStore(local), hashStore(next))) {

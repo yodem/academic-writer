@@ -8,7 +8,6 @@ import { AwError } from './ledger.ts';
  */
 export type Store = Record<string, string>;
 export type Form = 'book' | 'json';
-export type Correction = { before: string; after: string };
 /** What stands after "After:" when the author deleted the text. */
 export const TAKEN_OUT = '(taken out)';
 export const STORE_FILES = ['profile.json', 'exemplars.jsonl', 'pairs.jsonl', 'style-words.json', 'rules.md'];
@@ -36,23 +35,27 @@ const item = (line: string): string | undefined => /^- (.+)$/.exec(line.trim())?
 
 function readWords(body: string): { banned: unknown[]; capped: unknown[]; filler: string[] } {
   const words = { banned: [] as unknown[], capped: [] as unknown[], filler: [] as string[] };
-  for (const { title, body: list } of parts(body, '##')) {
-    if (title !== EVERY_KIND && title !== IN_ACADEMIC) continue;
-    for (const line of list.split('\n').map(item)) {
-      if (line === undefined) continue;
+  const lists = new Map(parts(body, '##').map(({ title, body: list }) => [title, list]));
+  for (const title of [EVERY_KIND, IN_ACADEMIC]) {
+    const list = lists.get(title);
+    if (list === undefined) throw fail(`the page "${PREFIX}${WORDS}" of the voice book has no heading "${title}"`);
+    for (const raw of list.split('\n').filter((text) => text.trim())) {
+      const line = item(raw) ?? raw;
       const [left = '', better] = line.split(' → ').map((side) => side.trim());
       const replacement = better || null;
       const never = /^Never: (.+)$/.exec(left); const atMost = /^At most (\d+) in a (paragraph|chapter): (.+)$/.exec(left); const out = /^Leave out: (.+)$/.exec(left);
       if (never) words.banned.push({ word: never[1], replacement });
       else if (atMost) words.capped.push({ word: atMost[3], maxPer: atMost[2], max: Number(atMost[1]), replacement });
       else if (out) words.filler.push(out[1] as string);
-      else throw fail(`the page "${PREFIX}${WORDS}" of the voice book has a line that cannot be read: "- ${line}"`);
+      else throw fail(`the page "${PREFIX}${WORDS}" of the voice book has a line that cannot be read: "${raw.trim()}"`);
     }
   }
   return words;
 }
 
-function readPages(text: string): { files: Store; corrections: Correction[] } {
+function readPages(text: string): Store {
+  const stray = parts(text, '#').find(({ title }) => !title.startsWith(PREFIX));
+  if (stray) throw fail(`the voice book has a page that does not start with "${PREFIX}": "${stray.title}"`);
   const pages = new Map(parts(text, '#').map(({ title, body }) => [title, body.replace(/^> Load this page when:.*\n?/, '').trim()]));
   const page = (title: string): string => pages.get(`${PREFIX}${title}`) ?? '';
   for (const title of [GROUND, ACADEMIC, WORDS, PASSAGES, CORRECTIONS]) if (!page(title)) throw fail(`the voice book has no page "${PREFIX}${title}"`);
@@ -65,13 +68,13 @@ function readPages(text: string): { files: Store; corrections: Correction[] } {
     return { before: side('Before'), after: side('After'), source: title, book: true };
   });
   const pairs = corrections.filter(({ source }) => source.startsWith(`${ACADEMIC} · `) || source.startsWith('Every kind · '));
-  return { corrections, files: {
+  return {
     'profile.json': `${JSON.stringify({ schemaVersion: 2, voiceVersion: createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex') }, null, 2)}\n`,
     'exemplars.jsonl': jsonl(parts(page(PASSAGES), '##').map(({ title, body }) => ({ id: title, source: title.split(' · ')[0], text: body }))),
     'pairs.jsonl': jsonl(pairs),
     'style-words.json': `${JSON.stringify(readWords(page(WORDS)), null, 2)}\n`,
     'rules.md': `${page(GROUND)}\n\n${page(ACADEMIC)}\n`,
-  } };
+  };
 }
 
 /** The form of 0.27.1 to 0.27.x: numbered pages, each one JSON string, a slice of the store. */
@@ -82,14 +85,14 @@ function joinNumbered(text: string): string {
   return found.map((part) => JSON.parse(part[3] as string) as string).join('');
 }
 /** Reads the pages of the voice book, or of the JSON store that `aw voice push` wrote before 0.28. */
-export function readVoiceBook(pages: string[]): { form: Form; files: Store; corrections: Correction[] } {
-  if (pages[0]?.trimStart().startsWith(`# ${PREFIX}`)) return { form: 'book', ...readPages(pages.join('\n')) };
+export function readVoiceBook(pages: string[]): { form: Form; files: Store } {
+  if (pages[0]?.trimStart().startsWith(`# ${PREFIX}`)) return { form: 'book', files: readPages(pages.join('\n')) };
   // The JSON of an old store may be cut anywhere, also inside a word, so nothing is put between its pages.
   const start = pages.join('').trim();
-  if (!start) return { form: 'json', files: {}, corrections: [] };
+  if (!start) return { form: 'json', files: {} };
   try {
     const value = JSON.parse(start.startsWith('# Voice store ') ? joinNumbered(start) : start) as unknown;
-    if (typeof value === 'object' && value !== null && Object.values(value).every((entry) => typeof entry === 'string')) return { form: 'json', files: value as Store, corrections: [] };
+    if (typeof value === 'object' && value !== null && Object.values(value).every((entry) => typeof entry === 'string')) return { form: 'json', files: value as Store };
   } catch (error) { if (error instanceof AwError) throw error; }
   throw fail('the Trove voice book is in a form that this version cannot read');
 }
