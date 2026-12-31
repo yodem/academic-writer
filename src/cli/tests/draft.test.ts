@@ -377,6 +377,19 @@ test('quote gate: a nested quotation whose inner marks touch punctuation fails c
   assert.deepEqual(r.failures.map((f) => [f.unit, f.gate]), [['U1', 'quote-not-in-evidence']]);
 });
 
+test('footnote_words: footnote definition lines and their continuation lines do not count toward the word limit', async () => {
+  const root = freshProject('aw-draft-footnote-words-');
+  mkdirSync(join(root, 'proj', '.academic-helper'), { recursive: true });
+  writeFileSync(join(root, 'proj', '.academic-helper', 'sources.json'), JSON.stringify([{ sourceId: 'p1' }]));
+  const prose = `${Array.from({ length: 150 }, () => 'מילה').join(' ')}.[^p1]`;
+  const notes = `[^p1]: ${Array.from({ length: 200 }, () => 'הערה').join(' ')}\n    ${Array.from({ length: 100 }, () => 'המשך').join(' ')}`;
+  // Windows line ends and a blank line inside a definition: its second paragraph is still part of the note
+  __stubs({ gen: async () => `${prose}\n\n${notes.replace('\n', '\n\n')}`.replace(/\n/gu, '\r\n'), evidenceQuotes: [], voice: noVoice });
+  const outline = { units: [{ id: 'U1', dependsOn: [], paragraphs: [{}] }] };
+  const r = await draftAll(outline, { runId: 'footnote-words' });
+  assert.deepEqual(r.failures, []);
+});
+
 test('a banned word matches as a whole word, with prefixes, and never inside another word', async () => {
   const { hasWord } = await import('../src/draft.ts');
   for (const text of ['היתר', 'ההיתר הזה', 'ומהיתר.', 'זהו "היתר" גמור', 'לפי היתר, כך']) assert.ok(hasWord(text, 'היתר'), text);

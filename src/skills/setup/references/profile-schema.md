@@ -178,7 +178,7 @@ Older records may hold `pageMap` as free text (for example a sentence about the 
 
 ## 25-Dimension Style Analysis Rubric
 
-Run via voice-miner agent. Dimensions span 8 categories (A–I):
+Used by the qualitative analysis in `style-analysis.md`. Dimensions span 8 categories (A–I):
 
 ### A. Sentence-Level
 1. Average sentence length (mean + range in words)

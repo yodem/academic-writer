@@ -18,8 +18,8 @@ Invoke as `/academic-writer:setup init --quick` for a fast onboarding path. Quic
 - **Runs**: Phase 0 (Preflight), Phase 1 (Integration Detection), Phase 2 (Researcher Profile,
   including the `author_key` step), Phase 3.5 (Gemini Onboarding).
 - **Downgrades**: Style Analysis (Phase 2 Step 4) becomes narrative-only — no computational
-  extraction, no Hebrew baseline fetch, no `extract-style-metrics.py`, and no Stage 1 voice
-  fingerprint chain (voice store migration and author-picked exemplars). The researcher can still describe
+  extraction, no Hebrew baseline fetch, no `extract-style-metrics.py`, and no voice
+  store step (voice store migration and author-picked exemplars). The researcher can still describe
   their style in free text if they wish, but nothing is computed.
 - **Skips entirely**: Phase 3 (Research Sources) — `sources` is saved as `[]` and no `library.json` is written (Trove only).
 
@@ -334,7 +334,7 @@ Store as `abstractLanguages` array:
 ### Step 5 of 5 — Writing Style
 
 (In `--quick` mode this step still runs, but only the narrative confirm/skip choice — the
-computational extraction and Stage 1 voice fingerprint chain below are skipped in --quick mode.)
+computational extraction and voice store step below are skipped in --quick mode.)
 
 Ask (via AskUserQuestion) whether the researcher has added papers to `past-articles/` yet. If yes,
 run the style analysis: **Step 1** computational extraction (`extract-style-metrics.py`),

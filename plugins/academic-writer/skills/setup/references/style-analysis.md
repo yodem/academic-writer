@@ -1,13 +1,13 @@
-# Writing Style Analysis Detail (Phase 2, Step 5 of 5 + Stage 1 Voice Fingerprint)
+# Writing Style Analysis Detail (Phase 2, Step 5 of 5, and the voice store)
 
 > Read this when you reach "Step 5 of 5 — Writing Style" in SKILL.md. It has the full
-> computational-extraction procedure, the qualitative-analysis steps, and the Stage 1 voice
-> fingerprint chain (voice-miner → voice-distiller → voice-sync).
+> computational-extraction procedure and the qualitative-analysis steps, and hands the voice store
+> over to the `voice` phase.
 
 ## Step 5 of 5 — Writing Style
 
 (In `--quick` mode this step still runs, but only the narrative confirm/skip choice — the
-computational extraction and Stage 1 voice fingerprint chain below are skipped in --quick mode.)
+computational extraction and the voice store step below are skipped in --quick mode.)
 
 ```python
 AskUserQuestion(questions=[{
@@ -35,8 +35,8 @@ AskUserQuestion(questions=[{
 ls past-articles/
 ```
 
-**(skipped in --quick mode)** The Computational extraction step and the Stage 1 voice fingerprint
-chain below do not run in `--quick` mode. In quick mode, do only a lightweight narrative pass:
+**(skipped in --quick mode)** The Computational extraction step and the voice store
+step below do not run in `--quick` mode. In quick mode, do only a lightweight narrative pass:
 read a couple of files and describe style qualitatively (categories D, F, G below), then save that
 narrative under `## Style Fingerprint` in Phase 4 as free text instead of the full JSON object.
 
@@ -107,35 +107,8 @@ AskUserQuestion(questions=[{
 
 Full rubric (all 30 dimensions across 8 categories A–I): see `references/profile-schema.md`.
 
-## Stage 1 voice fingerprint
+## Voice store
 
 **(skipped in --quick mode)**
 
-After past-articles are scanned, invoke the `voice-miner` agent:
-
-1. Run `voice-miner` agent on `past-articles/`. Output is `.voice/fingerprint.md`.
-2. **Check for `NEEDS CORPUS`** before proceeding:
-   ```bash
-   grep -q "NEEDS CORPUS" .voice/fingerprint.md && echo "STUB" || echo "VALID"
-   ```
-   If `STUB`: skip steps 3–5 below entirely and tell the user: "Not enough past articles yet for a
-   voice fingerprint (need at least `thresholds.json: voice.corpus.minArticles` articles /
-   `voice.corpus.minTotalWords` words — see `${CLAUDE_PLUGIN_ROOT}/thresholds.json`). Add more to `past-articles/` and
-   re-run `/academic-writer:setup init`, or skip voice for now." Then continue to Phase 3.5/Phase 3
-   without a voice fingerprint.
-3. If `VALID`: run `voice-distiller --from-fingerprint` to seed the four-section
-   `AUTHOR_VOICE.md` at root.
-4. **Check that `AUTHOR_VOICE.md` was actually produced** before syncing:
-   ```bash
-   [ -s AUTHOR_VOICE.md ] && echo "PRESENT" || echo "MISSING"
-   ```
-   If `MISSING`: print "voice-distiller did not produce AUTHOR_VOICE.md — skipping voice-sync push.
-   Re-run voice-miner/voice-distiller manually once past-articles/ has enough content." and skip
-   step 5.
-5. If `PRESENT`: run `voice-sync push` (this requires `author_key` to already be saved in
-   `.academic-helper/profile.md` — see Phase 4 below; run Phase 4 first if needed, or rely on
-   voice-sync's own loud failure if `author_key` is missing).
-6. Print: "✓ Voice fingerprint created from N past articles. You can write articles now, or run
-   `/academic-writer:setup voice` for a deeper profile (recommended)."
-
-The user is not required to run Stage 2. They can start writing immediately with the fingerprint.
+This step saves the style fingerprint in the profile only. The voice store that drafts are written from is built by the `voice` phase: read `${CLAUDE_SKILL_DIR}/phases/voice.md` when `init` reaches it, or later through `/academic-writer:setup voice`. The author can start writing without it.

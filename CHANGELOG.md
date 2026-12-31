@@ -3,9 +3,15 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+
+## [0.27.1] — 2026-12-31
 ### Fixed
 - **Your writing style is kept in Trove in pages.** A store over the size of one Trove page is now split and joined again, with nothing lost. An older plugin cannot read the new form and says so without changing anything; update it on every computer.
 - **A banned word counts only as a whole word.** Drafting no longer stops on a longer word that only contains it, or on a source you quote.
+- **`scripts/verify` counts the CLI tests on Node 24.**
+- **Setup no longer hands the voice profile to helpers that were removed.** The style step now points to `/academic-writer:setup voice`.
+- **A Lemida hand-in row with an address that cannot be read is reported as a bad row** instead of stopping the run.
+- **The draft's word limit no longer counts footnote definitions.**
 ### Changed
 - **Your style is no longer compared with a "norm for Hebrew".** The comparison used example numbers that nobody measured. It is switched off, and the old option only says why. Your own style numbers are the same as before.
 

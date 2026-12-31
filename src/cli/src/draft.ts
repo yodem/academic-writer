@@ -102,6 +102,11 @@ function normalize(value: string): string {
   return value.normalize('NFC').replace(/\s+/gu, ' ').trim();
 }
 
+// The text without its footnote definitions: each `[^id]:` line and the indented lines that continue it.
+function withoutFootnoteDefinitions(text: string): string {
+  return text.replace(/\r\n?/gu, '\n').replace(/^\[\^[^\]]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*$/gmu, '');
+}
+
 function splitParagraphs(text: string): string[] {
   return text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
 }
@@ -296,8 +301,9 @@ function runGates(unit: OutlineUnit, text: string, paragraphs: string[], ctx: { 
   // paragraph plan -- a unit the outline doesn't shape this way (e.g. the
   // flat test fixture's units) has no basis for a min/max word judgement.
   if (Array.isArray(unit.paragraphs)) {
-    // Count the author's prose: code-inserted verbatim quotes (a placeholder = one word) do not count.
-    const words = (ctx.quoteCheckText ?? text).split(/\s+/).filter(Boolean).length;
+    // Count the author's prose: code-inserted verbatim quotes (a placeholder = one word) and footnote
+    // definitions do not count.
+    const words = withoutFootnoteDefinitions(ctx.quoteCheckText ?? text).split(/\s+/).filter(Boolean).length;
     // Bounds scale with the planned paragraph count (writerUnit min/max size the architect's units).
     const para = thresholds.paragraph as { wordFloor: number; wordCeiling: number; wordCeilingIntroConclusionBonus: number };
     const n = Math.max(1, unit.paragraphs.length);
