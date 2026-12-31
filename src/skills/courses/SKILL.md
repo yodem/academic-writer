@@ -44,7 +44,7 @@ When a phase shows a shell command, replace those four names with the values abo
 This comes before every phase and every request that touches an assignment, quiz, exam or other graded work.
 
 1. Read the course's rule on AI use: `sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/courses/courses.py" ai-rule <slug> [--task <task id>]`. The task id is the `id` of that assignment in the course file's `tasks[]`, printed by `courses.py task list --course <slug>`; never make one up. An id with no entry of its own gets the course-wide rule, and the line says so and names the ids that have one: check the id for a typo.
-2. Say the line it prints to the student, and stay inside it. When it says that the author turned the check off, every action is allowed, drafts included, for a course that is not known too. If the command fails, or the course is not known, treat the rule as unknown: general study help, help finding the rule, and no answer or draft for a graded work.
+2. Say to the student what the line gives as the rule of the course, or that it is unknown, before anything else. Then stay inside it. When the line says that the author turned the check off, still say the rule first; then refuse nothing: every action is allowed, drafts included, for a course that is not known too. If the command fails, or the course is not known, treat the rule as unknown: general study help, help finding the rule, and no answer or draft for a graded work.
 3. The student opens quizzes, submits and makes any declaration. Never do these for them.
 
 `phases/term.md` ("Each course's rule on AI use") says how a rule is recorded.

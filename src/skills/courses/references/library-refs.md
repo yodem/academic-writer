@@ -218,7 +218,7 @@ Each course book ends with a `מקורות נזכרים` section: an index page 
 
 #### Writing pages and the ToC
 
-Start an exact source text with `TROVE_WRITER=source-copy`; the index page and anything in your own words with `TROVE_WRITER=course-pages`. `trove items append` and `trove items put` regenerate the book's ToC, which flattens any hand-built sidebar. Take the book lock (A0) first, then follow the case that fits the book.
+Start an exact source text with `TROVE_WRITER=source-copy`; the index page and anything in your own words with `TROVE_WRITER=course-pages`. `trove items append`, `trove items put` and `trove items edit` regenerate the book's ToC, which flattens any hand-built sidebar. Take the book lock (A0) first, then follow the case that fits the book.
 
 **Books with assignment blocks.** These books have level-1 blocks ("מקורות ראשוניים", "מקורות משניים", "מטלות") built by `assignment_toc.py`, which lives in the course-book tools checkout, not in this plugin. Their blocks repeat start pages on purpose, so never re-apply `toc-work/<slug>.plan.json` and never run `toc_rebuild` on them. Repair per book:
 

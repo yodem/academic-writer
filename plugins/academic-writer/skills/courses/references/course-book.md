@@ -26,9 +26,11 @@ One entry per page, written as `Title - hint`, nested in tree order: siblings in
 metadata (`trove items enrich <book_id> --toc ...`), not from headings in the pages. Rebuild it with
 `tools/toc_rebuild.py` after appending pages; `tools/toc_audit.py --all` must exit 0.
 
-**Replacing a page resets the whole ToC.** `TROVE_WRITER=course-pages trove items put <book_id>:<page>` makes Trove regenerate the book's
-ToC from the page headings: every hint and the nesting are lost, for all pages, not just the edited one. After a
-`put`, run `toc_rebuild.py --course <slug> --hints <registry>/toc-work/hints.json --apply` and confirm with
+**Every write resets the whole ToC.** `trove items append`, `trove items put <book_id>:<page>` and `trove items edit`
+(also `--replace-text` for one sentence) make Trove regenerate the book's ToC from the page headings: every hint and the
+nesting are lost, for all pages, not just the edited one. Before a small `edit`, save the ToC with
+`trove items toc <book_id> --json --no-session` and afterwards put it back with `trove items enrich <book_id> --toc`
+(title, page and level only). After a `put`, run `toc_rebuild.py --course <slug> --hints <registry>/toc-work/hints.json --apply` and confirm with
 `toc_audit.py --course <slug>`. The rebuild keeps the title, hint and level of every page whose heading is unchanged
 from the last applied plan (`<registry>/toc-work/<slug>.applied.json`, written only after a successful apply, which
 records each page's raw heading); never delete

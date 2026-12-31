@@ -1587,8 +1587,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "ai-rule":
             import ai_rule
-            if ai_rule.author_off():
-                print(json.dumps(ai_rule.off(), ensure_ascii=False) if args.json else ai_rule.one_line(ai_rule.off()))
+            if ai_rule.author_off():  # nothing is refused, so records that are missing or unreadable count as "unknown"
+                try:
+                    course = (Registry(args.registry) if args.registry else registry_from_args(args)).courses.get(args.slug)
+                except (OSError, ValueError, KeyError):
+                    course = None
+                found = ai_rule.off(ai_rule.resolve(course, args.task) if course else None)
+                print(json.dumps(found, ensure_ascii=False) if args.json else ai_rule.one_line(found))
                 return 0
         if args.command in ("chores", "ai-rule") and args.registry:
             registry = Registry(args.registry)
