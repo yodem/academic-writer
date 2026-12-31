@@ -58,7 +58,7 @@ def test_chrome_running_plans_watch_in_order(tmp_path):
     out, plans = run_dry(tmp_path, True, queue=True)
     assert out.returncode == 0, out.stderr
     keys = ["courses.py daily", "claude -p --chrome", "lemida-coverage-check", "courses.py wispr-scan", "refs.py --registry", "extract-enqueue",
-            "extract-queue", "lesson-notes --pending", "dates_page.py --all --apply", "toc_audit.py --all", "chores digest", "courses-sync-nanoclaw.sh"]
+            "extract-queue", "lesson-notes --pending", "toc_audit.py --all", "chores digest", "dates_page.py --all --apply", "courses-sync-nanoclaw.sh"]
     idx = [next(i for i, p in enumerate(plans) if k in p) for k in keys]
     assert idx == sorted(idx) and len(plans) == len(keys)
     watch = plans[1]
@@ -787,7 +787,9 @@ def test_a_failed_dates_page_is_an_extra_that_failed_and_never_hides_the_deadlin
 
 
 @pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
-@pytest.mark.parametrize("coverage_rc, says", [(0, "['--all', '--apply', '--read-now']"), (1, "['--all', '--apply']")])
-def test_the_dates_page_hears_whether_tonight_read_the_site(tmp_path, coverage_rc, says):
-    _, log, _ = run_job(tmp_path, coverage_rc=coverage_rc, dates="import sys\nprint('dates page got', sys.argv[1:])\n")
-    assert f"dates page got {says}" in log
+@pytest.mark.parametrize("coverage_rc, read", [(0, True), (1, False)])
+def test_the_dates_page_finds_tonights_result_in_the_status_file(tmp_path, coverage_rc, read):
+    term = tmp_path / "home" / ".academic-writer" / "courses" / "term"
+    body = f"import json\nprint('read tonight:', bool(json.load(open({str(term / 'nightly-status.json')!r})).get('read_at')))\n"
+    _, log, _ = run_job(tmp_path, coverage_rc=coverage_rc, coverage_out="gap" if coverage_rc else "lemida coverage: complete", dates=body)
+    assert f"read tonight: {read}" in log

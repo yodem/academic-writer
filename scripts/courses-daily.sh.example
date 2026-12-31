@@ -24,7 +24,7 @@
 # The watch (c) also reads Lemida's upcoming events (a dated chore each), marks the notifications read once every one
 # was opened, and writes course-page notes to queue/trove-notes/.
 #   d. queued lesson jobs          /academic-writer:courses lesson-notes --pending
-#   d2. dates_page.py --all        the page "Course · מועדים ומטלות" of every course book (no model)
+#   f2. dates_page.py --all        the page "Course · מועדים ומטלות" of every course book (no model)
 #   e. tools/toc_audit.py --all    failure -> a manual chore (the job is not failed by it)
 #   e2. calendar                   calendar-pending.py list; Chrome running -> claude -p --chrome /academic-writer:courses calendar-sync
 #                                  (Google Calendar in the signed-in Chrome, 7d/3d/1d reminders); what is still unmapped -> a manual chore
@@ -489,6 +489,17 @@ run_publish() {
     step digest "$PY" "$COURSES" chores digest
     rec_rc local-writes $?
   fi
+  # f2. the page "Course · מועדים ומטלות" of every course book, built by code from the chores and the watch's notes. It stands after the
+  # interim result, because the page says when the dates were not read to the end
+  if ! dry_plan "$PY $REPO/tools/dates_page.py --all --apply"; then
+    OUT=$("$PY" "$REPO/tools/dates_page.py" --all --apply 2>&1)
+    rc=$?
+    printf '%s\n' "$OUT"
+    release_own_locks
+    echo "-- dates-page exit=$rc $(stamp)"
+    [ "$rc" -ne 0 ] && rec extras failed "$(cause_of "$OUT")"
+  fi
+
 
   # g. copy to the server; success needs the server to hand the same digest back
   if ! dry_plan "$SYNC"; then
@@ -569,19 +580,6 @@ run_extras() {
       echo "-- lesson-notes exit=$rc $(stamp)"
       [ "$rc" -ne 0 ] && rec extras failed "$(cause_of "$OUT")"
     fi
-  fi
-
-  # d2. the page "Course · מועדים ומטלות" of every course book, built by code from the chores and the watch's notes
-  if ! dry_plan "$PY $REPO/tools/dates_page.py --all --apply"; then
-    # the status file learns of tonight's reading only at the end of the run
-    READ_NOW=""
-    [ -n "$STAGES" ] && [ "$(awk -F '\t' '$1 == "coverage" { last = $2 } END { print last }' "$STAGES")" = ok ] && READ_NOW="--read-now"
-    OUT=$("$PY" "$REPO/tools/dates_page.py" --all --apply $READ_NOW 2>&1)
-    rc=$?
-    printf '%s\n' "$OUT"
-    release_own_locks
-    echo "-- dates-page exit=$rc $(stamp)"
-    [ "$rc" -ne 0 ] && rec extras failed "$(cause_of "$OUT")"
   fi
 
   # e. Trove ToC audit: a failure becomes a chore, it does not fail the job
