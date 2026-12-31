@@ -220,6 +220,40 @@ function countOccurrences(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
 }
 
+const PREFIX_CLUSTER = /^[והבכלמש]{1,3}$/u;
+const WORD_CHAR = /[\p{L}\p{N}\p{M}\u05f3\u05f4]/u;
+
+/**
+ * A banned word counts only as a whole word, with up to three attached Hebrew prefix letters. The same rule as
+ * `_boundary` in scripts/must-catch.py. A rule with no letter in it (a sign) is matched wherever it stands.
+ */
+export function hasWord(text: string, word: string): boolean {
+  if (!word) return false;
+  if (!/\p{L}/u.test(word)) return text.includes(word);
+  const last = word.split(' ').at(-1) ?? '';
+  const openEnd = /\s$/u.test(word) || (word.includes(' ') && PREFIX_CLUSTER.test(last));
+  for (let start = text.indexOf(word); start >= 0; start = text.indexOf(word, start + 1)) {
+    const end = start + word.length;
+    const after = text[end] ?? '';
+    // A quote mark followed by a letter is an acronym or a geresh that continues the word.
+    if (!openEnd && (WORD_CHAR.test(after) || ((after === '"' || after === "'") && HEBREW_LETTER.test(text[end + 1] ?? '')))) continue;
+    if (/^\s/u.test(word)) return true;
+    let from = start;
+    while (from > 0 && HEBREW_LETTER.test(text[from - 1] as string)) from -= 1;
+    const cluster = text.slice(from, start);
+    // What stands before the prefix cluster must end a word: the ל of חז"ל and the דו of ג'ודו are inside one.
+    const joined = /["']/u.test(text[from - 1] ?? '') && HEBREW_LETTER.test(text[from - 2] ?? '') && HEBREW_LETTER.test(text[from] ?? '');
+    if (joined || WORD_CHAR.test(text[from - 1] ?? '')) continue;
+    if (!cluster || (HEBREW_LETTER.test(word[0] as string) && PREFIX_CLUSTER.test(cluster))) return true;
+  }
+  return false;
+}
+
+/** The text without what stands in quotation marks: a source keeps its own words. A span goes only with its marks. */
+function withoutQuotes(text: string, spans: string[]): string {
+  return spans.reduce((rest, span) => [`"${span}"`, `\u05f4${span}\u05f4`, `\u201C${span}\u201D`].reduce((left, whole) => left.split(whole).join(' '), rest), text);
+}
+
 function runGates(unit: OutlineUnit, text: string, paragraphs: string[], ctx: { sourceKeys: Set<string>; evidenceQuotes: string[]; styleWords: StyleWords; quoteCheckText?: string }): { gate: string; detail: string } | null {
   const citations = extractCitationKeys(text);
   const badCitation = citations.find((key) => !ctx.sourceKeys.has(key));
@@ -240,8 +274,11 @@ function runGates(unit: OutlineUnit, text: string, paragraphs: string[], ctx: { 
     if (!pool.some((passage) => passage.includes(needle))) return { gate: 'quote-not-in-evidence', detail: quote.slice(0, 80) };
   }
 
+  // A source keeps its own words: what stands in quotation marks is not the writer's choice.
+  // Read from the model's own text, where an evidence quotation is still a placeholder.
+  const ownWords = withoutQuotes(quoteText, quoted.spans);
   for (const banned of ctx.styleWords.banned) {
-    if (text.includes(banned.word)) return { gate: 'style-banned', detail: banned.word };
+    if (hasWord(ownWords, banned.word)) return { gate: 'style-banned', detail: banned.word };
   }
   for (const capped of ctx.styleWords.capped) {
     if (capped.maxPer === 'chapter') {
@@ -425,7 +462,8 @@ async function loadVoiceBundle(runId: string): Promise<VoiceBundle> {
 }
 
 async function voiceCheckFallback(paragraph: string, styleWords: StyleWords): Promise<string> {
-  const bannedHits = styleWords.banned.filter((b) => paragraph.includes(b.word)).length;
+  const own = withoutQuotes(paragraph, extractQuotedSpans(paragraph).spans);
+  const bannedHits = styleWords.banned.filter((b) => hasWord(own, b.word)).length;
   const fillerHits = styleWords.filler.filter((w) => paragraph.includes(w)).length;
   const cfg = thresholds.styleFingerprint as { passThreshold: number; maxScore: number };
   const score = Math.max(0, cfg.maxScore - bannedHits * 2 - fillerHits);

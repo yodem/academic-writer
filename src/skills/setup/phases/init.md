@@ -388,7 +388,7 @@ AskUserQuestion(questions=[{
     {
       "label": "Skip — I'll add sources later",
       "description": "Run /academic-writer:setup init again (choose Update → Sources) after adding items.",
-      "markdown": "```\nSkip Sources\n────────────\n⚠ Articles won't have source metadata yet\n→ Add sources with: trove items add file.pdf\n→ Then re-run this step\n```"
+      "markdown": "```\nSkip Sources\n────────────\n⚠ Articles won't have source metadata yet\n→ Add sources with: TROVE_WRITER=source-copy trove items add file.pdf\n→ Then re-run this step\n```"
     }
   ],
   "multiSelect": false

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { setPathArguments } from '../src/paths.ts';
-import { voiceSync, __setDataDir } from '../src/voice.ts';
+import { voiceSync, pageStore, unpageStore, __setDataDir } from '../src/voice.ts';
 
 type Remote = { exists: boolean; version: number; body: string; puts: number; noVersion?: boolean; failPut?: boolean; lost?: boolean; moveAfterGet?: boolean };
 // A fake Trove CLI that keeps one book, with the version check of `items put --expect-version`.
@@ -53,7 +53,7 @@ function setup(t: { after: (fn: () => void) => void }, remote?: Record<string, s
   const read = (): Remote => JSON.parse(readFileSync(state, 'utf8')) as Remote;
   return {
     machine, read,
-    rules: (): string => (JSON.parse(read().body) as Record<string, string>)['rules.md'],
+    rules: (): string => (JSON.parse(unpageStore(read().body)) as Record<string, string>)['rules.md'],
     set(patch: Partial<Remote>): void { writeFileSync(state, JSON.stringify({ ...read(), ...patch })); },
     // Another writer: new content and a new version.
     edit(values: Record<string, string>): void { this.set({ version: read().version + 1, body: JSON.stringify(values) }); },
@@ -263,4 +263,26 @@ test('--over-version without a whole number of 0 or more is a usage error and pu
     assert.match(result.stderr, /--over-version needs a whole number of 0 or more/, value);
   }
   assert.equal(world.read().puts, 0);
+});
+
+test('a large store goes to Trove in pages under the limit and comes back without losing a character', t => {
+  const world = setup(t); const a = world.machine('a'); a.use();
+  const big = `${'שורה "מצוטטת" \\ עם לוכסן\n'.repeat(3000)}# Voice store 9/9\n`;
+  a.write(files(big, { 'profile.json': JSON.stringify({ schemaVersion: 1, authorVoice: 'א'.repeat(40000) }) }));
+  voiceSync('push');
+  const pages = world.read().body.split(/^(?=# Voice store )/m);
+  assert.ok(pages.length > 5);
+  for (const page of pages) assert.ok(Buffer.byteLength(page) < 20_000, String(Buffer.byteLength(page)));
+  const b = world.machine('b'); b.use(); voiceSync('pull');
+  assert.equal(b.read('rules.md'), big);
+  assert.equal(b.read('profile.json'), a.read('profile.json'));
+});
+
+test('the paged form reads pages joined without a line break, and refuses a missing page', () => {
+  const json = JSON.stringify({ 'rules.md': 'א'.repeat(30000) });
+  assert.equal(unpageStore(pageStore(json).replace(/\n\n(?=# )/g, '')), json);
+  assert.equal(unpageStore(json), json);
+  assert.throws(() => unpageStore(`${pageStore(json)}\nstray text`), /missing a page/);
+  assert.throws(() => unpageStore(`# Voice store 1/1\n\n"${'a'.repeat(20000)}`), /missing a page/);
+  assert.throws(() => unpageStore(pageStore(json).split(/^(?=# Voice store )/m).slice(1).join('')), /missing a page/);
 });
