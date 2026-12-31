@@ -58,7 +58,7 @@ def test_chrome_running_plans_watch_in_order(tmp_path):
     out, plans = run_dry(tmp_path, True, queue=True)
     assert out.returncode == 0, out.stderr
     keys = ["courses.py daily", "claude -p --chrome", "lemida-coverage-check", "courses.py wispr-scan", "refs.py --registry", "extract-enqueue",
-            "extract-queue", "lesson-notes --pending", "toc_audit.py --all", "chores digest", "courses-sync-nanoclaw.sh"]
+            "extract-queue", "lesson-notes --pending", "dates_page.py --all --apply", "toc_audit.py --all", "chores digest", "courses-sync-nanoclaw.sh"]
     idx = [next(i for i, p in enumerate(plans) if k in p) for k in keys]
     assert idx == sorted(idx) and len(plans) == len(keys)
     watch = plans[1]
@@ -80,7 +80,7 @@ def test_chrome_running_plans_watch_in_order(tmp_path):
 def test_steps_that_write_trove_allow_the_named_writer_commands():
     """A write starts with TROVE_WRITER=..., which the plain `Bash(trove items:*)` pattern does not match."""
     lines = [ln for ln in SCRIPT.read_text(encoding="utf-8").splitlines() if "Bash(trove items:*)" in ln]
-    assert sorted(ln.split("=", 1)[0] for ln in lines) == ["EXTRACT_TOOLS", "LESSON_TOOLS", "NOTES_TOOLS"]
+    assert sorted(ln.split("=", 1)[0] for ln in lines) == ["EXTRACT_TOOLS", "LESSON_TOOLS"]
     for line in lines:
         assert "Bash(TROVE_WRITER=course-pages trove items:*)" in line
         # only the extract step copies source texts
@@ -124,6 +124,7 @@ def run_live_with_failing_bookmarks(tmp_path, refs_exit=0):
     (courses.parent / "refs.py").write_text(f"import sys\nsys.exit({refs_exit})\n")
     (repo / "tools").mkdir()
     (repo / "tools" / "toc_audit.py").write_text("import sys\nsys.exit(0)\n")
+    (repo / "tools" / "dates_page.py").write_text("")
     sync = home / ".academic-writer" / "bin" / "courses-sync-nanoclaw.sh"
     sync.parent.mkdir(parents=True)
     sync.write_text("#!/bin/sh\nexit 0\n")
@@ -260,6 +261,7 @@ def run_extract_only(tmp_path, *, dry, jobs=0, handoff=False, refs_body="import 
     shutil.copy(SOURCES / "nightly.py", scripts / "nightly.py")
     (repo / "tools").mkdir()
     (repo / "tools" / "toc_audit.py").write_text("")
+    (repo / "tools" / "dates_page.py").write_text("")
     for name in without:
         (repo / name).unlink()
     stubs = tmp_path / "stubs"
@@ -368,14 +370,15 @@ def test_nightly_takes_the_extract_lock_around_c4(tmp_path):
     assert_lock_free(tmp_path / "home" / ".academic-writer" / "courses" / "term")
 
 
-def test_new_steps_are_planned_trove_notes_and_calendar(tmp_path):
+def test_new_steps_are_planned_dates_page_and_calendar(tmp_path):
     home = tmp_path / "home"
     (home / ".academic-writer" / "bin").mkdir(parents=True)
     (home / ".academic-writer" / "bin" / "calendar-pending.py").write_text("")
     out, plans = run_dry(tmp_path, True)
     assert out.returncode == 0, out.stderr
     assert any("calendar-sync" in p for p in plans)  # the calendar step is planned when its helper exists
-    assert not any("trove-notes" in p for p in plans)  # no notes queued: no Trove notes step
+    assert any("dates_page.py --all --apply" in p for p in plans)  # every night: a line must leave when its date has passed
+    assert not any("claude -p" in p and "trove-notes" in p for p in plans)
 
 
 @pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
@@ -410,7 +413,7 @@ WATCH_OK = "echo 'scan done'"
 
 
 def run_job(tmp_path, *args, watch=WATCH_OK, coverage_rc=0, coverage_out="lemida coverage: complete", sync_rc=0,
-            server_copy=True, toc_rc=0, refs_rc=0, calendar_rc=0, chrome=True, env_extra=None, sync_body=None, calendar_body=None):
+            server_copy=True, toc_rc=0, refs_rc=0, calendar_rc=0, chrome=True, env_extra=None, sync_body=None, calendar_body=None, dates=""):
     """A full live run against stubs: claude, ssh, pgrep, the sync script and courses.py. Chores use the real module."""
     home = tmp_path / "home"
     term = home / ".academic-writer" / "courses" / "term"
@@ -439,6 +442,7 @@ def run_job(tmp_path, *args, watch=WATCH_OK, coverage_rc=0, coverage_out="lemida
         "    from courses_real import _atomic_json, _atomic_write\n")
     (scripts / "refs.py").write_text(f"import sys\nsys.exit({refs_rc})\n")
     (repo / "tools").mkdir(exist_ok=True)
+    (repo / "tools" / "dates_page.py").write_text(dates)
     (repo / "tools" / "toc_audit.py").write_text(
         f"import json,sys\nprint(json.dumps({{'books': [{{'label': 'x', 'ok': {toc_rc == 0}, 'no_hint': {[1] if toc_rc else []}}}]}}))\nsys.exit({toc_rc})\n")
     bin_dir = home / ".academic-writer" / "bin"
@@ -773,3 +777,17 @@ def test_a_missed_deadlines_run_keeps_the_cause_of_the_extras(tmp_path):
     assert state_of(term)["last_run"]["extras_cause"] == "other"
     _, log, _ = run_job(tmp_path, "--deadlines-only")
     assert last_line(log) == "failed=0 deadlines=ok extras=failed cause=other"
+
+
+@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
+def test_a_failed_dates_page_is_an_extra_that_failed_and_never_hides_the_deadlines(tmp_path):
+    out, log, _ = run_job(tmp_path, dates="import sys\nprint('kane: ERROR the contents list fails the audit')\nsys.exit(1)\n")
+    assert "-- dates-page exit=1" in log and "kane: ERROR" in log
+    assert "deadlines=ok extras=failed" in last_line(log)
+
+
+@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
+@pytest.mark.parametrize("coverage_rc, says", [(0, "['--all', '--apply', '--read-now']"), (1, "['--all', '--apply']")])
+def test_the_dates_page_hears_whether_tonight_read_the_site(tmp_path, coverage_rc, says):
+    _, log, _ = run_job(tmp_path, coverage_rc=coverage_rc, dates="import sys\nprint('dates page got', sys.argv[1:])\n")
+    assert f"dates page got {says}" in log

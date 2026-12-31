@@ -214,7 +214,7 @@ Each course book ends with a `מקורות נזכרים` section: an index page 
 
 - Generate the index with `refs.py --term <term> index <slug>`. It is rendered from `refs.json`, so regenerate it rather than editing it by hand. Keep its "Load this page when:" line.
 - The appendices live in the `חומרי קריאה` section. `add-source` writes each source at level 2 under the level-1 `חומרי קריאה` entry (`READINGS` in `trove_source.py`, line 24). So the only new page is the index.
-- Every page needs its own ToC entry titled `Title - hint`, in page order. Level-1 blocks sit in page order too. The Changelog once sat after `חומרי קריאה` (out of order, page 3 after page 4); `trove_source.py` now sorts top-level blocks by first page, and `tests/tools/test_trove_source.py` covers it.
+- Every page needs its own ToC entry titled `Title - hint`, in page order. Level-1 blocks sit in page order too. A page once sat after `חומרי קריאה` out of order (page 3 after page 4); `trove_source.py` now sorts top-level blocks by first page, and `tests/tools/test_trove_source.py` covers it.
 
 #### Writing pages and the ToC
 
