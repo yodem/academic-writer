@@ -3,6 +3,8 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+
+## [0.28.0] — 2026-12-31
 ### Added
 - **One voice for everything you write, in a Trove book you can read.** With Trove, your writing style is a book of plain pages: what all your writing shares, and one page for each kind (academic prose, posts, books). Trove's book-writer agent writes it and the plugin only reads it. `/academic-writer:setup voice` turns your present style into such a book. Corrections you make in a draft are used at once and wait on your computer until the agent files them. A page that cannot be read is named, and the last good copy stays in use.
 - **An edit now says which facts it changed.** After `edit` or `edit-section` the plugin compares numbers, numbers written in Hebrew letters, quotations, citation marks and the source references it recognises by code, lists every difference, and always runs the citation check when there is one.
