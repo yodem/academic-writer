@@ -370,7 +370,7 @@ def test_nightly_takes_the_extract_lock_around_c4(tmp_path):
     assert_lock_free(tmp_path / "home" / ".academic-writer" / "courses" / "term")
 
 
-def test_new_steps_are_planned_dates_page_and_calendar(tmp_path):
+def test_new_steps_are_planned_trove_notes_and_calendar(tmp_path):
     home = tmp_path / "home"
     (home / ".academic-writer" / "bin").mkdir(parents=True)
     (home / ".academic-writer" / "bin" / "calendar-pending.py").write_text("")
@@ -779,14 +779,12 @@ def test_a_missed_deadlines_run_keeps_the_cause_of_the_extras(tmp_path):
     assert last_line(log) == "failed=0 deadlines=ok extras=failed cause=other"
 
 
-@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
 def test_a_failed_dates_page_is_an_extra_that_failed_and_never_hides_the_deadlines(tmp_path):
     out, log, _ = run_job(tmp_path, dates="import sys\nprint('kane: ERROR the contents list fails the audit')\nsys.exit(1)\n")
     assert "-- dates-page exit=1" in log and "kane: ERROR" in log
     assert "deadlines=ok extras=failed" in last_line(log)
 
 
-@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
 @pytest.mark.parametrize("coverage_rc, read", [(0, True), (1, False)])
 def test_the_dates_page_finds_tonights_result_in_the_status_file(tmp_path, coverage_rc, read):
     term = tmp_path / "home" / ".academic-writer" / "courses" / "term"
