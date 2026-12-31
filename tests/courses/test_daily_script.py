@@ -784,3 +784,10 @@ def test_a_failed_dates_page_is_an_extra_that_failed_and_never_hides_the_deadlin
     out, log, _ = run_job(tmp_path, dates="import sys\nprint('kane: ERROR the contents list fails the audit')\nsys.exit(1)\n")
     assert "-- dates-page exit=1" in log and "kane: ERROR" in log
     assert "deadlines=ok extras=failed" in last_line(log)
+
+
+@pytest.mark.skipif(not Path("/usr/bin/python3").exists(), reason="script hardcodes /usr/bin/python3")
+@pytest.mark.parametrize("coverage_rc, says", [(0, "['--all', '--apply', '--read-now']"), (1, "['--all', '--apply']")])
+def test_the_dates_page_hears_whether_tonight_read_the_site(tmp_path, coverage_rc, says):
+    _, log, _ = run_job(tmp_path, coverage_rc=coverage_rc, dates="import sys\nprint('dates page got', sys.argv[1:])\n")
+    assert f"dates page got {says}" in log

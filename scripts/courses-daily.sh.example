@@ -573,7 +573,10 @@ run_extras() {
 
   # d2. the page "Course · מועדים ומטלות" of every course book, built by code from the chores and the watch's notes
   if ! dry_plan "$PY $REPO/tools/dates_page.py --all --apply"; then
-    OUT=$("$PY" "$REPO/tools/dates_page.py" --all --apply 2>&1)
+    # the status file learns of tonight's reading only at the end of the run
+    READ_NOW=""
+    [ -n "$STAGES" ] && [ "$(awk -F '\t' '$1 == "coverage" { last = $2 } END { print last }' "$STAGES")" = ok ] && READ_NOW="--read-now"
+    OUT=$("$PY" "$REPO/tools/dates_page.py" --all --apply $READ_NOW 2>&1)
     rc=$?
     printf '%s\n' "$OUT"
     release_own_locks
