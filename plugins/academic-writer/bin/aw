@@ -48915,6 +48915,38 @@ function readTroveItem(id, run) {
   while (!step.done) step = steps.next(run(step.value));
   return step.value.pages.map((page) => page.text).join("");
 }
+var PAGE_BYTES = 18e3;
+var PAGE_PART = /# Voice store (\d+)\/(\d+)\s+("[^"\\\n]*(?:\\.[^"\\\n]*)*")/g;
+function pageStore(json) {
+  const slices = [];
+  let slice = "";
+  let size = 0;
+  for (const char of json) {
+    const bytes = Buffer.byteLength(JSON.stringify(char)) - 2;
+    if (size + bytes > PAGE_BYTES) {
+      slices.push(slice);
+      slice = "";
+      size = 0;
+    }
+    slice += char;
+    size += bytes;
+  }
+  slices.push(slice);
+  return slices.map((part, i2) => `# Voice store ${i2 + 1}/${slices.length}
+
+${JSON.stringify(part)}
+`).join("\n");
+}
+function unpageStore(text4, step = "voice.sync") {
+  if (!text4.trimStart().startsWith("# Voice store ")) return text4;
+  const parts = [...text4.matchAll(PAGE_PART)];
+  if (!parts.length || text4.replace(PAGE_PART, "").trim() || parts.some((part, i2) => Number(part[1]) !== i2 + 1 || Number(part[2]) !== parts.length)) throw new AwError("ERROR", step, "the Trove voice store is missing a page; nothing changed");
+  try {
+    return parts.map((part) => JSON.parse(part[3])).join("");
+  } catch {
+    throw new AwError("ERROR", step, "a page of the Trove voice store cannot be read; nothing changed");
+  }
+}
 var STORE_FILES = ["profile.json", "exemplars.jsonl", "pairs.jsonl", "style-words.json", "rules.md", "CHANGELOG.jsonl"];
 var CONTENT_FILES = STORE_FILES.filter((name) => name !== "CHANGELOG.jsonl");
 function contentHash(name, text4) {
@@ -48974,7 +49006,7 @@ function trove(args2) {
 function readRemote(id, step) {
   const version = JSON.parse(trove(["items", "history", id, "--json", "--no-session"])).currentVersion;
   if (typeof version !== "number") throw new AwError("ERROR", step, "Trove gave no version number for the voice store, so a checked write is not possible; nothing changed");
-  const text4 = readTroveItem(id, trove);
+  const text4 = unpageStore(readTroveItem(id, trove), step);
   return { version, files: text4.trim() ? JSON.parse(text4) : {} };
 }
 function replaceStore(dir, files, state, next) {
@@ -49059,7 +49091,7 @@ function pushStore(dir, title, id, state, options) {
   }
   local = readStore(dir);
   const file = join14(dir, ".trove-voice.md");
-  writeFileSync5(file, JSON.stringify(local, null, 2));
+  writeFileSync5(file, pageStore(JSON.stringify(local, null, 2)));
   let itemId = id;
   if (itemId) trove(["items", "put", itemId, "-f", file, "--expect-version", String(version)]);
   else {
@@ -55118,6 +55150,30 @@ function countOccurrences(haystack, needle) {
   if (!needle) return 0;
   return haystack.split(needle).length - 1;
 }
+var PREFIX_CLUSTER = /^[והבכלמש]{1,3}$/u;
+var WORD_CHAR = /[\p{L}\p{N}\p{M}\u05f3\u05f4]/u;
+function hasWord(text4, word) {
+  if (!word) return false;
+  if (!new RegExp("\\p{L}", "u").test(word)) return text4.includes(word);
+  const last = word.split(" ").at(-1) ?? "";
+  const openEnd = /\s$/u.test(word) || word.includes(" ") && PREFIX_CLUSTER.test(last);
+  for (let start = text4.indexOf(word); start >= 0; start = text4.indexOf(word, start + 1)) {
+    const end2 = start + word.length;
+    const after = text4[end2] ?? "";
+    if (!openEnd && (WORD_CHAR.test(after) || (after === '"' || after === "'") && HEBREW_LETTER.test(text4[end2 + 1] ?? ""))) continue;
+    if (/^\s/u.test(word)) return true;
+    let from = start;
+    while (from > 0 && HEBREW_LETTER.test(text4[from - 1])) from -= 1;
+    const cluster = text4.slice(from, start);
+    const joined = /["']/u.test(text4[from - 1] ?? "") && HEBREW_LETTER.test(text4[from - 2] ?? "") && HEBREW_LETTER.test(text4[from] ?? "");
+    if (joined || WORD_CHAR.test(text4[from - 1] ?? "")) continue;
+    if (!cluster || HEBREW_LETTER.test(word[0]) && PREFIX_CLUSTER.test(cluster)) return true;
+  }
+  return false;
+}
+function withoutQuotes(text4, spans) {
+  return spans.reduce((rest, span) => [`"${span}"`, `\u05F4${span}\u05F4`, `\u201C${span}\u201D`].reduce((left, whole4) => left.split(whole4).join(" "), rest), text4);
+}
 function runGates(unit, text4, paragraphs2, ctx) {
   const citations = extractCitationKeys(text4);
   const badCitation = citations.find((key) => !ctx.sourceKeys.has(key));
@@ -55135,8 +55191,9 @@ function runGates(unit, text4, paragraphs2, ctx) {
     if (needle.split(" ").length <= termMaxWords) continue;
     if (!pool.some((passage) => passage.includes(needle))) return { gate: "quote-not-in-evidence", detail: quote2.slice(0, 80) };
   }
+  const ownWords = withoutQuotes(quoteText, quoted2.spans);
   for (const banned of ctx.styleWords.banned) {
-    if (text4.includes(banned.word)) return { gate: "style-banned", detail: banned.word };
+    if (hasWord(ownWords, banned.word)) return { gate: "style-banned", detail: banned.word };
   }
   for (const capped of ctx.styleWords.capped) {
     if (capped.maxPer === "chapter") {
@@ -59041,7 +59098,7 @@ function sameWord(noteWord, wanted) {
   const extra = noteWord.length - wanted.length;
   return extra >= 1 && extra <= 2 && noteWord.endsWith(wanted) && [...noteWord.slice(0, extra)].every((letter2) => PREFIX_LETTERS2.has(letter2));
 }
-function hasWord(tokens2, wanted) {
+function hasWord2(tokens2, wanted) {
   return tokens2.some((token) => sameWord(token, wanted));
 }
 function hasSequence(tokens2, wanted) {
@@ -59197,7 +59254,7 @@ function matchSegment(cards, segment) {
     const authorsHit = card.surnames.filter((surname) => hasSequence(tokens2, surname)).length;
     if (authorsHit === 0) continue;
     byAuthor.push(card);
-    const titleHits = card.titleWords.filter((word) => hasWord(tokens2, word)).length;
+    const titleHits = card.titleWords.filter((word) => hasWord2(tokens2, word)).length;
     const yearHit = card.year !== null && tokens2.includes(card.year);
     if (titleHits === 0 && !yearHit) continue;
     eligible.push({
