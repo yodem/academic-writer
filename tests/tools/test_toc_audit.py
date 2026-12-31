@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools import toc_audit as ta  # noqa: E402
@@ -229,3 +231,47 @@ def test_assignments_block_still_needs_hint():
 def test_assignments_block_pages_count_as_covered():
     r = ta.audit_toc([e("A - a", 1), e("מטלות - רשימה", 1), e("T1 - t", 2, 2), e("T2 - t", 2, 2)], 2)
     assert r["missing"] == [] and r["ok"]
+
+
+TERM = {"semesters": {"A": {"start": "2000-10-01", "end": "2001-01-30"}, "B": {"start": "2999-03-01", "end": "2999-06-30"}}}
+
+
+def _audit_all(tmp_path, monkeypatch, *courses, argv=("--all",), term=TERM):
+    (tmp_path / "term.json").write_text(json.dumps(term))
+    for c in courses:
+        (tmp_path / (c["slug"] + ".json")).write_text(json.dumps(c))
+
+    def fetch(book):
+        if book == "gone":
+            raise RuntimeError("Items not found: gone")
+        return GOOD, 4, book
+    monkeypatch.setattr(ta, "registry_dir", lambda: tmp_path)
+    monkeypatch.setattr(ta, "fetch_toc", fetch)
+    return ta.main(list(argv))
+
+
+def test_all_passes_over_a_course_that_has_not_started(tmp_path, monkeypatch, capsys):
+    code = _audit_all(tmp_path, monkeypatch, {"slug": "now", "book_id": "b1", "slots": [{"semester": "A"}]},
+                      {"slug": "later", "book_id": "gone", "slots": [{"semester": "B"}]},
+                      {"slug": "nobook", "slots": [{"semester": "B"}]},
+                      {"slug": "noslots", "book_id": "gone", "status": "planned"}, argv=("--all", "--json"))
+    books = {b["label"]: b for b in json.loads(capsys.readouterr().out)["books"]}
+    assert code == 0 and [k for k, b in books.items() if b.get("not_started")] == ["later", "nobook", "noslots"]
+    assert not books["now"].get("not_started")
+
+
+@pytest.mark.parametrize("course", [
+    {"slots": [{"semester": "A"}]}, {"slots": [{"semester": "yearly"}]}, {"slots": []}, {}, {"slots": [{"day": "Mon"}]},
+    {"slots": [{"semester": "A"}, {"semester": "B"}]}, {"slots": [{"semester": "C"}]}])
+def test_all_still_fails_a_started_or_unclear_course_without_its_book(tmp_path, monkeypatch, course):
+    assert _audit_all(tmp_path, monkeypatch, {"slug": "c", "book_id": "gone", **course}) == 1
+
+
+def test_a_term_without_dates_passes_over_nothing(tmp_path, monkeypatch):
+    assert _audit_all(tmp_path, monkeypatch, {"slug": "c", "book_id": "gone", "slots": [{"semester": "B"}]}, term={}) == 1
+
+
+def test_a_named_course_is_audited_also_before_it_starts(tmp_path, monkeypatch, capsys):
+    later = {"slug": "later", "book_id": "gone", "slots": [{"semester": "B"}]}
+    assert _audit_all(tmp_path, monkeypatch, later, argv=("--course", "later")) == 1
+    assert _audit_all(tmp_path, monkeypatch, later) == 0 and "not started" in capsys.readouterr().out

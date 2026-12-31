@@ -18,7 +18,7 @@ Document and preserve these `term.json` fields:
 - `notebook_source_limit`: maximum sources to allow before stopping (default 45).
 - `state.last_voice_memo_scan`: last completed scan boundary, stored as an ISO timestamp.
 
-Each course JSON has `slug`, `code`, `name`, `lecturer`, `slots` (`day`, `start`, `end`, `semester`), `drive_subject_folder`, `drive_folder_id`, `notebook_id`, `book_id`, `lemida_course_id`, `lemida_seen`, and `lessons`. `book_id` identifies the course's Trove book; course books have no manuscript, so they never appear in other sessions' manuscript lists. Lesson records include date, audio SHA-256, NotebookLM source ID, Trove page, and status. Keep unknown schedule details marked for review; do not infer a course, time, or ID.
+Each course JSON has `slug`, `code`, `name`, `lecturer`, `slots` (`day`, `start`, `end`, `semester`), `drive_subject_folder`, `drive_folder_id`, `notebook_id`, `book_id`, `lemida_course_id`, `lemida_seen`, and `lessons`. `book_id` identifies the course's Trove book; course books have no manuscript, so they never appear in other sessions' manuscript lists. Lesson records include date, audio SHA-256, NotebookLM source ID, Trove page, and status. A course that has not started may carry `"status": "planned"` (needed only when it has no slots): the ToC audit then passes over it; remove it when the course begins. Keep unknown schedule details marked for review; do not infer a course, time, or ID.
 
 ## Set up a term from a schedule
 

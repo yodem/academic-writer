@@ -14,6 +14,7 @@ import argparse
 import json
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 SKIP_FILES = {"term.json", "links.json"}
@@ -48,6 +49,26 @@ def load_registry(reg: Path | None = None, include_finished: bool = False) -> li
 
 def _finished(record: dict) -> bool:
     return str(record.get("status", "")) == "finished"
+
+
+def not_started(record: dict, term: dict, today: date) -> bool:
+    """A course whose book need not exist yet: status "planned", or every slot is in a semester that begins after today.
+    Anything missing or unreadable means started, so a real course is never passed over by mistake."""
+    if str(record.get("status", "")) == "planned":
+        return True
+    try:
+        starts = [date.fromisoformat(term["semesters"][s["semester"]]["start"]) for s in record.get("slots") or []]
+    except (KeyError, TypeError, ValueError):   # "yearly" has no entry of its own: it began with semester A
+        return False
+    return bool(starts) and min(starts) > today
+
+
+def load_term(reg: Path) -> dict:
+    try:
+        term = json.loads((reg / "term.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return term if isinstance(term, dict) else {}
 
 
 def _term_finished(reg: Path) -> bool:
@@ -243,7 +264,7 @@ def format_report(results: list[dict]) -> str:
         err = r.get("error")
         lines.append(f"{r['label']:<{w}} {r['pages']:>5} {r['entries']:>7} "
                      + " ".join(f"{len(r[c]):>7}" for c in cols)
-                     + ("  ERROR" if err else "  ok" if r["ok"] else "  FAIL"))
+                     + ("  ERROR" if err else "  not started" if r.get("not_started") else "  ok" if r["ok"] else "  FAIL"))
     tot = {c: sum(len(r[c]) for r in results) for c in cols}
     lines.append(f"{'TOTAL':<{w}} {'':>5} {'':>7} " + " ".join(f"{tot[c]:>7}" for c in cols))
     for r in results:
@@ -293,8 +314,14 @@ def run(args) -> tuple[list[dict], int]:
             if not courses:
                 print(f"no course with slug {args.course!r} in {registry_dir()}", file=sys.stderr)
                 return [], 2
+        term = {} if args.course else load_term(registry_dir())
         for c in courses:
             bid = c.get("book_id")
+            if not args.course and not_started(c, term, date.today()):   # a course named with --course is always audited
+                results.append({"label": c["slug"], "book_id": bid or "", "pages": 0, "entries": 0, "missing": [],
+                                "duplicate": [], "no_hint": [], "out_of_order": [], "level_gap": [],
+                                "ok": True, "not_started": True})
+                continue
             if not bid:
                 results.append({"label": c["slug"], "book_id": "", "pages": 0, "entries": 0, "missing": [],
                                 "duplicate": [], "no_hint": [], "out_of_order": [], "level_gap": [],

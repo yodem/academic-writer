@@ -24,10 +24,11 @@ other sessions are not told about them. These are the rules every write follows.
 One entry per page, written as `Title - hint`, nested in tree order: siblings in page order, lesson pages under
 `תמלולי שיעורים`, readings (with their sections) under `חומרי קריאה`. Trove builds the sidebar from the ToC
 metadata (`trove items enrich <book_id> --toc ...`), not from headings in the pages. Rebuild it with
-`tools/toc_rebuild.py` after appending pages; `tools/toc_audit.py --all` must exit 0.
+`tools/toc_rebuild.py` after appending pages; `tools/toc_audit.py --all` must exit 0. It passes over a course that has
+not started: `"status": "planned"` in its JSON, or every slot in a semester that begins later.
 
-**Every write resets the whole ToC.** `trove items append`, `trove items put <book_id>:<page>` and `trove items edit`
-(also `--replace-text` for one sentence) make Trove regenerate the book's ToC from the page headings: every hint and the
+**Every write resets the whole ToC.** `TROVE_WRITER=course-pages trove items put <book_id>:<page>` and the same command
+with `append` or `edit` (also `edit --replace-text` for one sentence): each `append`, `put` and `edit` makes Trove regenerate the book's ToC from the page headings: every hint and the
 nesting are lost, for all pages, not just the edited one. Before a small `edit`, save the ToC with
 `trove items toc <book_id> --json --no-session` and afterwards put it back with `trove items enrich <book_id> --toc`
 (title, page and level only). After a `put`, run `toc_rebuild.py --course <slug> --hints <registry>/toc-work/hints.json --apply` and confirm with
