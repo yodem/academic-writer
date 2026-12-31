@@ -97,13 +97,11 @@ async function applyItems(plan: RevisePlan): Promise<Applied> {
       const dir = voiceDir(); mkdirSync(dir, { recursive: true });
       const { before, after } = item.proposal;
       if (before || after) appendVoicePair({ before: String(before ?? ''), after: String(after ?? ''), source: plan.runId }, dataOverride ?? dataDir());
-      if (item.proposal.styleWords !== undefined && voiceFromBook(dataOverride ?? dataDir())) {
-        deferred.push(item.id); notMade.push({ id: item.id, reason: 'the words live on the page "Voice · Words" of the voice book in Trove; give the change to the trove:book-writer agent' });
-        continue;
-      }
-      if (item.proposal.styleWords !== undefined) writeVoiceStyleWords(item.proposal.styleWords, dataOverride ?? dataDir());
+      const wordsInBook = item.proposal.styleWords !== undefined && voiceFromBook(dataOverride ?? dataDir());
+      if (item.proposal.styleWords !== undefined && !wordsInBook) writeVoiceStyleWords(item.proposal.styleWords, dataOverride ?? dataDir());
       if (item.proposal.terms !== undefined) writeFileSync(join(projectDir(), '.academic-helper', 'terms.json'), JSON.stringify(item.proposal.terms, null, 2), 'utf8');
-      applied.push(item.id);
+      if (wordsInBook) notMade.push({ id: item.id, reason: 'the style words live on the page "Voice · Words" of the voice book in Trove; give that change to the trove:book-writer agent. The rest of this item is saved' });
+      if (wordsInBook && !before && !after && item.proposal.terms === undefined) deferred.push(item.id); else applied.push(item.id);
     }
   }
   emit(plan.runId, 'revise', 'step_end', { step: 'update-draft' });

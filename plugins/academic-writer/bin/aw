@@ -48821,6 +48821,7 @@ import { execFileSync } from "node:child_process";
 
 // src/voice-book.ts
 import { createHash as createHash5 } from "node:crypto";
+var TAKEN_OUT = "(taken out)";
 var STORE_FILES = ["profile.json", "exemplars.jsonl", "pairs.jsonl", "style-words.json", "rules.md"];
 var PREFIX = "Voice \xB7 ";
 var GROUND = "Shared ground";
@@ -48862,12 +48863,17 @@ function readWords(body) {
 function readPages(text4) {
   const pages = new Map(parts(text4, "#").map(({ title, body }) => [title, body.replace(/^> Load this page when:.*\n?/, "").trim()]));
   const page = (title) => pages.get(`${PREFIX}${title}`) ?? "";
-  for (const title of [GROUND, ACADEMIC]) if (!page(title)) throw fail(`the voice book has no page "${PREFIX}${title}"`);
-  const pairs = parts(page(CORRECTIONS), "##").filter(({ title }) => title.startsWith(`${ACADEMIC} \xB7 `) || title.startsWith("Every kind \xB7 ")).map(({ title, body }) => {
-    const side = (name) => body.split("\n").map(item).find((line) => line?.startsWith(`${name}: `))?.slice(name.length + 2) ?? "";
+  for (const title of [GROUND, ACADEMIC, WORDS, PASSAGES, CORRECTIONS]) if (!page(title)) throw fail(`the voice book has no page "${PREFIX}${title}"`);
+  const corrections = parts(page(CORRECTIONS), "##").map(({ title, body }) => {
+    const side = (name) => {
+      const text5 = body.split("\n").map(item).find((line) => line?.startsWith(`${name}: `))?.slice(name.length + 2).trim();
+      if (!text5) throw fail(`the correction "${title}" on the page "${PREFIX}${CORRECTIONS}" of the voice book has no line "- ${name}: "`);
+      return text5 === TAKEN_OUT ? "" : text5;
+    };
     return { before: side("Before"), after: side("After"), source: title, book: true };
   });
-  return {
+  const pairs = corrections.filter(({ source }) => source.startsWith(`${ACADEMIC} \xB7 `) || source.startsWith("Every kind \xB7 "));
+  return { corrections, files: {
     "profile.json": `${JSON.stringify({ schemaVersion: 2, voiceVersion: createHash5("sha256").update(text4.replace(/\s+/g, " ").trim()).digest("hex") }, null, 2)}
 `,
     "exemplars.jsonl": jsonl(parts(page(PASSAGES), "##").map(({ title, body }) => ({ id: title, source: title.split(" \xB7 ")[0], text: body }))),
@@ -48878,7 +48884,7 @@ function readPages(text4) {
 
 ${page(ACADEMIC)}
 `
-  };
+  } };
 }
 var NUMBERED = /# Voice store (\d+)\/(\d+)\s+("[^"\\\n]*(?:\\.[^"\\\n]*)*")/g;
 function joinNumbered(text4) {
@@ -48886,13 +48892,13 @@ function joinNumbered(text4) {
   if (!found.length || text4.replace(NUMBERED, "").trim() || found.some((part, i2) => Number(part[1]) !== i2 + 1 || Number(part[2]) !== found.length)) throw fail("the Trove voice store is missing a page");
   return found.map((part) => JSON.parse(part[3])).join("");
 }
-function readVoiceBook(text4) {
-  const start = text4.trimStart();
-  if (start.startsWith(`# ${PREFIX}`)) return { form: "book", files: readPages(start) };
-  if (!start) return { form: "json", files: {} };
+function readVoiceBook(pages) {
+  if (pages[0]?.trimStart().startsWith(`# ${PREFIX}`)) return { form: "book", ...readPages(pages.join("\n")) };
+  const start = pages.join("").trim();
+  if (!start) return { form: "json", files: {}, corrections: [] };
   try {
     const value = JSON.parse(start.startsWith("# Voice store ") ? joinNumbered(start) : start);
-    if (typeof value === "object" && value !== null && Object.values(value).every((entry) => typeof entry === "string")) return { form: "json", files: value };
+    if (typeof value === "object" && value !== null && Object.values(value).every((entry) => typeof entry === "string")) return { form: "json", files: value, corrections: [] };
   } catch (error) {
     if (error instanceof AwError) throw error;
   }
@@ -48921,13 +48927,17 @@ ${body.trim()}
 ## ${IN_ACADEMIC}
 
 ${[...words.banned.map((word) => `- Never: ${word.word}${better(word)}`), ...words.capped.map((word) => `- At most ${word.max} in a ${word.maxPer}: ${word.word}${better(word)}`), ...words.filler.map((word) => `- Leave out: ${word}`)].join("\n")}`),
-    page(PASSAGES, "you need real paragraphs by the author to match", rows("exemplars.jsonl").map((row) => `## ${line(row.source || row.id)} \xB7 ${line(row.id)}
+    page(PASSAGES, "you need real paragraphs by the author to match", `Word for word.
 
-${plain3(row.text)}`).join("\n\n")),
-    page(CORRECTIONS, "you want to see what the author changes in a draft", rows("pairs.jsonl").map((row, i2) => `## ${ACADEMIC} \xB7 correction ${i2 + 1}
+${rows("exemplars.jsonl").map((row) => `## ${line(row.source || row.id)} \xB7 ${line(row.id)}
+
+${plain3(row.text)}`).join("\n\n")}`),
+    page(CORRECTIONS, "you want to see what the author changes in a draft", `The author's own edits.
+
+${rows("pairs.jsonl").map((row, i2) => `## ${ACADEMIC} \xB7 correction ${i2 + 1}
 
 - Before: ${line(row.before)}
-- After: ${line(row.after)}`).join("\n\n"))
+- After: ${line(row.after) || TAKEN_OUT}`).join("\n\n")}`)
   ].join("\n");
 }
 
@@ -49028,7 +49038,7 @@ function readTroveItem(id, run) {
   const steps = troveRead(id, "all", ["--no-session"]);
   let step = steps.next();
   while (!step.done) step = steps.next(run(step.value));
-  return step.value.pages.map((page) => page.text).join("\n");
+  return step.value.pages.map((page) => page.text);
 }
 function hashStore(files) {
   return Object.fromEntries(STORE_FILES.map((name) => [name, sha(files[name] ?? "")]));
@@ -49050,10 +49060,10 @@ function readState(dir) {
 function voiceFromBook(dataRoot) {
   return readState(join14(dataRoot ?? dataOverride ?? dataDir(), "voice")).form === "book";
 }
-function unfiled(dir, book) {
-  const flat = (text4) => text4.replace(/\s+/g, " ").trim();
-  const held = flat(book);
-  return readJsonl(join14(dir, "pairs.jsonl")).filter((pair) => !pair.book && !held.includes(flat(pair.after || pair.before)));
+function unfiled(dir, corrections) {
+  const key = (pair) => JSON.stringify([pair.before, pair.after].map((text4) => (text4 ?? "").replace(/\s+/g, " ").trim()));
+  const held = new Set(corrections.map(key));
+  return readJsonl(join14(dir, "pairs.jsonl")).filter((pair) => !pair.book && !held.has(key(pair)));
 }
 function trove(args2) {
   return execFileSync("trove", args2, { encoding: "utf8", env: allowedEnv(process.env, "trove") });
@@ -49078,12 +49088,11 @@ function voicePull() {
     const local = readStore(dir);
     const untouched = same(hashStore(local), state.hashes);
     if (untouched && state.itemId === id && state.version === version) return `voice pull: ${title} is already up to date (version ${version})`;
-    const text4 = readTroveItem(id, trove);
-    const { form, files } = readVoiceBook(text4);
+    const { form, files, corrections } = readVoiceBook(readTroveItem(id, trove));
     if (STORE_FILES.every((name) => !files[name])) throw new AwError("ERROR", "voice.pull", "the Trove voice book is empty; the local copy was kept");
     const localEmpty = STORE_FILES.every((name) => !local[name]);
     if (form === "json" && !localEmpty && !untouched && !same(hashStore(local), hashStore(files))) return `voice pull: the copy on this computer differs from the old store in Trove and was kept \u2014 turn it into a voice book: /academic-writer:setup voice`;
-    const waiting2 = form === "book" ? unfiled(dir, text4) : [];
+    const waiting2 = form === "book" ? unfiled(dir, corrections) : [];
     const next = { ...files, "pairs.jsonl": `${files["pairs.jsonl"] ?? ""}${waiting2.map((pair) => `${JSON.stringify(pair)}
 `).join("")}` };
     let kept = "";
@@ -49093,7 +49102,8 @@ function voicePull() {
       for (const name of STORE_FILES) writeFileSync5(join14(backup, name), local[name] ?? "");
       kept = `; the copy that was here is in ${backup}`;
     }
-    for (const name of STORE_FILES) writeAtomic2(join14(dir, name), next[name] ?? "");
+    for (const name of STORE_FILES) writeFileSync5(join14(dir, `.${name}.pull`), next[name] ?? "");
+    for (const name of STORE_FILES) renameSync3(join14(dir, `.${name}.pull`), join14(dir, name));
     writeAtomic2(join14(dir, ".sync.json"), JSON.stringify({ itemId: id, version, form, hashes: hashStore(next) }, null, 2));
     return `voice pull: ${title}, version ${version}${kept}${waiting2.length ? `; ${waiting2.length} correction(s) from this computer are not in the voice book yet \u2014 /academic-writer:setup voice files them` : ""}`;
   } catch (error) {
@@ -49113,7 +49123,7 @@ function voiceUnfiled() {
   return pairs.map((pair) => `## Academic prose \xB7 (say what it shows)
 
 - Before: ${pair.before}
-- After: ${pair.after || "(taken out)"}
+- After: ${pair.after || TAKEN_OUT}
 `).join("\n");
 }
 
@@ -54418,14 +54428,12 @@ async function applyItems(plan2) {
       mkdirSync9(dir, { recursive: true });
       const { before, after } = item2.proposal;
       if (before || after) appendVoicePair({ before: String(before ?? ""), after: String(after ?? ""), source: plan2.runId }, dataOverride2 ?? dataDir());
-      if (item2.proposal.styleWords !== void 0 && voiceFromBook(dataOverride2 ?? dataDir())) {
-        deferred.push(item2.id);
-        notMade.push({ id: item2.id, reason: 'the words live on the page "Voice \xB7 Words" of the voice book in Trove; give the change to the trove:book-writer agent' });
-        continue;
-      }
-      if (item2.proposal.styleWords !== void 0) writeVoiceStyleWords(item2.proposal.styleWords, dataOverride2 ?? dataDir());
+      const wordsInBook = item2.proposal.styleWords !== void 0 && voiceFromBook(dataOverride2 ?? dataDir());
+      if (item2.proposal.styleWords !== void 0 && !wordsInBook) writeVoiceStyleWords(item2.proposal.styleWords, dataOverride2 ?? dataDir());
       if (item2.proposal.terms !== void 0) writeFileSync9(join20(projectDir(), ".academic-helper", "terms.json"), JSON.stringify(item2.proposal.terms, null, 2), "utf8");
-      applied.push(item2.id);
+      if (wordsInBook) notMade.push({ id: item2.id, reason: 'the style words live on the page "Voice \xB7 Words" of the voice book in Trove; give that change to the trove:book-writer agent. The rest of this item is saved' });
+      if (wordsInBook && !before && !after && item2.proposal.terms === void 0) deferred.push(item2.id);
+      else applied.push(item2.id);
     }
   }
   emit(plan2.runId, "revise", "step_end", { step: "update-draft" });

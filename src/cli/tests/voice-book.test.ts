@@ -4,9 +4,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setPathArguments } from '../src/paths.ts';
-import { draftVoiceBook, readVoiceBook } from '../src/voice-book.ts';
+import { draftVoiceBook, readVoiceBook as readPages } from '../src/voice-book.ts';
 import { __setDataDir, appendVoicePair, voiceBookDraft, voiceBundle, voiceFromBook, voiceMoves, voicePull, voiceUnfiled } from '../src/voice.ts';
 
+const readVoiceBook = (text: string): ReturnType<typeof readPages> => readPages([text]);
 const BOOK = `# Voice · Start here: which page for which kind of writing
 
 > Load this page when: you write.
@@ -106,6 +107,8 @@ test('a new kind of writing or a page in another order changes nothing here', ()
 test('a line of words that cannot be read is an error that names the line, and so is a missing ground', () => {
   assert.throws(() => readVoiceBook(BOOK.replace('- Leave out: כמובן', '- כמובן, please')), /"Voice · Words".*"- כמובן, please"; the local copy was kept/);
   assert.throws(() => readVoiceBook(BOOK.replace('# Voice · Shared ground', '# Voice · The ground')), /no page "Voice · Shared ground"/);
+  for (const title of ['Academic prose', 'Words', 'Passages: academic prose', 'Corrections']) assert.throws(() => readVoiceBook(BOOK.replace(`# Voice · ${title}\n`, `# Voice · Old ${title}\n`)), new RegExp(`no page "Voice · ${title}"`));
+  assert.throws(() => readVoiceBook(BOOK.replace('- After: חשוב לבחון', '- Afterwards: חשוב לבחון')), /"Academic prose · shorter".*no line "- After: "/);
   assert.throws(() => readVoiceBook('# Something else\n\ntext'), /cannot read; the local copy was kept/);
 });
 
@@ -113,22 +116,23 @@ test('the older forms are read: one JSON page, and numbered pages of JSON', () =
   const old = { 'profile.json': '{"schemaVersion":1}', 'rules.md': 'one "rule"\n' };
   const json = JSON.stringify(old);
   const numbered = (parts: string[]): string => parts.map((part, i) => `# Voice store ${i + 1}/${parts.length}\n\n${JSON.stringify(part)}\n`).join('\n');
-  assert.deepEqual(readVoiceBook(json), { form: 'json', files: old });
-  assert.deepEqual(readVoiceBook(numbered([json.slice(0, 20), json.slice(20)])), { form: 'json', files: old });
+  assert.deepEqual(readVoiceBook(json), { form: 'json', files: old, corrections: [] });
+  assert.deepEqual(readVoiceBook(numbered([json.slice(0, 20), json.slice(20)])), { form: 'json', files: old, corrections: [] });
   assert.throws(() => readVoiceBook(numbered([json]).replace('1/1', '1/2')), /missing a page/);
+  assert.deepEqual(readPages([json.slice(0, 31), json.slice(31)]).files, old); // cut inside a string
 });
 
 test('the draft of a voice book holds everything of the local store and is read back', () => {
   const store = {
     'profile.json': '{"schemaVersion":1}', 'rules.md': '1. rule\n\n# a heading\n',
     'exemplars.jsonl': '{"id":"e1","source":"Paper","text":"first\\n\\n## inner"}\n',
-    'pairs.jsonl': '{"before":"a b","after":"c"}\n',
+    'pairs.jsonl': '{"before":"a b","after":"c"}\n{"before":"gone","after":""}\n',
     'style-words.json': '{"banned":[{"word":"x","replacement":"y"}],"capped":[{"word":"z","maxPer":"chapter","max":2}],"filler":["w"]}',
   };
   const { files } = readVoiceBook(draftVoiceBook(store));
   assert.match(files['rules.md'], /1\. rule\n\n\\# a heading/);
   assert.match(String(rows(files['exemplars.jsonl'])[0]?.text), /first\n\n\\## inner/);
-  assert.deepEqual(rows(files['pairs.jsonl']).map(({ before, after }) => [before, after]), [['a b', 'c']]);
+  assert.deepEqual(rows(files['pairs.jsonl']).map(({ before, after }) => [before, after]), [['a b', 'c'], ['gone', '']]);
   assert.deepEqual(JSON.parse(files['style-words.json']), { banned: [{ word: 'x', replacement: 'y' }], capped: [{ word: 'z', maxPer: 'chapter', max: 2, replacement: null }], filler: ['w'] });
 });
 
@@ -173,7 +177,7 @@ test('a correction from this computer stays in use until the book holds it', (t)
   const w = world(t, BOOK);
   voicePull();
   appendVoicePair({ before: 'ניתן לומר כי הוא צודק', after: 'הוא צודק', source: 'run' }, w.data);
-  w.set({ version: 2 });
+  w.set({ version: 2, body: BOOK.replace('לדעתי, כן.', 'לדעתי, הוא צודק.') }); // the same words in a passage do not file the correction
   assert.match(voicePull(), /1 correction\(s\) from this computer are not in the voice book yet/);
   assert.equal(rows(w.file('pairs.jsonl')).length, 2);
   assert.match(voiceUnfiled(), /- Before: ניתן לומר כי הוא צודק\n- After: הוא צודק/);
@@ -212,4 +216,15 @@ test('an old JSON store does not replace a newer local one, and the local one ca
 test('with a voice book, rules are not derived on this computer', async (t) => {
   world(t, BOOK); voicePull();
   await assert.rejects(voiceMoves('r'), /trove:book-writer/);
+});
+
+test('a failure while the new files are written leaves the whole local store', (t) => {
+  const w = world(t, BOOK);
+  voicePull(); const before = ['profile.json', 'exemplars.jsonl', 'style-words.json', 'rules.md'].map(w.file);
+  mkdirSync(join(w.dir, '.style-words.json.pull')); w.set({ version: 2, body: BOOK.replace('The plain word', 'The short word') });
+  assert.throws(() => voicePull());
+  assert.deepEqual(['profile.json', 'exemplars.jsonl', 'style-words.json', 'rules.md'].map(w.file), before);
+  rmSync(join(w.dir, '.style-words.json.pull'), { recursive: true });
+  voicePull();
+  assert.match(w.file('rules.md'), /The short word/);
 });

@@ -8,6 +8,9 @@ import { AwError } from './ledger.ts';
  */
 export type Store = Record<string, string>;
 export type Form = 'book' | 'json';
+export type Correction = { before: string; after: string };
+/** What stands after "After:" when the author deleted the text. */
+export const TAKEN_OUT = '(taken out)';
 export const STORE_FILES = ['profile.json', 'exemplars.jsonl', 'pairs.jsonl', 'style-words.json', 'rules.md'];
 
 const PREFIX = 'Voice · ';
@@ -49,21 +52,26 @@ function readWords(body: string): { banned: unknown[]; capped: unknown[]; filler
   return words;
 }
 
-function readPages(text: string): Store {
+function readPages(text: string): { files: Store; corrections: Correction[] } {
   const pages = new Map(parts(text, '#').map(({ title, body }) => [title, body.replace(/^> Load this page when:.*\n?/, '').trim()]));
   const page = (title: string): string => pages.get(`${PREFIX}${title}`) ?? '';
-  for (const title of [GROUND, ACADEMIC]) if (!page(title)) throw fail(`the voice book has no page "${PREFIX}${title}"`);
-  const pairs = parts(page(CORRECTIONS), '##').filter(({ title }) => title.startsWith(`${ACADEMIC} · `) || title.startsWith('Every kind · ')).map(({ title, body }) => {
-    const side = (name: string): string => body.split('\n').map(item).find((line) => line?.startsWith(`${name}: `))?.slice(name.length + 2) ?? '';
+  for (const title of [GROUND, ACADEMIC, WORDS, PASSAGES, CORRECTIONS]) if (!page(title)) throw fail(`the voice book has no page "${PREFIX}${title}"`);
+  const corrections = parts(page(CORRECTIONS), '##').map(({ title, body }) => {
+    const side = (name: string): string => {
+      const text = body.split('\n').map(item).find((line) => line?.startsWith(`${name}: `))?.slice(name.length + 2).trim();
+      if (!text) throw fail(`the correction "${title}" on the page "${PREFIX}${CORRECTIONS}" of the voice book has no line "- ${name}: "`);
+      return text === TAKEN_OUT ? '' : text;
+    };
     return { before: side('Before'), after: side('After'), source: title, book: true };
   });
-  return {
+  const pairs = corrections.filter(({ source }) => source.startsWith(`${ACADEMIC} · `) || source.startsWith('Every kind · '));
+  return { corrections, files: {
     'profile.json': `${JSON.stringify({ schemaVersion: 2, voiceVersion: createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex') }, null, 2)}\n`,
     'exemplars.jsonl': jsonl(parts(page(PASSAGES), '##').map(({ title, body }) => ({ id: title, source: title.split(' · ')[0], text: body }))),
     'pairs.jsonl': jsonl(pairs),
     'style-words.json': `${JSON.stringify(readWords(page(WORDS)), null, 2)}\n`,
     'rules.md': `${page(GROUND)}\n\n${page(ACADEMIC)}\n`,
-  };
+  } };
 }
 
 /** The form of 0.27.1 to 0.27.x: numbered pages, each one JSON string, a slice of the store. */
@@ -73,14 +81,15 @@ function joinNumbered(text: string): string {
   if (!found.length || text.replace(NUMBERED, '').trim() || found.some((part, i) => Number(part[1]) !== i + 1 || Number(part[2]) !== found.length)) throw fail('the Trove voice store is missing a page');
   return found.map((part) => JSON.parse(part[3] as string) as string).join('');
 }
-/** Reads the voice book, or the JSON store that `aw voice push` wrote before 0.28. */
-export function readVoiceBook(text: string): { form: Form; files: Store } {
-  const start = text.trimStart();
-  if (start.startsWith(`# ${PREFIX}`)) return { form: 'book', files: readPages(start) };
-  if (!start) return { form: 'json', files: {} };
+/** Reads the pages of the voice book, or of the JSON store that `aw voice push` wrote before 0.28. */
+export function readVoiceBook(pages: string[]): { form: Form; files: Store; corrections: Correction[] } {
+  if (pages[0]?.trimStart().startsWith(`# ${PREFIX}`)) return { form: 'book', ...readPages(pages.join('\n')) };
+  // The JSON of an old store may be cut anywhere, also inside a word, so nothing is put between its pages.
+  const start = pages.join('').trim();
+  if (!start) return { form: 'json', files: {}, corrections: [] };
   try {
     const value = JSON.parse(start.startsWith('# Voice store ') ? joinNumbered(start) : start) as unknown;
-    if (typeof value === 'object' && value !== null && Object.values(value).every((entry) => typeof entry === 'string')) return { form: 'json', files: value as Store };
+    if (typeof value === 'object' && value !== null && Object.values(value).every((entry) => typeof entry === 'string')) return { form: 'json', files: value as Store, corrections: [] };
   } catch (error) { if (error instanceof AwError) throw error; }
   throw fail('the Trove voice book is in a form that this version cannot read');
 }
@@ -98,7 +107,7 @@ export function draftVoiceBook(files: Store): string {
     page(GROUND, "you write anything in this author's voice", 'Rules that at least two kinds of writing show. Move a rule here from the page of a kind when that is so.'),
     page(ACADEMIC, 'you write or edit an article or a paper', plain(files['rules.md']) || 'No rules yet.'),
     page(WORDS, 'you check a text for words to avoid', `One line for each word: "Never: word → better", "At most N in a paragraph: word → better" or "Leave out: word".\n\n## ${EVERY_KIND}\n\n## ${IN_ACADEMIC}\n\n${[...words.banned.map((word) => `- Never: ${word.word}${better(word)}`), ...words.capped.map((word) => `- At most ${word.max} in a ${word.maxPer}: ${word.word}${better(word)}`), ...words.filler.map((word) => `- Leave out: ${word}`)].join('\n')}`),
-    page(PASSAGES, 'you need real paragraphs by the author to match', rows('exemplars.jsonl').map((row) => `## ${line(row.source || row.id)} · ${line(row.id)}\n\n${plain(row.text)}`).join('\n\n')),
-    page(CORRECTIONS, 'you want to see what the author changes in a draft', rows('pairs.jsonl').map((row, i) => `## ${ACADEMIC} · correction ${i + 1}\n\n- Before: ${line(row.before)}\n- After: ${line(row.after)}`).join('\n\n')),
+    page(PASSAGES, 'you need real paragraphs by the author to match', `Word for word.\n\n${rows('exemplars.jsonl').map((row) => `## ${line(row.source || row.id)} · ${line(row.id)}\n\n${plain(row.text)}`).join('\n\n')}`),
+    page(CORRECTIONS, 'you want to see what the author changes in a draft', `The author's own edits.\n\n${rows('pairs.jsonl').map((row, i) => `## ${ACADEMIC} · correction ${i + 1}\n\n- Before: ${line(row.before)}\n- After: ${line(row.after) || TAKEN_OUT}`).join('\n\n')}`),
   ].join('\n');
 }
