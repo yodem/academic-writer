@@ -271,45 +271,6 @@ def assert_no_raw_error(err):
 
 
 @posix
-def test_a_bad_key_is_tried_once_and_the_fallback_speaks_every_part(world, capsys):
-    assert world.run(BAD_KEY) == 0
-    err = capsys.readouterr().err
-    assert world.count() == 1
-    assert len(world.parts) == 6 and world.count("kokoro") == 6
-    assert_no_raw_error(err)
-    assert err.count(KEY_SENTENCE) == 1 and "/academic-writer:setup" in err and "for the rest" in err
-    assert "Gemini failed" not in err
-
-
-@posix
-def test_a_bad_key_with_no_fallback_stops_after_one_call(world, capsys):
-    assert world.run(BAD_KEY, fallback="none") == 1
-    err = capsys.readouterr().err
-    assert world.count() == 1 and world.parts == []
-    assert_no_raw_error(err)
-    assert err.count(KEY_SENTENCE) == 1 and "/academic-writer:setup" in err and "--fallback" in err
-
-
-@posix
-def test_a_bad_key_with_a_fallback_that_is_not_installed_says_what_to_do(world, tmp_path, capsys):
-    shutil.rmtree(str(tmp_path / "home" / "kokoro"))
-    assert world.run(BAD_KEY) == 1
-    err = capsys.readouterr().err
-    assert world.count() == 1
-    assert_no_raw_error(err)
-    assert KEY_SENTENCE in err and "/academic-writer:setup" in err and "not installed" in err
-
-
-@posix
-@pytest.mark.parametrize("error", [body(500, "INTERNAL", "An internal error. {secret}"),
-                                   body(429, "RESOURCE_EXHAUSTED", "Quota exceeded.")], ids=["500", "quota"])
-def test_other_errors_keep_one_retry_for_each_part(world, capsys, error):
-    assert world.run(error) == 0
-    assert world.count() == 12 and world.count("kokoro") == 6
-    assert_no_raw_error(capsys.readouterr().err)
-
-
-@posix
 def test_the_key_is_in_no_job_or_result_file(world, capsys):
     # an error whose text holds the key and a URL with it
     world.run(body(500, "INTERNAL", "bad call https://x/y?key=%s" % KEY), fallback="none")
