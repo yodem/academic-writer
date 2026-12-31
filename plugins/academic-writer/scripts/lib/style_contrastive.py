@@ -4,6 +4,10 @@
 """
 Academic Writer — Contrastive Baseline Comparison
 
+NOT IN USE. extract-style-metrics.py no longer calls this module: the figures in
+the baseline chapter are illustrative examples copied from a demo, never measured
+on a corpus. Do not connect it again before a measured baseline exists.
+
 Compares a researcher's computed computationalMetrics against the shared
 Hebrew academic-writing baseline (Trove book "Hebrew Linguistic
 Reference", cached to markdown by the init skill). Per src/skills/init/SKILL.md,

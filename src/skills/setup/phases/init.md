@@ -337,8 +337,8 @@ Store as `abstractLanguages` array:
 computational extraction and Stage 1 voice fingerprint chain below are skipped in --quick mode.)
 
 Ask (via AskUserQuestion) whether the researcher has added papers to `past-articles/` yet. If yes,
-run the style analysis: **Step 1** computational extraction (`extract-style-metrics.py`, with an
-optional Hebrew contrastive baseline from Trove), **Step 2** mechanical text extraction from
+run the style analysis: **Step 1** computational extraction (`extract-style-metrics.py`),
+**Step 2** mechanical text extraction from
 each PDF/DOCX for the qualitative pass, **Step 3** qualitative analysis across the dimensions the
 script can't compute, then confirm the combined fingerprint with the researcher before saving. If
 they skip, the profile saves without a style fingerprint. Full question text, extraction commands,

@@ -18,11 +18,11 @@ For the drafted paragraph, **count** the following and compare against the finge
 
 2. **Sentence length variation** — Check that sentence lengths vary. Compare distribution against `computationalMetrics.sentenceLevel.distribution`. If all sentences same length (±3 words), flag as AI-like and add variety.
 
-3. **Passive voice** — Count passive constructions (nif'al/pu'al/huf'al patterns). Compare frequency against `computationalMetrics.sentenceLevel.passiveVoiceFrequency`. **This field is `null` for Hebrew corpora** (see its `passiveVoiceFrequencyNote`): stdlib-only morphology-free detection of nif'al/pu'al/huf'al is not reliable, so no number is emitted rather than a wrong one. When it is null, judge passive voice qualitatively from the corpus excerpts and treat the contrastive entry's `"unavailable"` status as expected, not as a defect.
+3. **Passive voice** — Count passive constructions (nif'al/pu'al/huf'al patterns). Compare frequency against `computationalMetrics.sentenceLevel.passiveVoiceFrequency`. **This field is `null` for Hebrew corpora** (see its `passiveVoiceFrequencyNote`): stdlib-only morphology-free detection of nif'al/pu'al/huf'al is not reliable, so no number is emitted rather than a wrong one. When it is null, judge passive voice qualitatively from the corpus excerpts.
 
 4. **First-person usage** — Count first-person markers (אני, לדעתי, אסביר, etc.). Compare against `computationalMetrics.sentenceLevel.firstPersonFrequency`.
 
-5. **Transitions** — Count transition phrases per category. Phrases must come from the researcher's actual vocabulary (`computationalMetrics.transitions.byCategory`). **Do not use transitions the researcher doesn't use.** Two rates are reported. `frequencyPerParagraph` is the one the contrastive baseline is keyed to, but it is only comparable between corpora whose paragraphs are the same length — a corpus averaging 53 words per paragraph against a 123-word baseline reads roughly 8x low on it and only ~1.1x low once normalized. When the contrastive entry for transitions reads `distinctively_high` or `distinctively_low`, check `computationalMetrics.paragraphStructure.length.mean` before treating it as a style fact, and prefer `transitions.frequencyPer1000Words` — which is paragraph-length independent — for judging the researcher's actual transition density.
+5. **Transitions** — Count transition phrases per category. Phrases must come from the researcher's actual vocabulary (`computationalMetrics.transitions.byCategory`). **Do not use transitions the researcher doesn't use.** Judge density by `transitions.frequencyPer1000Words`, which does not depend on paragraph length; `frequencyPerParagraph` is comparable only between texts whose paragraphs are the same length.
 
 6. **Paragraph length** — Count total words. Compare against `computationalMetrics.paragraphStructure.length.mean`. Tolerance: ±1 stdev.
 
@@ -55,9 +55,9 @@ compliance = (numerical_compliance * 0.5) + (qualitative_score * 0.5)
 
 **Pass threshold: compliance ≥ 0.70.** If below 0.70, rewrite the failing dimensions.
 
-## Contrastive Awareness
+## No comparison with a Hebrew norm
 
-Check the `contrastive` section of the fingerprint. Any dimension marked `distinctively_high` or `distinctively_low` is what makes this researcher's writing UNIQUE. These are the most important dimensions. If the researcher is "distinctively high" on transition frequency, the paragraph MUST have transitions. If "distinctively low" on passive voice, avoid passive constructions aggressively.
+An older fingerprint may hold a `contrastive` section with `distinctively_high` or `distinctively_low` marks. Ignore it: it compared the researcher with illustrative figures that were never measured. No rule here says how often a phrase must appear.
 
 **Always refer to `representativeExcerpts`** as concrete style models. When rewriting, the excerpts are your target.
 

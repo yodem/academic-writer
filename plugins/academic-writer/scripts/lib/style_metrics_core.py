@@ -111,7 +111,7 @@ FIRST_PERSON_MARKERS = {
 # Hebrew passive voice is NOT measured. The previous heuristic flagged any 3+
 # letter word opening with נ or מ, which matches an enormous set of ordinary
 # non-passive words (מחקר, מאמר, מקום, נושא...). Measured against a real
-# corpus it returned 0.77 versus a 0.19 baseline and the contrastive layer
+# corpus it returned 0.77 versus an illustrative 0.19 baseline and the contrastive layer
 # confidently reported "distinctively_high" — steering the section-writer
 # toward passive constructions the author does not use. Real nif'al/pu'al/
 # huf'al detection needs morphological analysis, which this stdlib-only,
@@ -419,10 +419,10 @@ def compute_transitions(
     )
     # frequencyPerParagraph is only comparable between two corpora whose
     # paragraphs are the same length. Measured case: a corpus averaging 53.8
-    # words per paragraph against a baseline averaging 122.6 reads 8x low on
+    # words per paragraph against an illustrative baseline of 122.6 reads 8x low on
     # the per-paragraph rate and only ~1.1x low once normalized. This second
     # figure is the length-independent one. It is deliberately NOT added to
-    # CONTRASTIVE_METRIC_PATHS — the published baseline carries no
+    # CONTRASTIVE_METRIC_PATHS — the illustrative baseline carries no
     # per-1000-words value, so a contrastive entry for it would be
     # "unavailable" on every run.
     frequency_per_1000_words = (

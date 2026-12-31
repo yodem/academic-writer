@@ -6,6 +6,8 @@ All notable changes to the academic-writer plugin are documented here.
 ### Fixed
 - **Your writing style is kept in Trove in pages.** A store over the size of one Trove page is now split and joined again, with nothing lost. An older plugin cannot read the new form and says so without changing anything; update it on every computer.
 - **A banned word counts only as a whole word.** Drafting no longer stops on a longer word that only contains it, or on a source you quote.
+### Changed
+- **Your style is no longer compared with a "norm for Hebrew".** The comparison used example numbers that nobody measured. It is switched off, and the old option only says why. Your own style numbers are the same as before.
 
 ## [0.27.0] — 2026-12-30
 ### Added
