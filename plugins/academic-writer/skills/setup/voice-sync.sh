@@ -1,13 +1,13 @@
 #!/bin/bash
-# Thin bridge to `aw voice {push|pull}`. Preferred form passes the plugin data dir and project dir
+# Thin bridge to `aw voice pull`. Preferred form passes the plugin data dir and project dir
 # explicitly (Bash gets no plugin env vars):
-#   voice-sync.sh push|pull "${CLAUDE_PLUGIN_DATA}" "$PWD"
+#   voice-sync.sh pull "${CLAUDE_PLUGIN_DATA}" "$PWD"
 # The legacy one-argument form (voice-sync.sh pull) is still used by the SessionStart voice-pull hook
 # and several skills; it falls back to the documented data dir and the current directory.
 set -euo pipefail
 
-if [[ $# -lt 1 || ( "$1" != "push" && "$1" != "pull" ) ]]; then
-  echo "usage: $0 {push|pull} [<plugin-data-dir> [<project-dir>]]" >&2
+if [[ $# -lt 1 || "$1" != "pull" ]]; then
+  echo "usage: $0 pull [<plugin-data-dir> [<project-dir>]]" >&2
   exit 2
 fi
 action=$1

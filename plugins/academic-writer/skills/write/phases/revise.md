@@ -70,7 +70,7 @@ When `prepare` printed `authorSaid`, read that file: it holds the author's own c
 ]}
 ```
 
-A voice signal goes to the shared `voice/pairs.jsonl`, and `styleWords` or `terms` in its proposal go to the style words and to `.academic-helper/terms.json`. Those two replace the whole file, so read it first and give it complete, with the addition. A plugin defect goes to `${CLAUDE_PLUGIN_DATA}/feedback/ledger.jsonl`, so the plugin can be improved. Save them in step 4, after the Word file is written.
+A voice signal goes to the shared `voice/pairs.jsonl`, and `styleWords` or `terms` in its proposal go to the style words and to `.academic-helper/terms.json`. Those two replace the whole file, so read it first and give it complete, with the addition. When the voice comes from a Trove voice book, a sentence pair is used on this computer at once and waits there; style words are not saved here but reported under `notMade`. Say so, and offer to have the `trove:book-writer` agent file both (`/academic-writer:setup voice`). A plugin defect goes to `${CLAUDE_PLUGIN_DATA}/feedback/ledger.jsonl`, so the plugin can be improved. Save them in step 4, after the Word file is written.
 
 ## 4. Write the Word file and report
 

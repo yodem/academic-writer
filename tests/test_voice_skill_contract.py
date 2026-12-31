@@ -12,8 +12,9 @@ def test_skill_frontmatter_and_store_workflow():
     assert "Use when" in fm["description"]
     assert not (ROOT / "src" / "skills" / "voice").exists()
     assert "${CLAUDE_PLUGIN_DATA}" in text
-    for action in ("migrate", "exemplars", "moves", "push", "pull"):
+    for action in ("migrate", "exemplars", "moves", "pull", "book", "unfiled"):
         assert f"voice {action}" in text
+    assert "voice push" not in text and "trove:book-writer" in text  # only the agent writes the voice book
     assert "7-session" not in text
 
 def test_legacy_voice_agents_removed():

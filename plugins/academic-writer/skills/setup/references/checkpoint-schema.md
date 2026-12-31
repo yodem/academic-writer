@@ -84,7 +84,7 @@ be folded into `AUTHOR_VOICE.md`.
 - `mvvReached` / `mvvReachedAt` — set once by the orchestrator when session `mvvSessionTarget`
   (session 3) first reaches `status: complete` and its distiller pass has run. Never unset.
 - `lastCalibration` — `{ "afterSession": 3, "score": 7.2, "at": "..." } | null`.
-- `lastSyncedAt` — ISO timestamp of the last successful `voice-sync push`, or `null`.
+- `lastSyncedAt` — ISO timestamp of the last time the `trove:book-writer` agent filed the voice book, or `null`.
 
 ## Who writes it
 
@@ -97,7 +97,7 @@ be folded into `AUTHOR_VOICE.md`.
   itself, the same way `architect` writes `evidence-ownership.json`).
 - **The `voice` skill (orchestrator)** creates the checkpoint on first run if missing, sets
   `sessions.<N>.distilledAt` after invoking `voice-distiller --session N`, sets `lastCalibration`
-  after `voice-calibrator`, sets `lastSyncedAt` after `voice-sync push`, and sets `mvvReached`.
+  after `voice-calibrator`, sets `lastSyncedAt` after the voice book was filed, and sets `mvvReached`.
 
 ## Write ordering (crash-safety)
 

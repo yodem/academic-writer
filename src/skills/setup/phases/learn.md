@@ -6,6 +6,8 @@ Keep the author's voice store current. Show every proposed change before saving 
 
 Compare the files in `past-articles/` with the `analyzedArticles` list in `.academic-helper/profile.md`. For each new paper, run `sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/extract-style-metrics.py"` and show the author how the style metrics differ from the current fingerprint before you update it.
 
+With a voice book in Trove (the last pull said so, or `.sync.json` in the `voice` folder has `"form": "book"`), what the author chooses in the next steps goes to the `trove:book-writer` agent as text for the named page, and not into the local files: paragraphs to "Voice · Passages: academic prose", words to "Voice · Words". See the section on the voice book in [voice.md](voice.md).
+
 ## 2. Refresh exemplar paragraphs
 
 Run:
@@ -20,12 +22,12 @@ Show each candidate paragraph with the paper it came from. Ask the author to cho
 
 Save each author rewrite as a `{before, after}` row in `pairs.jsonl`. When the same preference shows up repeatedly, propose a summary for `style-words.json`, show it, and save it only after the author agrees.
 
-## 4. Sync
+## 4. Bring it together
 
-Publish the changed store:
+With a voice book, have the agent file what waits (`aw … voice unfiled`), then pull it again:
 
 ```bash
-aw --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" voice push
+bash "${CLAUDE_PLUGIN_ROOT}/skills/setup/voice-sync.sh" pull "${CLAUDE_PLUGIN_DATA}" "$PWD"
 ```
 
-Report any sync error as an error; do not say the store was saved if the push failed.
+Report any error as an error. Without Trove nothing more is needed: the local files are the store.

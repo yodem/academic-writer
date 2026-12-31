@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Feature inventory for the academic-writer plugin. A checklist for future audits: each top-level feature lists its subfeatures, the source of truth, runtime status, and known issues. status: ok | partial | broken | missing. Regenerate/extend this file whenever features are added or removed.",
   "generatedAt": "2026-10-01T00:00:00Z",
-  "pluginVersion": "0.27.1",
+  "pluginVersion": "0.28.0",
   "features": [
     {
       "id": "onboarding",
@@ -100,7 +100,7 @@
         },
         {
           "id": "trove-sync",
-          "name": "voice-sync.sh pull/push (Trove version check, conflict report, no merging)",
+          "name": "voice-sync.sh pull: reads the author's Trove voice book, which only the book-writer agent writes",
           "status": "ok",
           "tested": "unit"
         },

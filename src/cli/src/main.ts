@@ -5,7 +5,7 @@ import { stepIds } from './routing.ts';
 import { runProofread } from './proofread.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 import { buildEvidence } from './evidence.ts';
-import { voiceBundle, voiceCandidates, voiceMigrate, voiceMoves, voiceSync } from './voice.ts';
+import { voiceBundle, voiceCandidates, voiceMigrate, voiceBookDraft, voiceMoves, voicePull, voiceUnfiled } from './voice.ts';
 import { REVISE_COMMANDS, classify, applyPlan, runReviseCli, type RevisePlan } from './revise.ts';
 import { draftAll } from './draft.ts';
 import { outlineOrder, synthesizeAll } from './synthesize.ts';
@@ -97,12 +97,11 @@ if (command === 'ledger' && subcommand === 'show' && runId) {
       const bundle = await voiceBundle({ n: Number(args[args.indexOf('--n') + 1] ?? thresholds.voice.bundle.exemplars), pairs: Number(args[args.indexOf('--pairs') + 1] ?? thresholds.voice.bundle.pairs), runId: args[args.indexOf('--run-id') + 1] ?? 'default' });
       process.stdout.write(`${bundle.path}\n`);
     } else if (subcommand === 'moves') process.stdout.write(`${await voiceMoves(args[args.indexOf('--run-id') + 1] ?? 'voice-moves')}\n`);
-    else if (subcommand === 'push' || subcommand === 'pull') {
-      const over = args.indexOf('--over-version');
-      if (over >= 0 && !/^\d+$/.test(args[over + 1] ?? '')) throw new Error('ERROR voice: --over-version needs a whole number of 0 or more');
-      process.stdout.write(`${voiceSync(subcommand, { takeTrove: args.includes('--take-trove'), allowEmpty: args.includes('--allow-empty'), overVersion: over >= 0 ? Number(args[over + 1]) : undefined })}\n`);
-    }
-    else throw new Error('ERROR: expected aw voice migrate|exemplars|bundle|moves|push|pull');
+    else if (subcommand === 'pull') process.stdout.write(`${voicePull()}\n`);
+    else if (subcommand === 'book') process.stdout.write(`${voiceBookDraft()}\n`);
+    else if (subcommand === 'unfiled') process.stdout.write(voiceUnfiled());
+    else if (subcommand === 'push') throw new Error('ERROR voice: nothing is pushed any more. The voice is a Trove book that the trove:book-writer agent writes; run /academic-writer:setup voice');
+    else throw new Error('ERROR: expected aw voice migrate|exemplars|bundle|moves|pull|book|unfiled');
   } catch (error) {
     const message = error instanceof Error ? error.message : 'ERROR voice: unknown failure';
     process.stderr.write(`${message}\n`);

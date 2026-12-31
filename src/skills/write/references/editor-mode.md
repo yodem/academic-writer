@@ -180,7 +180,7 @@ All paths are inside the author's project; nothing is written into the plugin fo
 | conventions | `.academic-helper/editor-conventions.md` | rules adopted as general: rule text (the verified wording), counts, one before/after, the `(R-NN)` tag |
 | venue | `.academic-helper/venues/<slug>.md` | citation, bibliography, cover and layout choices of one venue; ask for the slug; run with `aw proofread --venue <slug>` |
 | terms | `.academic-helper/terms.json` | terminology and name choices; show the merged result and write only after confirmation |
-| voice | shared `voice/pairs.jsonl` through `aw revise apply` | whole-sentence before/after pairs of this paper only |
+| voice | shared `voice/pairs.jsonl` through `aw revise apply` | whole-sentence before/after pairs of this paper only; with a voice book they wait here until the `trove:book-writer` agent files them |
 | noise | `.academic-helper/editor-noise.md` | refuted rules, bidi debris, font churn, blank-line marks, editor inconsistencies, so the next run does not offer them again |
 | feedback | `${CLAUDE_PLUGIN_DATA}/feedback/ledger.jsonl` through `aw revise apply` (`plugin_defect` items) | where the plugin's own output was what the editor fixed (its generator, drafter or validators) |
 

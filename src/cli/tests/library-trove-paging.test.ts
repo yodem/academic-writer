@@ -99,7 +99,7 @@ test('the voice store is read by the same loop', () => {
     calls.push(args);
     return args.includes('1') ? item([{ pageNum: 1, content: '{"a":', part: 1, parts: 1 }], null) : item([{ pageNum: 2, content: '1}', part: 1, parts: 1 }], null);
   });
-  assert.equal(text, '{"a":1}');
+  assert.equal(text, '{"a":\n1}');
   assert.ok(calls.every((args) => args[1] === 'read' && args.includes('--no-session')));
 });
 
