@@ -133,16 +133,11 @@ def main() -> int:
                     f"pdftoppm failed on pages {run_start}-{run_end}: {proc.stderr.strip()}"
                 )
             for page_number in range(run_start, run_end + 1):
-                # pdftoppm names outputs <prefix>-<N>.png with N zero-padded
-                # to the width of the highest page number in the run.
-                # pdftoppm pads its numeric suffix to at least 2 digits (its
-                # own internal minimum), not simply len(str(run_end)) — a
-                # single- or double-digit run_end (e.g. "1-2") still produces
-                # "-01.png"/"-02.png", not "-1.png"/"-2.png". Try the range
-                # of widths pdftoppm is actually known to use (2 up to the
-                # digit count of run_end) before giving up.
+                # pdftoppm names outputs <prefix>-<N>.png, and pads N to the width of the document's last page, not of
+                # this run's: page 5 of a 120-page PDF is "-005.png". Older versions pad to 2 digits at least. The
+                # prefix belongs to this run alone, so any padding of N is the right file.
                 candidate = None
-                for width in sorted({2, len(str(run_end))}):
+                for width in range(1, 7):
                     probe = Path(f"{prefix}-{page_number:0{width}d}.png")
                     if probe.exists():
                         candidate = probe

@@ -12,8 +12,11 @@ other sessions are not told about them. These are the rules every write follows.
   `למדה: מזהה <id>` (or `למדה: אין` when the course has no Lemida id).
 - **`תמלולי שיעורים`:** the lesson entry page, which explains the course. Each lesson page
   (`שיעור NN · <date>`, written by `/academic-writer:courses lesson-notes`) sits under it in the sidebar.
-- **`Course · Changelog`:** dated entries (new uploads, assignment deadlines, changes), newest first. Never delete
-  an earlier entry.
+- **`Course · מועדים ומטלות`:** what is open now: assignments, exams, the next meeting and the announcements of the last
+  two weeks, each with its Lemida link. `tools/dates_page.py` builds it every night from the course record; nobody writes
+  in it, and a line leaves when its date has passed. A lasting rule of the course (late hand-ins, how the grade is made
+  up) goes into the list `standing` in the course JSON, and the page shows it. No log of what was added to the book:
+  Trove keeps the versions. In a book that still has `Course · Changelog`, the program puts this page in its place.
 - **`חומרי קריאה`:** the list of readings and where each one sits in the book. One chapter per unit or lesson,
   holding the extracted reading text, lecture notes and a short summary. Readings are cited by their printed page.
 - Every page heading starts with its chapter prefix and ` · ` (for example `Unit 03 · <title>`; course-wide

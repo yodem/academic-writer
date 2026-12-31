@@ -42,7 +42,7 @@ def test_no_hint():
 PAGES = {
     1: "# Course · X\n\n> Load this page when: overview.\n",
     2: "# תמלולי שיעורים\n\n> Load this page when: lessons.\n",
-    3: "# Course · Changelog\n\n> Load this page when: history.\n",
+    3: "# Course · מועדים ומטלות\n\n> Load this page when: open dates.\n",
     4: "# חומרי קריאה\n\n> Load this page when: sources.\n",
     5: "# Smith, Paper · Reading guide\n\n> Load this page when: smith.\n",
     6: "# Smith, Paper · p. 3\n\nIntro sentence here. More.\n",
@@ -56,7 +56,7 @@ def test_levels_and_order():
     # Tree order: the lesson page (7, appended last) nests under the lessons index (2).
     assert [e["page"] for e in toc] == [1, 2, 7, 3, 4, 5, 6]
     assert [e["level"] for e in toc] == [1, 1, 2, 1, 1, 2, 3]
-    assert toc[3]["title"].startswith("Course · Changelog - ")
+    assert toc[3]["title"].startswith("Course · מועדים ומטלות - ")
     assert audit_toc(toc, 7)["ok"]
     assert plan["counts"]["derived"] == 7
 

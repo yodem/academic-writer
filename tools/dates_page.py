@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""The page "Course · מועדים ומטלות" of a course book: what is open now, built from the course record.
+
+No log and no model: a line comes from chores.json, the course JSON or the notes of the Lemida watch, and leaves when its date has
+passed. The page is written only when its text changed. It takes the place of the old page "Course · Changelog", so no page moves.
+
+    dates_page.py --course <slug> | --all            print the page (dry run)
+    dates_page.py --all --apply                      write the pages that changed, put the contents list back, archive the notes
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import toc_rebuild as tr  # noqa: E402
+from tools.toc_audit import fetch_toc, load_registry, load_term, not_started, registry_dir  # noqa: E402
+
+TITLE = "Course · מועדים ומטלות"
+OLD_TITLE = "Course · Changelog"
+HINT = "מה פתוח עכשיו: מטלות, מבחנים, מפגשים והודעות אחרונות"
+NEWS_DAYS = 14
+CLOSED = {"submitted", "done", "closed"}
+DAYS = {"Sun": "יום ראשון", "Mon": "יום שני", "Tue": "יום שלישי", "Wed": "יום רביעי", "Thu": "יום חמישי", "Fri": "יום שישי", "Sat": "שבת"}
+WEEKDAYS = {"Mon": 0, "Tue": 1, "Wed": 2, "Thu": 3, "Fri": 4, "Sat": 5, "Sun": 6}
+
+
+def _when(value: object) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value)).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def _day(when: datetime) -> str:
+    clock = "" if when.time() == time(0, 0) else f" {when:%H:%M}"
+    return f"{when.day}.{when.month}.{when.year}{clock}"
+
+
+def _line(when: datetime | None, title: str, url: str = "") -> str:
+    head = f"**{_day(when)}** · " if when else ""
+    link = f" ([למדה]({url}))" if url.startswith("http") else ""
+    return f"- {head}{' '.join(title.split())}{link}"
+
+
+def open_items(course: dict, chores: list[dict], today: date) -> list[tuple[datetime | None, str, str]]:
+    """Open tasks, exams and dated events that are not over yet, each one once, the nearest first."""
+    out, seen = [], set()
+    closed = {str(i) for t in course.get("tasks", []) if t.get("status") in CLOSED for i in t.get("chore_ids", [])}
+    for c in chores:
+        when = _when(c.get("due_at"))
+        if c.get("course") != course["slug"] or c.get("status") != "open" or str(c.get("id")) in closed:
+            continue
+        if when.date() < today if when else c.get("kind") not in {"assignment", "exam"}:
+            continue
+        seen.add(str(c.get("id")))
+        out.append((when, str(c.get("title", "")), str(c.get("url") or "")))
+    for t in course.get("tasks", []):
+        when = _when(t.get("due_at"))
+        if t.get("status") in CLOSED or seen & {str(i) for i in t.get("chore_ids", [])} or when is None or when.date() < today:
+            continue
+        out.append((when, str(t.get("title", "")), str(t.get("url") or "")))
+    unique = {(w, " ".join(title.split())): (w, title, url) for w, title, url in out}
+    return sorted(unique.values(), key=lambda row: (row[0] is None, row[0] or datetime.max, row[1]))
+
+
+def next_meeting(course: dict, term: dict, today: date) -> str | None:
+    """The next date of a weekly slot inside its semester."""
+    semesters, best = term.get("semesters") or {}, None
+    for slot in course.get("slots") or []:
+        day = WEEKDAYS.get(str(slot.get("day")))
+        if day is None:
+            continue
+        for name in ("A", "B") if slot.get("semester") == "yearly" else (slot.get("semester"),):
+            try:
+                start, end = (date.fromisoformat(semesters[name][k]) for k in ("start", "end"))
+            except (KeyError, TypeError, ValueError):
+                continue
+            first = max(today, start)
+            first += timedelta(days=(day - first.weekday()) % 7)
+            if first <= end and (best is None or first < best[0]):
+                best = (first, slot)
+    if best is None:
+        return None
+    when, slot = best
+    return f"{DAYS[slot['day']]}, {when.day}.{when.month}.{when.year}, {slot.get('start', '')}–{slot.get('end', '')}"
+
+
+def recent_notes(files: list[Path], today: date) -> list[dict]:
+    """Announcements and links of the last two weeks, and dated events that are still ahead, newest first, each once."""
+    rows = {}
+    for f in files:
+        try:
+            notes = json.loads(f.read_text(encoding="utf-8")).get("notes", [])
+        except (OSError, ValueError, AttributeError):
+            continue
+        for n in notes:
+            when = _when(n.get("date")) if isinstance(n, dict) else None
+            if when is None or n.get("kind") == "assignment" or when.date() < today - timedelta(days=NEWS_DAYS):
+                continue
+            rows[(n.get("date"), n.get("kind"), n.get("title"))] = n
+    return sorted(rows.values(), key=lambda n: (str(n["date"]), str(n.get("title"))), reverse=True)
+
+
+def freshness(reg: Path, today: date) -> str | None:
+    """A warning when no night of the last two read the dates to the end; the day it did, so an unchanged state changes no text."""
+    try:
+        read_at = _when(json.loads((reg / "nightly-status.json").read_text(encoding="utf-8")).get("read_at"))
+    except (OSError, ValueError, AttributeError):
+        read_at = None
+    if read_at and read_at.date() >= today - timedelta(days=1):
+        return None
+    since = f"{read_at.day}.{read_at.month}.{read_at.year}" if read_at else "לא ידוע"
+    return f"**ייתכן שחסר כאן משהו.** המועדים באתר הקורס נקראו עד הסוף לאחרונה: {since}."
+
+
+def render(course: dict, chores: list[dict], notes: list[dict], term: dict, today: date, warning: str | None = None) -> str:
+    out = [f"# {TITLE}", "",
+           "> Load this page when: you need what is open now in this course: assignments, exams, the next meeting or recent announcements.", "",
+           "הדף נבנה מחדש כל לילה מרשומת הקורס, ולכן אין לכתוב בו. שורה יורדת כשהמועד שלה עבר.", "", *([warning, ""] if warning else [])]
+    items = open_items(course, chores, today)
+    out += ["## מטלות, מבחנים ומועדים", "", *([_line(*i) for i in items] or ["אין כרגע מועד פתוח."]), ""]
+    meeting = next_meeting(course, term, today)
+    if meeting:
+        out += ["## המפגש הבא", "", f"{meeting}. ייתכנו שינויים: ראו את ההודעות.", ""]
+    if course.get("standing"):
+        out += ["## כללי הקורס", "", *[f"- {' '.join(str(s).split())}" for s in course["standing"]], ""]
+    if notes:
+        out += ["## הודעות מהשבועיים האחרונים", "",
+                *[_line(_when(n["date"]), f"{n.get('title', '')}: {n.get('text', '')}".rstrip(": "), str(n.get("url") or "")) for n in notes], ""]
+    if course.get("lemida_course_id"):
+        out += [f"דף הקורס בלמדה: https://lemida.biu.ac.il/course/view.php?id={course['lemida_course_id']}", ""]
+    return "\n".join(out)
+
+
+def _norm(text: str) -> str:
+    return "\n".join(line.rstrip() for line in text.splitlines()).strip()
+
+
+def page_number(toc: list[dict]) -> int | None:
+    pages = {e["page"] for e in toc if str(e.get("title", "")).startswith((TITLE, OLD_TITLE))}
+    return pages.pop() if len(pages) == 1 else None
+
+
+def page_text(book_id: str, page: int) -> str:
+    r = subprocess.run(["trove", "items", "read", book_id, "--pages", str(page), "--json", "--no-session"],
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise RuntimeError(f"reading the page failed: {(r.stderr or r.stdout).strip()}")
+    item = json.loads(r.stdout)["items"][0]
+    if item.get("next"):  # a page in parts is the old log, never this page: treat it as changed
+        return ""
+    return "".join(p["content"] for p in item["pages"])
+
+
+def put_page(book_id: str, page: int, text: str, version: int) -> None:
+    with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8", delete=False) as f:
+        f.write(text)
+    try:
+        r = subprocess.run(["trove", "items", "put", f"{book_id}:{page}", "-f", f.name, "--expect-version", str(version), "--no-session"],
+                           capture_output=True, text=True, timeout=120, env={**os.environ, "TROVE_WRITER": "course-pages"})
+    finally:
+        os.unlink(f.name)
+    if r.returncode != 0:
+        raise RuntimeError(f"writing the page failed: {(r.stderr or r.stdout).strip()}")
+
+
+def restore_toc(course: dict, toc: list[dict], page: int, count: int) -> None:
+    """The write reset the whole contents list. Put the saved one back as it was, repeated pages and all, with this page's new title."""
+    title = f"{TITLE} - {HINT}"
+    saved = [{"title": title if e["page"] == page and str(e["title"]).startswith((TITLE, OLD_TITLE)) else e["title"],
+              "page": e["page"], "level": e.get("level", 1)} for e in toc]
+    r = subprocess.run(["trove", "items", "enrich", course["book_id"], "--toc", json.dumps(saved, ensure_ascii=False), "--no-session"],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        raise RuntimeError(f"the contents list could not be put back: {(r.stderr or r.stdout).strip()}")
+    now, pages, _ = fetch_toc(course["book_id"])
+    if pages != count:
+        raise RuntimeError(f"the book had {count} pages and has {pages} now")
+    if [(e["title"], e["page"], e.get("level", 1)) for e in now] != [(e["title"], e["page"], e["level"]) for e in saved]:
+        raise RuntimeError("Trove does not show the contents list that was put back")
+
+
+def lock(action: str, slug: str) -> bool:
+    script = os.environ.get("BOOK_LOCK") or os.path.expanduser("~/.academic-writer/bin/book-lock.sh")
+    args = [script, action, slug, os.environ.get("BOOK_LOCK_SESSION", "dates-page"), *(["course dates"] if action == "acquire" else [])]
+    return subprocess.run(args, capture_output=True, text=True, timeout=60).returncode == 0
+
+
+def update(course: dict, text: str, reg: Path, files: list[Path]) -> str:
+    slug, book = course["slug"], course["book_id"]
+    if not lock("acquire", slug):
+        return "held: another session is writing in this book"
+    try:
+        toc, count, _ = fetch_toc(book)
+        page = page_number(toc)
+        if page is None:
+            raise RuntimeError(f'the book has no single page "{TITLE}"')
+        version = tr.book_version(book)
+        saved = reg / "toc-work" / f"{slug}.before-dates.json"  # what to put back by hand if this run is stopped half-way
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        state = "unchanged"
+        if _norm(page_text(book, page)) != _norm(text):
+            saved.write_text(json.dumps(toc, ensure_ascii=False), encoding="utf-8")
+            put_page(book, page, text, version)
+            restore_toc(course, toc, page, count)
+            state = f"written on page {page}"
+        done = reg / "queue" / "trove-notes" / "done"
+        for f in files:
+            done.mkdir(parents=True, exist_ok=True)
+            f.replace(done / f.name)
+        return state
+    finally:
+        lock("release", slug)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    which = ap.add_mutually_exclusive_group(required=True)
+    which.add_argument("--all", action="store_true")
+    which.add_argument("--course")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--date", type=date.fromisoformat, default=None, help="build the page for this day")
+    args = ap.parse_args(argv)
+    today, reg = args.date or date.today(), registry_dir()
+    term = load_term(reg)
+    courses = [c for c in load_registry()
+               if c.get("book_id") and (args.all or c["slug"] == args.course) and not not_started(c, term, today)]
+    if not courses:
+        print("no running course with a book" if args.all else f"no running course {args.course!r} with a book", file=sys.stderr)
+        return 0 if args.all else 2
+    chores_file = reg / "chores.json"
+    if not chores_file.exists():  # without the record an empty page would say that nothing is due
+        print(f"{chores_file} is missing: no page was written", file=sys.stderr)
+        return 1
+    chores = json.loads(chores_file.read_text(encoding="utf-8"))
+    warning = freshness(reg, today)
+    failed = 0
+    for c in courses:
+        notes = reg / "queue" / "trove-notes"
+        waiting = sorted(notes.glob(f"{c['slug']}-20*.json"))
+        text = render(c, chores, recent_notes(sorted((notes / "done").glob(f"{c['slug']}-20*.json")) + waiting, today), term, today, warning)
+        if not args.apply:
+            print(f"===== {c['slug']}\n{text}")
+            continue
+        try:
+            print(f"{c['slug']}: {update(c, text, reg, waiting)}")
+        except Exception as exc:  # noqa: BLE001  one course never stops the others
+            print(f"{c['slug']}: ERROR {exc}", file=sys.stderr)
+            failed = 1
+    return failed
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
