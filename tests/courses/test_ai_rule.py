@@ -166,8 +166,28 @@ def test_switched_off_with_a_course_that_is_not_recorded(tmp_path):
 
 def test_switched_off_with_unreadable_records_refuses_nothing(tmp_path):
     (tmp_path / "broken.json").write_text("{")
-    line, _ = off_line(tmp_path, [rule([])])
-    assert "unknown" in line
+    line, found = off_line(tmp_path, [rule([])])
+    assert "unknown, the course records could not be read" in line and found["unread"] is True
+
+
+def test_an_empty_record_is_a_record_without_a_rule():
+    assert "no verified rule is recorded" in ai_rule.one_line(ai_rule.off(ai_rule.resolve({})))
+
+
+@pytest.mark.parametrize("terms", [(), ("one", "two")])
+def test_switched_off_without_a_chosen_term_still_answers(tmp_path, monkeypatch, terms):
+    """No --registry: the term is looked up, and none, or two without a choice, must not end the command."""
+    for name in ("ACADEMIC_TERM", "ACADEMIC_HOME", "COURSES_TERM_DIR", "CLAUDE_PLUGIN_DATA"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ACADEMIC_COURSES_DIR", str(tmp_path / "terms"))
+    for term in terms:
+        (tmp_path / "terms" / term).mkdir(parents=True)
+        (tmp_path / "terms" / term / "term.json").write_text("{}")
+    (tmp_path / ".academic-writer").mkdir()
+    (tmp_path / ".academic-writer" / "ai-rules-off").touch()
+    proc = subprocess.run([sys.executable, str(COURSES_DIR / "courses.py"), "ai-rule", "c"], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert "the course records could not be read" in proc.stdout and "nothing is refused" in proc.stdout
 
 
 @pytest.mark.parametrize("name", ["phases/term.md", "phases/lesson-notes.md", "references/course-book.md", "references/library-refs.md"])

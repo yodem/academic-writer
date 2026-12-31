@@ -34,6 +34,7 @@ def load_registry(reg: Path | None = None, include_finished: bool = False) -> li
     """Active course records (dicts with slug); skips term.json, links.json, slugless files and finished courses."""
     reg = reg or registry_dir()
     out = []
+    term_finished = _term_finished(reg)
     for p in sorted(reg.glob("*.json")):
         if p.name in SKIP_FILES:
             continue
@@ -42,7 +43,7 @@ def load_registry(reg: Path | None = None, include_finished: bool = False) -> li
         except (OSError, ValueError):
             continue
         if isinstance(data, dict) and data.get("slug"):
-            if include_finished or not (_finished(data) or _term_finished(reg)):
+            if include_finished or not (_finished(data) or term_finished):
                 out.append(data)
     return out
 
@@ -72,10 +73,7 @@ def load_term(reg: Path) -> dict:
 
 
 def _term_finished(reg: Path) -> bool:
-    try:
-        return _finished(json.loads((reg / "term.json").read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        return False
+    return _finished(load_term(reg))
 
 
 def has_hint(title: str, course_name: str | None = None) -> bool:

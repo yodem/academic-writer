@@ -24,9 +24,10 @@ def author_off() -> bool:
     return (Path.home() / ".academic-writer" / "ai-rules-off").is_file()
 
 
-def off(found: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The switch refuses nothing, but the rule stays the course's rule: `recorded` is what resolve() found, None for a course not in the records."""
-    return {"status": "off", "allowed": list(ACTIONS), "rules": found["rules"] if found else [], "recorded": found}
+def off(found: dict[str, Any] | None = None, unread: bool = False) -> dict[str, Any]:
+    """The switch refuses nothing, but the rule stays the course's rule: `recorded` is what resolve() found, None when there is
+    no record of the course, and `unread` says that the records themselves could not be read."""
+    return {"status": "off", "allowed": list(ACTIONS), "rules": found["rules"] if found else [], "recorded": found, "unread": unread}
 
 
 def _verified(rule: Any) -> bool:
@@ -79,8 +80,10 @@ def _split(allowed: list[str]) -> str:
                                             ", ".join(a for a in ACTIONS if a not in allowed) or "nothing")
 
 
-def _recorded(found: dict[str, Any] | None) -> str:
+def _recorded(found: dict[str, Any] | None, unread: bool = False) -> str:
     """The course's own rule in words, for the line that is printed while the check is off."""
+    if unread:
+        return "unknown, the course records could not be read"
     if found is None:
         return "unknown, this course is not in the course records"
     if found["status"] == "verified":
@@ -100,7 +103,7 @@ def one_line(found: dict[str, Any]) -> str:
     if found["status"] == "off":
         return ("AI rule of the course: %s. Say this to the student first. The author turned the AI rule check off on this computer, "
                 "so nothing is refused and every action is allowed: %s. The student opens quizzes, submits and makes any declaration."
-                % (_recorded(found.get("recorded")), ", ".join(found["allowed"])))
+                % (_recorded(found.get("recorded"), found.get("unread", False)), ", ".join(found["allowed"])))
     allowed = ", ".join(found["allowed"]) or "nothing"
     refused = ", ".join(a for a in ACTIONS if a not in found["allowed"]) or "nothing"
     if found["status"] == "verified":
