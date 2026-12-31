@@ -370,7 +370,7 @@ def test_nightly_takes_the_extract_lock_around_c4(tmp_path):
     assert_lock_free(tmp_path / "home" / ".academic-writer" / "courses" / "term")
 
 
-def test_new_steps_are_planned_dates_page_and_calendar(tmp_path):
+def test_new_steps_are_planned_trove_notes_and_calendar(tmp_path):
     home = tmp_path / "home"
     (home / ".academic-writer" / "bin").mkdir(parents=True)
     (home / ".academic-writer" / "bin" / "calendar-pending.py").write_text("")
