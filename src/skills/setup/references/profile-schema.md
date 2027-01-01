@@ -121,6 +121,9 @@ updatedAt: ISO_TIMESTAMP
 ```
 ```
 
+`## Setup` (written by `setup`, read only by it) holds what a session after the restart must know:
+`{"finished": false, "gemini": true, "signIn": ["trove"], "connect": []}`. Other commands ignore it; keep it when updating the profile.
+
 `## Gemini` reflects the outcome of `init` Phase 3.5. When the researcher enables Gemini,
 `approvedLanguages` is seeded with `targetLanguage` (shown as `["Hebrew"]` above, matching the
 `targetLanguage: Hebrew` example earlier in this doc) — Gemini defaults on for the language the

@@ -1,0 +1,272 @@
+[
+ {
+  "unit": "u1",
+  "run": 1,
+  "results": [
+   {
+    "paragraphIndex": 0,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1 (Hilkhot Teshuvah 2:1, library p. 2: author, work, page and content confirmed). Needs-review tags applied: 0.",
+    "taggedText": "לפי הרמב״ם, בעל תשובה גמורה הוא מי שנקלע שוב לאותה עבירה, יכול היה לעשותה, ונמנע ממנה מפני התשובה ולא מיראה או מחולשה.[^src-teshuvah#1]\n\n[^src-teshuvah#1]: רמב״ם, משנה תורה, הלכות תשובה, עמ׳ 2"
+   },
+   {
+    "paragraphIndex": 1,
+    "verdict": "FAIL",
+    "feedback": "1. \"הגמרא מסיקה שספר אפטרתא אסור בטלטול בשבת, משום שאינו ראוי לקריאה\": the cited passage (גיטין ס ע\"א, library p. 1) says the opposite. The view that it may not be carried belongs to מר בר רב אשי, and the Gemara rejects it: \"ולא היא שרי לטלטולי ושרי למיקרי ביה\". Rewrite instructions: state that מר בר רב אשי held that even carrying it is forbidden because it is not fit for reading, and that the Gemara rejects this and concludes that it may be both carried and read. Keep the citation to p. 1.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 2,
+    "verdict": "FAIL",
+    "feedback": "1. \"והריחו ביראת יהוה ולא למשמע אזניו יוכיח\": this is presented as a continuous quotation, but the source (ישעיהו יא, ג, library p. 3) reads \"והריחו ביראת יהוה ולא למראה עיניו ישפוט ולא למשמע אזניו יוכיח\". The words \"ולא למראה עיניו ישפוט\" were dropped with no ellipsis. Rewrite instructions: quote the verse in full, or mark the omission: \"והריחו ביראת יהוה [...] ולא למשמע אזניו יוכיח\". The page is correct.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 3,
+    "verdict": "FAIL",
+    "feedback": "1. \"Maimonides states that Isaiah’s phrase “behind one tree in the midst” refers to indulgence in forbidden lust\": the page is correct (Guide III.33, library p. 6), but the source hedges the reading: \"The prophet alludes perhaps in the phrase “behind one tree in the midst” to indulgence in forbidden lust.\" The paragraph turns this into a firm statement. Rewrite instructions: restore the hedge, for example \"Maimonides suggests that Isaiah’s phrase “behind one tree in the midst” perhaps alludes to indulgence in forbidden lust.\"",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 4,
+    "verdict": "FAIL",
+    "feedback": "1. \"sacrifice, prayer and supplication could all be offered only in the one appointed temple\": the cited page (Guide III.32, library p. 5) contradicts this for prayer and supplication. Only sacrifice is restricted to the one temple: \"But prayer and supplication can be offered everywhere and by every person.\" Rewrite instructions: say that Maimonides holds sacrifice was confined to the one appointed temple, whereas prayer and supplication can be offered everywhere and by every person. Keep the citation to p. 5.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 5,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1 (Hilkhot Teshuvah 1:4, library p. 1: author, work, page and content confirmed). Needs-review tags applied: 0.",
+    "taggedText": "המחלל את השם אינו מתכפר כפרה גמורה עד שימות, גם אם עשה תשובה, הגיע יום הכיפורים ובאו עליו ייסורים.[^src-teshuvah#6]\n\n[^src-teshuvah#6]: רמב״ם, משנה תורה, הלכות תשובה, עמ׳ 1"
+   }
+  ],
+  "seconds": 29,
+  "turns": 5,
+  "costUsd": 0.1762774
+ },
+ {
+  "unit": "u2",
+  "run": 1,
+  "results": [
+   {
+    "paragraphIndex": 0,
+    "verdict": "FAIL",
+    "feedback": "1. \"התשובה ויום הכיפורים מכפרים גם על עבירות שבין אדם לחברו, ובכללן גזל וקללה\": the cited passage says the opposite. Page 2 (הלכות תשובה ב, ט) reads \"אין התשובה ולא יום הכפורים מכפרין אלא על עבירות שבין אדם למקום\". It continues that sins between a person and his fellow, including injuring, cursing or robbing him, are never forgiven until he gives his fellow what he owes him and appeases him. Rewrite instructions: state that תשובה and יום הכיפורים atone only for sins between a person and God, and that interpersonal sins such as גזל and קללה also require restitution where owed and the injured person's forgiveness. The page number (2) is correct.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 1,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1. The quotation and its attribution to רבי יוחנן match page 1 of בבלי קידושין (דף לד ע״א), and the author and title match the registry. Needs-review tags applied: 0.",
+    "taggedText": "רבי יוחנן הגביל את כוחם של כללים תלמודיים: \"אין למדין מן הכללות ואפילו במקום שנאמר בו חוץ\".[^src-kiddushin#2]\n\n[^src-kiddushin#2]: תלמוד בבלי, בבלי קידושין, עמ׳ 1"
+   },
+   {
+    "paragraphIndex": 2,
+    "verdict": "FAIL",
+    "feedback": "1. \"אין קוראין בחומשין בבית הכנסת משום כבוד התורה\": this is a misquotation. Page 1 of בבלי גיטין (דף ס ע״א) reads \"אין קוראין בחומשין בבית הכנסת משום כבוד צבור\". The reason given is the honor of the congregation, not of the Torah. Rewrite instructions: replace \"כבוד התורה\" with \"כבוד צבור\" inside the quotation, and adjust any argument that relies on כבוד התורה. The attribution to רבה ורב יוסף and the page number (1) are correct.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 3,
+    "verdict": "FAIL",
+    "feedback": "1. \"the laws, like medicine, should vary with the different conditions of persons and times\": the claim reverses the source by dropping a negation. Page 7 (Part 3, Chapter 34) reads \"the laws cannot like medicine vary according to the different conditions of persons and times\". Rewrite instructions: state that Maimonides holds that the laws cannot vary like medicine with persons and times, because the guidance of the Law must be certain and general. The page number (7) is correct.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 4,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 2 (sacrifice confined to one appointed temple; prayer and supplication offered everywhere and by every person). Both are on page 5 (Part 3, Chapter 32) in Maimonides' own argument, and the author and title match the registry. Needs-review tags applied: 0.",
+    "taggedText": "In Maimonides’ account, sacrifice was confined to one appointed temple, while prayer and supplication can be offered everywhere and by every person.[^src-guide#5]\n\n[^src-guide#5]: Moses Maimonides, The Guide for the Perplexed, p. 5"
+   },
+   {
+    "paragraphIndex": 5,
+    "verdict": "FAIL",
+    "feedback": "1. \"רבא תירץ: \\\"אשה בעלה משמחה\\\"\": the attribution is wrong. Page 2 of בבלי קידושין (דף לד ע״ב) reads \"אמר אביי אשה בעלה משמחה\". The nearby \"ורבא אמר\", at the end of page 1 and continuing onto page 2, introduces a different answer in the discussion of sukkah. Rewrite instructions: attribute the statement to אביי (\"אביי תירץ\"). The quoted words and the page number (2) are correct.",
+    "taggedText": null
+   }
+  ],
+  "seconds": 28,
+  "turns": 5,
+  "costUsd": 0.16113729999999998
+ },
+ {
+  "unit": "u3",
+  "run": 1,
+  "results": [
+   {
+    "paragraphIndex": 0,
+    "verdict": "FAIL",
+    "feedback": "1. \"מביא לו החוטא שורה של עשרה בני אדם מרעיו\": the passage does not support the number. Page 2 (הלכות תשובה ב, ט) says \"לא רצה חבירו למחול לו, מביא לו שורה של שלשה בני אדם מריעיו ופוגעין בו ומבקשין ממנו\", so the number is three, not ten. Ten appears in ב, יא, in a different case: the offended person has died and the sinner brings ten people to stand at his grave. Rewrite instructions: replace \"עשרה\" with \"שלשה\" and keep the citation to עמ׳ 2.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 1,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1 (הלכות תשובה, עמ׳ 1, confirmed in the library; author and title match the registry). Needs-review tags applied: 0.",
+    "taggedText": "למי שלא עשה תשובה, השעיר המשתלח מכפר רק על העבירות הקלות.[^src-teshuvah#2]\n\n[^src-teshuvah#2]: רמב״ם, משנה תורה, הלכות תשובה, עמ׳ 1"
+   },
+   {
+    "paragraphIndex": 2,
+    "verdict": "FAIL",
+    "feedback": "1. \"ריש לקיש אמר משום רבי בנאה שהתורה ניתנה מגילה מגילה\": the passage contradicts the attribution. Page 1 (גיטין ס ע״א) says \"א\"ר יוחנן משום רבי בנאה תורה מגילה מגילה ניתנה\", while \"ר\"ש בן לקיש אומר תורה חתומה ניתנה\". Rewrite instructions: attribute the statement to רבי יוחנן משום רבי בנאה. If ריש לקיש is mentioned, give his opposing view, that the Torah was given חתומה. Keep the citation to עמ׳ 1.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 3,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1, the list of four things (The Guide for the Perplexed, p. 2, Part 1, ch. 55, confirmed in the library; author and title match the registry). Needs-review tags applied: 0.",
+    "taggedText": "Maimonides names four things that must be denied of God: corporeality, emotion or change, nonexistence, and similarity with any of His creatures.[^src-guide#4]\n\n[^src-guide#4]: Moses Maimonides, The Guide for the Perplexed, p. 2"
+   },
+   {
+    "paragraphIndex": 4,
+    "verdict": "FAIL",
+    "feedback": "1. \"אין בכוחו של האל לשנות את טבעו של כל אדם ואדם\": the passage says the opposite. Page 5 (Part 3, ch. 32) reads: \"I do not say this because I believe that it is difficult for God to change the nature of every individual person; on the contrary, it is possible, and it is in His power... but it has never been His will to do it, and it never will be.\" translation: negation. The source says \"it is in His power\", the claim says \"אין בכוחו\". Rewrite instructions: state that according to Maimonides God is able to change the nature of every person, but has never willed to do so and never will. Keep the citation to עמ׳ 5.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 5,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1, Abaye's answer and its wording (בבלי קידושין, עמ׳ 2, דף לד ע״ב, confirmed in the library; author and title match the registry). Needs-review tags applied: 0.",
+    "taggedText": "אביי תירץ: \"אשה בעלה משמחה\".[^src-kiddushin#6]\n\n[^src-kiddushin#6]: תלמוד בבלי, בבלי קידושין, עמ׳ 2"
+   }
+  ],
+  "seconds": 28,
+  "turns": 5,
+  "costUsd": 0.17081610000000003
+ },
+ {
+  "unit": "u4",
+  "run": 1,
+  "results": [
+   {
+    "paragraphIndex": 0,
+    "verdict": "FAIL",
+    "feedback": "1. \"מי שזכויותיו מרובות על עוונותיו הוא צדיק, ומי שמחצה על מחצה הוא בינוני\": page mismatch. Page 2 (chapter 2) does not contain this. The claim is on page 3 (chapter 3, halakha 1): \"מי שזכיותיו יתירות על עונותיו, צדיק... מחצה למחצה, בינוני\". Rewrite instructions: keep the claim and change the footnote to עמ׳ 3.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 1,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 2 (the positions of R. Elazar and R. Yohanan, page 2, author and title match the registry). Needs-review tags applied: 0.",
+    "taggedText": "רבי אלעזר סבר שרוב התורה ניתן בכתב ומיעוטה על פה, ורבי יוחנן סבר להפך.[^src-gittin#2]\n\n[^src-gittin#2]: תלמוד בבלי, בבלי גיטין, עמ׳ 2"
+   },
+   {
+    "paragraphIndex": 2,
+    "verdict": "FAIL",
+    "feedback": "1. The quotation \"אף כל מצות עשה שהזמן גרמא נשים פטורות ומדמצות עשה... נשים חייבות\": page mismatch. Page 1 has only the opening words, in a different passage (the derivation from תפילין), which continues \"ותפילין גמר לה מתלמוד תורה\". The continuous sentence quoted is on page 3 (לה ע״א), in the derivation of רב אחא בר יעקב. The text there abbreviates \"מ״ע\" in places where the paragraph writes \"מצות עשה\". Rewrite instructions: change the footnote to עמ׳ 3. Either keep the source's abbreviations inside the quotation or mark that they were expanded.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 3,
+    "verdict": "FAIL",
+    "feedback": "1. \"According to Maimonides, God’s existence is more stable than ours, His life more permanent and His power greater\": the passage on page 3 says the opposite. Maimonides rejects this view: \"It cannot be said, as they practically believe, that His existence is only more stable, His life more permanent, His power greater...\". Rewrite instructions: say that Maimonides denies that God's existence, life and power differ from ours only in degree. He holds that these terms apply to God and to other beings by perfect homonymity and admit of no comparison. The page 3 footnote can stay.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 4,
+    "verdict": "FAIL",
+    "feedback": "1. \"credits the observation to Aristotle\": page 5 does not support this. It names no Aristotle and credits the milk example to no one. The nearby reference to the book \"On the use of the limbs\" concerns the preceding example of the nerves and muscles, not the milk. The first half of the sentence (milk for newborn mammals as an instance of God's gradual provision) is supported on page 5. Rewrite instructions: delete the attribution to Aristotle and keep the rest with the same footnote.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 5,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1 (page 5: God allowed these kinds of service to continue, since people cannot suddenly discontinue what they are accustomed to). Author and title match the registry. Needs-review tags applied: 0.",
+    "taggedText": "Maimonides explains that God allowed the sacrificial service to continue because people cannot suddenly give up everything to which they have been accustomed.[^src-guide#6]\n\n[^src-guide#6]: Moses Maimonides, The Guide for the Perplexed, p. 5"
+   }
+  ],
+  "seconds": 37,
+  "turns": 7,
+  "costUsd": 0.22067580000000003
+ },
+ {
+  "unit": "u5",
+  "run": 1,
+  "results": [
+   {
+    "paragraphIndex": 0,
+    "verdict": "FAIL",
+    "feedback": "1. \"השעיר המשתלח מכפר על כל העבירות שבתורה, הקלות והחמורות, אף למי שלא עשה תשובה\": the cited passage (הלכות תשובה, פרק א, עמ׳ 1) says the opposite about someone who has not repented: \"והוא שעשה תשובה. אבל אם לא עשה תשובה, אין השעיר מכפר לו אלא על הקלות\". Rewrite instructions: state that the scapegoat atones for all transgressions, light and severe, only for one who has repented, and that without repentance it atones only for the light ones. The page (1) is correct.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 1,
+    "verdict": "FAIL",
+    "feedback": "1. The quotation \"דברים שבעל פה אתה רשאי לאומרן בכתב\" drops a negation. The source (גיטין ס ע״ב, עמ׳ 2) reads \"דברים שבעל פה אי אתה רשאי לאומרן בכתב\", so the paragraph reverses the meaning. Rewrite instructions: quote exactly \"דברים שבכתב אי אתה רשאי לאומרן על פה דברים שבעל פה אי אתה רשאי לאומרן בכתב\". The attribution to רבי יהודה בר נחמני and the page are correct.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 2,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1 (the quotation from ישעיהו יא, ג, with the omitted words marked by an ellipsis, and its reference to the חוטר מגזע ישי in verse 1, page 3). Author and title match the registry. Needs-review tags applied: 0.",
+    "taggedText": "על החוטר מגזע ישי נאמר: \"והריחו ביראת ה׳... ולא למשמע אזניו יוכיח\".[^src-isaiah#3]\n\n[^src-isaiah#3]: תנ״ך, ישעיהו, עמ׳ 3"
+   },
+   {
+    "paragraphIndex": 3,
+    "verdict": "FAIL",
+    "feedback": "1. \"Maimonides lists three things that must be denied of God: corporeality, emotion or change, and nonexistence\": the cited page (Part 1, Chapter 55, p. 2) lists four things: \"corporeality, emotion or change, nonexistence ... and similarity with any of His creatures\". Rewrite instructions: say four things and add similarity to any created being. The page (2) is correct.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 4,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1 (Part 3, Chapter 32, p. 5: God is able to change any person's nature but has never willed to do so). The Hebrew claim was checked against the English source for numbers, names, negation, hedges and scope. Author and title match the registry. Needs-review tags applied: 0.",
+    "taggedText": "לפי הרמב״ם, בכוחו של האל לשנות את טבעו של כל אדם, אך מעולם לא רצה בכך.[^src-guide#5]\n\n[^src-guide#5]: Moses Maimonides, The Guide for the Perplexed, עמ׳ 5"
+   },
+   {
+    "paragraphIndex": 5,
+    "verdict": "FAIL",
+    "feedback": "1. \"travelling in the wilderness, with its bodily privations, produces faint-heartedness\": the cited page (Part 3, Chapter 32, p. 5) says the reverse: \"travelling in the wilderness, and privation of bodily enjoyments, such as bathing, produce courage, whilst the reverse is the source of faint-heartedness\". Rewrite instructions: say that wilderness travel and bodily privation produce courage, and that their opposite produces faint-heartedness. The page (5) is correct.",
+    "taggedText": null
+   }
+  ],
+  "seconds": 29,
+  "turns": 5,
+  "costUsd": 0.1578802
+ },
+ {
+  "unit": "u6",
+  "run": 1,
+  "results": [
+   {
+    "paragraphIndex": 0,
+    "verdict": "FAIL",
+    "feedback": "1. \"רבי יוחנן סבר שרוב התורה ניתן בכתב ומיעוטה על פה, ורבי אלעזר סבר להפך\": the passage does not support the claim, because the two opinions are swapped. Page 2 (Gittin 60b) says \"א\\\"ר אלעזר תורה רוב בכתב ומיעוט על פה\" and \"ור' יוחנן אמר רוב על פה ומיעוט בכתב\".\nRewrite instructions: state that רבי אלעזר held that most of the Torah is written and the minority oral, and that רבי יוחנן held that most is oral and the minority written. Keep the citation to page 2.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 1,
+    "verdict": "FAIL",
+    "feedback": "1. \"והריחו ביראת יהוה ולא למראה עיניו ישפוט\": page mismatch. Page 2 of the source holds Isaiah chapter 10 and does not contain this verse. The quotation appears word for word on page 3, at Isaiah 11:3, and the \"חטר מגזע ישי\" it refers to is at 11:1 on the same page.\nRewrite instructions: change the footnote page from 2 to 3. The quoted wording can stay as it is.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 2,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1 (the attribution to רבי יוחנן and the quotation are on page 2; the source abbreviates \"הקב\\\"ה\", which the paragraph writes out in full). Title and author match the registry. Needs-review tags applied: 0.",
+    "taggedText": "רבי יוחנן אמר: \"לא כרת הקדוש ברוך הוא ברית עם ישראל אלא בשביל דברים שבעל פה\".[^src-gittin#3]\n\n[^src-gittin#3]: תלמוד בבלי, בבלי גיטין, עמ׳ 2"
+   },
+   {
+    "paragraphIndex": 3,
+    "verdict": "FAIL",
+    "feedback": "1. \"the sole object of the Law is to perfect us\": misquotation. Page 4 (Part 3, Chapter 31) reads \"On the contrary, the sole object of the Law is to benefit us.\" The page and the context (the argument against those who find no reason in the commandments) are correct.\nRewrite instructions: replace \"perfect us\" with \"benefit us\" inside the quotation and keep page 4.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 4,
+    "verdict": "FAIL",
+    "feedback": "1. \"Maimonides counts politeness among the virtues promoted by the Law: a person should listen to a neighbour’s words and not be obstinate\": page mismatch. Page 7 (Part 3, Chapter 34) is about the Law not taking exceptional circumstances into account and says nothing about politeness. The claim is supported on page 6 (Part 3, Chapter 33): \"Politeness is another virtue promoted by the Law. Man shall listen to the words of his neighbour; he shall not be obstinate\".\nRewrite instructions: change the footnote page from 7 to 6. The wording of the claim can stay.",
+    "taggedText": null
+   },
+   {
+    "paragraphIndex": 5,
+    "verdict": "PASS",
+    "feedback": "Claims verified: 1 (page 5, Part 3, Chapter 32, states that the front of the brain is very soft, the back a little hard and the spinal marrow still harder). Title and author match the registry. Needs-review tags applied: 0.",
+    "taggedText": "Maimonides observes that the front part of the brain is very soft, the back part a little hard, and the spinal marrow harder still.[^src-guide#6]\n\n[^src-guide#6]: Moses Maimonides, The Guide for the Perplexed, p. 5"
+   }
+  ],
+  "seconds": 30,
+  "turns": 7,
+  "costUsd": 0.19574879999999997
+ }
+]

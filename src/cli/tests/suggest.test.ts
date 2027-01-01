@@ -79,6 +79,7 @@ test('synthesis, punctuation and audit notes become suggestions and comments; re
     { paragraphIndex: 1, verdict: 'FAIL', feedback: 'no source supports the claim', taggedText: null },
   ] });
   assert.equal(audit.notes, 2);
+  assert.deepEqual(audit.unanswered, []);
   assert.equal(draftOf(at.root), DRAFT);
   docx(at);
   const drafted = texts(at.word, 'reject');
@@ -105,6 +106,20 @@ test('synthesis, punctuation and audit notes become suggestions and comments; re
   // no suggestion spans a footnote mark
   for (const one of part(made, 'word/document.xml').match(/<w:del [\s\S]*?<\/w:del>/gu) ?? []) assert.doesNotMatch(one, /footnoteReference/u);
   assert.equal(finish(openStore(at.root, at.word), 'w1').wrote, false);
+});
+
+test('a paragraph the auditor left out or judged twice is named and gets a note, never a silent pass', () => {
+  const at = project();
+  const pass = (paragraphIndex: number) => ({ paragraphIndex, verdict: 'PASS', feedback: 'ok', taggedText: null });
+  const left = recordAudit(at.root, 'w1', 'u1', { results: [pass(0)] });
+  assert.deepEqual(left.unanswered, [1]);
+  assert.equal(left.notes, 1);
+  const twice = recordAudit(at.root, 'w1', 'u1', { results: [pass(0), pass(1), { ...pass(1), verdict: 'FAIL' }] });
+  assert.deepEqual(twice.unanswered, [1]);
+  assert.equal(twice.notes, 1);
+  // the second, whole answer takes the place of the note
+  const whole = recordAudit(at.root, 'w1', 'u1', { results: [pass(0), pass(1)] });
+  assert.deepEqual([whole.unanswered, whole.notes], [[], 0]);
 });
 
 test('a tag that reached a draft is moved to the notes, and the listed fixes are suggestions', () => {

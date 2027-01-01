@@ -3,6 +3,12 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+### Changed
+- **Setup is two short forms and one restart.** It asks your field, language, citation style and role together, then once what to install and connect. It shows only what is missing on your computer, keeps your answers for the next project folder, and after the restart goes straight to testing the Gemini key. On Windows the three free programs are one line to paste. The PageIndex question moved to `/academic-writer:setup update-tools`.
+### Fixed
+- **The citation check always gives its verdicts.** On long sections it sometimes stopped after checking and never wrote them down, so good paragraphs could be rewritten for nothing. It is now sent back once to finish, and a paragraph that still has no verdict is named as not checked and never counts as passed.
+### Added
+- **A test of the citation check on real sources** (`evals/citation-audit`): paragraphs with known wrong quotations, pages, speakers and claims, and correct ones beside them.
 
 ## [0.28.0] — 2026-12-31
 ### Added

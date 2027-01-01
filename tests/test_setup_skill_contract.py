@@ -58,9 +58,9 @@ def test_setup_writes_home_md_with_role_and_identity():
 
 def test_setup_role_vocabulary_is_the_canonical_set():
     block = SETUP.split("### 2b", 1)[1].split("### 2c", 1)[0]
-    options = block.split("```python", 1)[1].split("```", 1)[0]
+    options = next(q for q in _questions(SETUP) if '"header": "Your role"' in q)
     assert "teach" not in options.lower().replace("you teach courses", "")
-    assert "Lecturer" in block and "Student" in block and "Researcher" in block
+    assert "Lecturer" in options and "Student" in options and "Researcher" in options
     assert "`student`, `lecturer` or `researcher`" in block
     assert "Teacher" not in SETUP
 
@@ -95,6 +95,43 @@ def _ask_blocks(text):
     return [b for b in re.findall(r"```python\n(.*?)```", text, re.S) if "AskUserQuestion" in b]
 
 
+def _questions(text):
+    """Every single question: one AskUserQuestion call can hold up to four of them."""
+    return [q for block in _ask_blocks(text) for q in re.split(r'(?="question"\s*:)', block)[1:]]
+
+
+def test_setup_is_two_forms_and_one_look_at_a_paragraph():
+    """The researcher is stopped three times for questions, whatever is missing on the computer."""
+    forms = [re.findall(r'"header":\s*"([^"]*)"', block) for block in _ask_blocks(SETUP)]
+    assert forms == [["Field", "Language", "Citations", "Your role"], ["Home folder", "Add-ons", "Tools", "Gemini key"]]
+    assert [re.findall(r'"header":\s*"([^"]*)"', block) for block in _ask_blocks(FINISH)] == [["Tone check"]]
+
+
+def test_one_call_never_holds_more_than_four_questions():
+    for path in SKILLS.rglob("*.md"):
+        for block in _ask_blocks(path.read_text(encoding="utf-8")):
+            assert len(re.findall(r'"question"\s*:', block)) <= 4, path
+
+
+def test_setup_keeps_known_answers_and_resumes_without_a_question():
+    known = SETUP.split("## Step 1", 1)[1].split("## Step 2", 1)[0]
+    assert "home.md" in known and "not asked" in known and "AskUserQuestion" not in known
+    assert "do not ask where to start" in SETUP
+    # what a new session after the restart needs is written down: choices, and sign-ins still to do
+    start = SETUP.split("## Step 1", 1)[0]
+    assert '"finished": false' in start and "signIn" in start and "show neither form" in start
+    saved = SETUP.split("## Step 3", 1)[1].split("## Step 4", 1)[0]
+    assert '"signIn": ["trove"]' in saved and '"finished": false' in saved
+    assert '"finished": true' in SETUP.split("## Step 7", 1)[1]
+
+
+def test_missing_windows_programs_are_one_line_to_paste():
+    before = SETUP.split("## Step 1", 1)[0]
+    line = next(l for l in before.splitlines() if l.count("winget install") == 3)
+    for program in ("Git.Git", "OpenJS.NodeJS.LTS", "Python.Python.3.12"):
+        assert program in line
+
+
 def test_no_ask_user_question_block_has_empty_or_missing_options():
     bad = []
     for path in sorted(SKILLS.rglob("*.md")):
@@ -107,7 +144,7 @@ def test_no_ask_user_question_block_has_empty_or_missing_options():
 def test_ask_user_question_blocks_have_two_to_four_options():
     bad = []
     for path in sorted([*SKILLS.rglob("SKILL.md"), *SKILLS.rglob("phases/*.md")]):
-        for block in _ask_blocks(path.read_text(encoding="utf-8")):
+        for block in _questions(path.read_text(encoding="utf-8")):
             n = len(re.findall(r'\{"label"', block))
             if n and not 2 <= n <= 4:
                 bad.append(f"{path.relative_to(ROOT)}: {n} options")
@@ -117,10 +154,9 @@ def test_ask_user_question_blocks_have_two_to_four_options():
 def test_setup_sample_paragraph_is_not_printed_then_asked_in_one_turn():
     block = FINISH.split("## Step 6", 1)[1].split("## Step 8", 1)[0]
     assert "references/finish.md" in SETUP.split("## Step 6", 1)[1].split("## Step 7", 1)[0]
-    # the paragraph travels inside the question text, or the turn ends before asking
+    # the paragraph travels inside the question text
     assert "inside the question text" in block
     assert "<THE 2-4 SENTENCES>" in block
-    assert "two turns" in block
     # the rule is stated once for the whole wizard
     assert re.search(r"Never print-then-ask in one turn", SETUP)
     assert "may not be shown" in SETUP

@@ -28,6 +28,9 @@ export interface HookResult {
   continue: boolean;
   suppressOutput?: boolean;
   systemMessage?: string;
+  /** SubagentStop: 'block' sends the agent back to work with `reason` as its next instruction. */
+  decision?: 'block';
+  reason?: string;
   hookSpecificOutput?: {
     hookEventName?: string;
     additionalContext?: string;

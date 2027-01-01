@@ -197,6 +197,8 @@ Judge each paragraph independently: one paragraph's verdict never changes anothe
 
 ## Output (structured, batched)
 
+Your last message is the verdicts themselves. Never end with a sentence saying that the checks are done or that you are about to write them up: nobody asks again, and every paragraph of the batch is then left unchecked. Write the block in that same message.
+
 Your entire response is exactly one fenced ```` ```json ... ``` ```` block containing a `results` array, with nothing before or after it. One entry per `PARAGRAPH_INDEX` you were given, no more and no fewer:
 
 <output_example>
@@ -225,6 +227,7 @@ Your entire response is exactly one fenced ```` ```json ... ``` ```` block conta
 Field rules:
 - `paragraphIndex`: one of the `PARAGRAPH_INDEX` values you were given, each exactly once. The calling skill treats an omitted or duplicated index as an ERROR for that paragraph, never a silent pass.
 - `verdict`: `PASS`, `FAIL` or `PARTIAL`, as defined in Step 3.
+- Inside a JSON string, escape every straight quotation mark (`\"`) and write a line break as `\n`. Hebrew quotations use straight marks, so this matters in almost every batch.
 - `feedback`: on `PASS`, one line saying what was verified (claims verified, tags applied, and which fields). On `FAIL`/`PARTIAL`, the numbered issues (exact claim text plus the reason: no footnote, no matching passage, page mismatch, passage does not support the claim, `metadata_mismatch: <field> cited=X registry=Y`), followed by rewrite instructions specific enough for a redraft to act on: give the correct page or value when you found it, or say to mark a field `[?]` when you could not confirm it.
 - `taggedText`: on `PASS`, the full paragraph with any `[NEEDS REVIEW: ...]` tags inlined, exactly as it should be committed. On `FAIL`/`PARTIAL`, `null`; the calling skill writes nothing back for a paragraph that did not pass.
 

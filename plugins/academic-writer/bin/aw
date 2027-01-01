@@ -55683,6 +55683,11 @@ function verdictsOf(answer) {
     return { paragraphIndex: Number(row.paragraphIndex), verdict: String(row.verdict), feedback: String(row.feedback ?? ""), taggedText: typeof row.taggedText === "string" ? row.taggedText : null };
   });
 }
+function completed(paragraphs2, given) {
+  const unanswered = paragraphs2.flatMap((_, index) => given.filter((row) => row.paragraphIndex === index).length === 1 ? [] : [index]);
+  const missing2 = unanswered.map((paragraphIndex) => ({ paragraphIndex, verdict: "PARTIAL", feedback: "the citation check gave no clear verdict on this paragraph.", taggedText: null }));
+  return { verdicts: [...given.filter((row) => !unanswered.includes(row.paragraphIndex)), ...missing2], unanswered };
+}
 function notesOf(unitId, paragraphs2, verdicts) {
   const notes = [];
   const missed = [];
@@ -55711,10 +55716,11 @@ function keepNotes(project, runId2, unitId, indexes, notes) {
 function recordAudit(project, runId2, unitId, answer) {
   const draft = draftFileOf(project, unitId);
   if (!existsSync17(draft)) throw fail6(`there is no draft ${unitId}`);
-  const verdicts = verdictsOf(answer);
-  const { notes, missed } = notesOf(unitId, paragraphsOf(readText3(draft)), verdicts);
+  const paragraphs2 = paragraphsOf(readText3(draft));
+  const { verdicts, unanswered } = completed(paragraphs2, verdictsOf(answer));
+  const { notes, missed } = notesOf(unitId, paragraphs2, verdicts);
   keepNotes(project, runId2, unitId, null, notes);
-  return { unit: unitId, notes: notes.length, notApplied: missed };
+  return { unit: unitId, notes: notes.length, notApplied: missed, unanswered };
 }
 function separateDraftTags(project, runId2, unitIds) {
   let found = 0;
@@ -55961,7 +55967,7 @@ function compare(store2, options) {
   const now = paragraphsOf(newRaw);
   if (old.length !== map.rows.length) throw fail6('the --old file was changed: run "aw suggest text" again');
   const batch = { comments: [], missed: [] };
-  const audit = options.audit === void 0 ? [] : verdictsOf(options.audit);
+  const audit = options.audit === void 0 ? [] : completed(now, verdictsOf(options.audit)).verdicts;
   const { notes, missed } = notesOf("edit", now, audit);
   batch.missed.push(...missed);
   const failed = new Set(audit.filter((row) => row.verdict === "FAIL").map((row) => row.paragraphIndex));

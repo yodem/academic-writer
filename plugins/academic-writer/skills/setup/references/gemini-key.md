@@ -47,23 +47,11 @@ Print these as a list, then end your turn with "Tell me when you have copied the
 
 ## Storing the key
 
-Ask with `AskUserQuestion`:
-
-```python
-AskUserQuestion(questions=[{
-  "question": "Where would you like to keep your Gemini key?",
-  "header": "Key storage",
-  "options": [
-    {"label": "Plugin settings (recommended)", "description": "Claude Code keeps it in your computer's keychain. Nothing to edit by hand."},
-    {"label": "My shell profile", "description": "A line in a settings file on your computer. Use this if you run other tools that also need the key."}
-  ],
-  "multiSelect": false
-}])
-```
+Use Option A without asking. Option B is for a researcher who asks for it, or when Option A did not work.
 
 ### Option A — Plugin settings (kept in the keychain)
 
-Print these steps, then end your turn ("Tell me when it is saved"). The `/plugin` screen is a text menu inside Claude Code:
+Print these steps, then end your turn (`init`: "Tell me when it is saved"; `setup` prints the restart steps in the same message). The `/plugin` screen is a text menu inside Claude Code:
 move with the up and down arrow keys, press Enter to choose, Esc to go back. (Clicking with the mouse may not work there.)
 
 1. Click in the prompt box at the bottom of Claude Code, type `/plugin` and press Enter. A menu opens.
