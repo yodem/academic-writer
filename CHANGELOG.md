@@ -3,7 +3,10 @@
 All notable changes to the academic-writer plugin are documented here.
 
 ## [Unreleased]
+
+## [0.28.0] — 2026-12-31
 ### Added
+- **One voice for everything you write, in a Trove book you can read.** With Trove, your writing style is a book of plain pages: what all your writing shares, and one page for each kind (academic prose, posts, books). Trove's book-writer agent writes it and the plugin only reads it. `/academic-writer:setup voice` turns your present style into such a book. Corrections you make in a draft are used at once and wait on your computer until the agent files them. A page that cannot be read is named, and the last good copy stays in use.
 - **An edit now says which facts it changed.** After `edit` or `edit-section` the plugin compares numbers, numbers written in Hebrew letters, quotations, citation marks and the source references it recognises by code, lists every difference, and always runs the citation check when there is one.
 - **Facts for your AI-use declaration.** At the end of a new article you get what the run record shows: the steps, the models and how paragraphs fared in the citation check. You word the declaration.
 - **Claims from sources in another language are checked more closely.** The citation check compares numbers, names, negation, hedges and scope one by one, and tags a translated quotation that is not marked as your translation.
@@ -18,6 +21,7 @@ All notable changes to the academic-writer plugin are documented here.
 - The architect is pointed at the outline schema where it really is.
 - **The citation floor runs on a new article.** It reads `evidence.json` as well as `sources.json`, so a missing `sources.json` no longer stops it, and it prints the counts of each unit.
 ### Changed
+- **`aw voice push` is gone.** Nothing writes your style into Trove behind your back. An older version of the plugin cannot read the new book: it says so and changes nothing. Update it on every computer.
 - **A course book shows what is open now, not a log.** Its page "Course · Changelog" becomes "Course · מועדים ומטלות": open assignments and exams, the next meeting and the announcements of the last two weeks. A program builds it every night, without a model, and a line leaves when its date has passed. Copy the step `f2` of the example nightly script into your own script.
 - **`write ideate` tests each research question** (too broad, assumes its answer, settled by a yes or a lookup) and calls a gap what it is: something not found in your library.
 

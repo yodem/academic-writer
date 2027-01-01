@@ -161,7 +161,7 @@ test('a cut line in a ledger file is named and takes no later charge with it', (
   } finally { warned.mock.restore(); }
 });
 
-test('old rows with a prefixed or unpriced model are counted with a notice, not refused; a new request stays blocked', async () => {
+test('old rows with a prefixed or unpriced model are counted with a notice, not refused; a new request stays blocked', atPrice('2026-12-31', async () => {
   const warned = mock.method(process.stderr, 'write', () => true);
   try {
     const old = (model: string, tokens: number): void => appendLedger({ run_id: 'legacy', step: 'write.draft', provider: 'gemini', model, input_tokens: tokens, output_tokens: tokens, cost_usd: null, latency_ms: 0, exit: 'OK', same_family: false });
@@ -187,7 +187,7 @@ test('old rows with a prefixed or unpriced model are counted with a notice, not 
     await assert.rejects(ask('legacy', { model: 'gemini-2.5-flash' }), /no price for model gemini-2\.5-flash/);
     assert.equal(sent, 0);
   } finally { warned.mock.restore(); }
-});
+}));
 
 test('an old row is priced at the 2026 rate also after 1 January 2027', atPrice('2027-01-02', async () => {
   appendLedger({ run_id: 'old-2027', step: 'write.draft', provider: 'gemini', model: 'gemini-3.8-flash', input_tokens: 0, output_tokens: 500_000, cost_usd: null, latency_ms: 0, exit: 'OK', same_family: false });

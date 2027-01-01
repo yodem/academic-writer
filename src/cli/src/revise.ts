@@ -9,7 +9,7 @@ import { callGemini } from './gemini.ts';
 import { Budget } from './ledger.ts';
 import { dataDir, inProject, isInside, projectDir, realPath } from './paths.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
-import { appendVoicePair, writeVoiceStyleWords } from './voice.ts';
+import { appendVoicePair, voiceFromBook, writeVoiceStyleWords } from './voice.ts';
 import { emit, endRunOnError, startRunOnce } from './activity.ts';
 import { checkPlan, decisionOf, fileRef, loadState, openStore, pending, recordRevision, requireCurrent, requireSameFile, returnTo, shapeProblems, splitName, textsOf, threadGone, toAudit, wordsOf, type ApplyResult, type Outcome, type Problem, type ReadResult, type ReviewState, type Store, type StoredComment, type Texts, type ToAudit } from './comments.ts';
 import { applyNext, finishedRound, strayCopies, type Next } from './writes.ts';
@@ -97,9 +97,11 @@ async function applyItems(plan: RevisePlan): Promise<Applied> {
       const dir = voiceDir(); mkdirSync(dir, { recursive: true });
       const { before, after } = item.proposal;
       if (before || after) appendVoicePair({ before: String(before ?? ''), after: String(after ?? ''), source: plan.runId }, dataOverride ?? dataDir());
-      if (item.proposal.styleWords !== undefined) writeVoiceStyleWords(item.proposal.styleWords, dataOverride ?? dataDir());
+      const wordsInBook = item.proposal.styleWords !== undefined && voiceFromBook(dataOverride ?? dataDir());
+      if (item.proposal.styleWords !== undefined && !wordsInBook) writeVoiceStyleWords(item.proposal.styleWords, dataOverride ?? dataDir());
       if (item.proposal.terms !== undefined) writeFileSync(join(projectDir(), '.academic-helper', 'terms.json'), JSON.stringify(item.proposal.terms, null, 2), 'utf8');
-      applied.push(item.id);
+      if (wordsInBook) notMade.push({ id: item.id, reason: 'the style words live on the page "Voice · Words" of the voice book in Trove; give this to the trove:book-writer agent: ' + JSON.stringify(item.proposal.styleWords) });
+      if (wordsInBook && !before && !after && item.proposal.terms === undefined) deferred.push(item.id); else applied.push(item.id);
     }
   }
   emit(plan.runId, 'revise', 'step_end', { step: 'update-draft' });

@@ -55,7 +55,7 @@ PYTHON
 the same author, used to key cross-project Trove voice-profile lookups (see
 `${CLAUDE_PLUGIN_ROOT}/skills/setup/voice-sync.sh`). Derived once during `init` Phase 2 Step 1 and confirmed with the
 user; should not be changed casually afterward since it identifies the author's Trove
-`Voice Profile — <author_key>` book across every project.
+`Voice Store — <author_key>` book across every project.
 
 ## Profile File Format
 

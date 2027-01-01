@@ -14,15 +14,18 @@ Run `aw --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" voice exemplars 
 
 ## Derive moves
 
+Skip this when the voice comes from a voice book: its rules are written there.
+
 Run `aw --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" voice moves --run-id "voice-moves"`. This makes one Gemini call and writes `rules.md`, a short list of the author's characteristic writing moves. Go through the rules with the author and adjust any they do not recognise. The maximum number of lines is set in `thresholds.json > voice.bundle.maxRuleLines`.
 
-## Sync (only with Trove)
+## The voice book (only with Trove)
 
 Skip this section unless the profile has Trove enabled (`tools.trove.enabled: true`, or `tools.candlekeep.enabled` in older profiles); without it, the store in the plugin data folder is the only copy, and uninstalling the plugin without `--keep-data` deletes it — say so once.
 
-Run `bash "${CLAUDE_PLUGIN_ROOT}/skills/setup/voice-sync.sh" push "${CLAUDE_PLUGIN_DATA}" "$PWD"` to save local changes to Trove. Run `bash "${CLAUDE_PLUGIN_ROOT}/skills/setup/voice-sync.sh" pull "${CLAUDE_PLUGIN_DATA}" "$PWD"` to fetch the Trove copy, which is the authoritative one. The wrapper runs `aw --data-dir … --project-dir … voice push` / `voice pull` with both required paths.
+With Trove, the author has one voice for everything they write: a Trove book of plain pages, titled `Voice Store — <author_key>`. One page holds the ground that all their writing shares, and each kind of writing (academic prose, posts, books) has a page with only what differs. The page of a kind wins over the ground. **Only the `trove:book-writer` agent writes this book, and the plugin only reads it.**
 
-- A push is refused when Trove moved on since the last sync, or when it would empty a file that has content there. A pull changes nothing when both sides changed, and writes a report that names the files that differ.
-- On a conflict, show the author the report and let them choose one complete store: `aw … voice pull --take-trove`, or `aw … voice push --over-version <N>` with the number in the report. Never join the two line by line, and add `--allow-empty` only when the author says the file is meant to be emptied.
-- Report sync errors as errors.
+- **Read it:** `aw … voice pull`, through the wrapper that passes both paths: `bash "${CLAUDE_PLUGIN_ROOT}/skills/setup/voice-sync.sh" pull "${CLAUDE_PLUGIN_DATA}" "$PWD"`. It takes the pages "Voice · Shared ground", "Voice · Academic prose", "Voice · Words", "Voice · Passages: academic prose" and "Voice · Corrections". When a page cannot be read, it names the line and keeps the last good copy. Report such an error as an error.
+- **Make it, when there is none or Trove still holds the old JSON store** (the pull says so): run `aw --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" voice book`. It prints the path of a draft with these pages, filled from the local store. Go through it with the author, page by page: take out what they do not recognise and every number that nobody measured. Then start the `trove:book-writer` agent with the draft: a new book, or the whole text of the book with that title.
+- **Change it:** agree the exact text with the author, then give the agent the book, the page title and the text. A rule moves to "Voice · Shared ground" only when two kinds of writing show it.
+- **File corrections:** `aw --data-dir "${CLAUDE_PLUGIN_DATA}" --project-dir "$PWD" voice unfiled` prints the author's corrections that wait on this computer. Give each one a heading that says what it shows, ask the author, and hand them to the agent for the page "Voice · Corrections". Then pull; the ones that the book holds stop waiting.
 - Never copy the store into `$HOME` or into another project; the store belongs to this author's plugin data only.

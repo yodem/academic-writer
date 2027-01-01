@@ -1,5 +1,5 @@
 {
-  "version": "0.27.1",
+  "version": "0.28.0",
   "features": [
     {
       "id": "onboarding",
@@ -91,7 +91,7 @@
         },
         {
           "id": "trove-sync",
-          "name": "voice-sync.sh pull/push (Trove version check, conflict report, no merging)",
+          "name": "voice-sync.sh pull: reads the author's Trove voice book, which only the book-writer agent writes",
           "status": "ok",
           "tested": "unit",
           "subfeatures": []

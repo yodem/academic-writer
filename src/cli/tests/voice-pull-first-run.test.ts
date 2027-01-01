@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setPathArguments } from '../src/paths.ts';
-import { voiceSync, __setDataDir } from '../src/voice.ts';
+import { voicePull, __setDataDir } from '../src/voice.ts';
 
 // A machine that has never held the voice store (a new seat, a fresh data dir) must be able to pull it from Trove.
 test('voice pull on an empty data dir writes the Trove store instead of failing on a missing profile.json', () => {
@@ -30,20 +30,10 @@ test('voice pull on an empty data dir writes the Trove store instead of failing 
   const savedPath = process.env.PATH;
   process.env.PATH = `${bin}:${savedPath ?? ''}`;
   try {
-    assert.match(voiceSync('pull'), /voice pull: synchronized Voice Store — tester \(version 1\)/);
+    assert.match(voicePull(), /voice pull: Voice Store — tester, version 1/);
   } finally { process.env.PATH = savedPath; }
   const profile = JSON.parse(readFileSync(join(data, 'voice/profile.json'), 'utf8')) as { voiceVersion?: string };
   assert.equal(profile.voiceVersion, 'remote-v');
   assert.ok(existsSync(join(data, 'voice/exemplars.jsonl')));
   assert.equal(readFileSync(join(data, 'voice/rules.md'), 'utf8'), 'rule\n');
-});
-
-test('voice push with no local store says to pull first instead of failing on a missing profile.json', () => {
-  const root = mkdtempSync(join(tmpdir(), 'aw-push-'));
-  const data = join(root, 'data');
-  mkdirSync(join(root, 'proj/.academic-helper'), { recursive: true });
-  writeFileSync(join(root, 'proj/.academic-helper/profile.md'), 'author_key: tester\n');
-  __setDataDir(data);
-  setPathArguments(['--data-dir', data, '--project-dir', join(root, 'proj')]);
-  assert.throws(() => voiceSync('push'), /no local voice store to push/);
 });

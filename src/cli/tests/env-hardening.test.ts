@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { allowedEnv } from '../src/library/backends.ts';
 import { setPathArguments } from '../src/paths.ts';
-import { voiceSync, __setDataDir } from '../src/voice.ts';
+import { voicePull, __setDataDir } from '../src/voice.ts';
 import { voicePullEnv } from '../../hooks/src/lifecycle/voice-pull.ts';
 
 const SECRETS = { GEMINI_API_KEY: 'g', GOOGLE_API_KEY: 'g2', OPENAI_API_KEY: 'o', ANTHROPIC_API_KEY: 'a', ANTHROPIC_AUTH_TOKEN: 't', OPENROUTER_API_KEY: 'r',
@@ -48,7 +48,7 @@ test('voice sync starts trove with the allow-listed environment', () => {
   setPathArguments(['--data-dir', data, '--project-dir', join(root, 'proj')]);
   const saved = { ...process.env };
   Object.assign(process.env, { PATH: `${bin}:${process.env.PATH ?? ''}`, GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o', TROVE_TOKEN: 't' });
-  try { try { voiceSync('pull'); } catch { /* "no Trove voice store found" is expected */ } } finally {
+  try { try { voicePull(); } catch { /* "no Trove voice store found" is expected */ } } finally {
     for (const k of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'TROVE_TOKEN']) { if (saved[k] === undefined) delete process.env[k]; }
     process.env.PATH = saved.PATH;
   }

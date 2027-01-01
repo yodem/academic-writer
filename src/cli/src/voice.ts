@@ -7,6 +7,7 @@ import { allowedEnv } from './library/backends.ts';
 import { callGemini } from './gemini.ts';
 import { AwError, Budget } from './ledger.ts';
 import { troveRead } from './library/trove-read.ts';
+import { STORE_FILES, TAKEN_OUT, draftVoiceBook, readVoiceBook, type Form, type Store } from './voice-book.ts';
 import thresholds from '../../thresholds.json' with { type: 'json' };
 
 let dataOverride: string | undefined;
@@ -29,8 +30,8 @@ function sha(content: string): string { return createHash('sha256').update(conte
 function refreshVersion(dir: string): string {
   const profilePath = join(dir, 'profile.json');
   const profile = JSON.parse(readFileSync(profilePath, 'utf8')) as Record<string, unknown>;
-  const names = ['exemplars.jsonl', 'pairs.jsonl', 'style-words.json', 'rules.md'];
-  const version = sha(names.map(name => existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '').join('\n'));
+  const { voiceVersion: _derived, ...texts } = profile;
+  const version = sha([JSON.stringify(texts), ...STORE_FILES.slice(1).map(name => existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '')].join('\n'));
   profile.voiceVersion = version;
   writeFileSync(profilePath, JSON.stringify(profile, null, 2));
   return version;
@@ -71,7 +72,7 @@ export function voiceMigrate(from: string): string {
   writeFileSync(join(dir, 'profile.json'), JSON.stringify({ schemaVersion: 1, voiceVersion: version, authorVoice: author, fingerprint }, null, 2));
   const rows = paragraphs(rawExemplars).filter(p => p !== '# Voice exemplars').map((text, index) => ({ id: `migrated-${index + 1}`, source: `migration-${index + 1}`, text }));
   writeFileSync(join(dir, 'exemplars.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + (rows.length ? '\n' : ''));
-  for (const file of ['pairs.jsonl', 'CHANGELOG.jsonl']) if (!existsSync(join(dir, file))) writeFileSync(join(dir, file), '');
+  if (!existsSync(join(dir, 'pairs.jsonl'))) writeFileSync(join(dir, 'pairs.jsonl'), '');
   if (!existsSync(join(dir, 'style-words.json'))) writeFileSync(join(dir, 'style-words.json'), JSON.stringify({ banned: [], capped: [], filler: [] }, null, 2));
   if (!existsSync(join(dir, 'rules.md'))) writeFileSync(join(dir, 'rules.md'), author.split('\n').slice(0, thresholds.voice.bundle.maxRuleLines).join('\n'));
   return dir;
@@ -82,6 +83,7 @@ export function voiceCandidates(corpus: string): Exemplar[] {
 }
 export async function voiceMoves(runId: string): Promise<string> {
   const dir = store();
+  if (voiceFromBook()) throw new AwError('ERROR', 'voice.moves', 'the rules come from the voice book in Trove; give a change of them to the trove:book-writer agent');
   const profile = readFileSync(join(dir, 'profile.json'), 'utf8');
   const exemplars = readJsonl<Exemplar>(join(dir, 'exemplars.jsonl'));
   const result = await callGemini({ step: 'voice.moves', system: `Describe concise reusable author writing moves. Return JSON with a rules string of no more than ${thresholds.voice.bundle.maxRuleLines} lines.`, parts: [profile, JSON.stringify(exemplars)], runId, budget: new Budget(runId, thresholds.budget.voiceMoves), responseSchema: { type: 'OBJECT', properties: { rules: { type: 'STRING' } }, required: ['rules'] } });
@@ -93,196 +95,91 @@ export async function voiceMoves(runId: string): Promise<string> {
   return rules;
 }
 // A long store comes over several calls and in page parts; the loop shared with the library reads all of it.
-export function readTroveItem(id: string, run: (args: string[]) => string): string {
+export function readTroveItem(id: string, run: (args: string[]) => string): string[] {
   const steps = troveRead(id, 'all', ['--no-session']);
   let step = steps.next();
   while (!step.done) step = steps.next(run(step.value));
-  return step.value.pages.map((page) => page.text).join('');
+  return step.value.pages.map((page) => page.text);
 }
-// Trove refuses a page over 20,000 bytes, so the store travels as numbered pages: each holds one JSON string, a slice of the store.
-const PAGE_BYTES = 18_000;
-const PAGE_PART = /# Voice store (\d+)\/(\d+)\s+("[^"\\\n]*(?:\\.[^"\\\n]*)*")/g;
-export function pageStore(json: string): string {
-  const slices: string[] = [];
-  let slice = ''; let size = 0;
-  for (const char of json) {
-    const bytes = Buffer.byteLength(JSON.stringify(char)) - 2;
-    if (size + bytes > PAGE_BYTES) { slices.push(slice); slice = ''; size = 0; }
-    slice += char; size += bytes;
-  }
-  slices.push(slice);
-  return slices.map((part, i) => `# Voice store ${i + 1}/${slices.length}\n\n${JSON.stringify(part)}\n`).join('\n');
-}
-/** Reads the paged form, and the older form of one bare JSON page. A missing or repeated page is an error, never a shorter store. */
-export function unpageStore(text: string, step = 'voice.sync'): string {
-  if (!text.trimStart().startsWith('# Voice store ')) return text;
-  const parts = [...text.matchAll(PAGE_PART)];
-  if (!parts.length || text.replace(PAGE_PART, '').trim() || parts.some((part, i) => Number(part[1]) !== i + 1 || Number(part[2]) !== parts.length)) throw new AwError('ERROR', step, 'the Trove voice store is missing a page; nothing changed');
-  try { return parts.map((part) => JSON.parse(part[3] as string) as string).join(''); }
-  catch { throw new AwError('ERROR', step, 'a page of the Trove voice store cannot be read; nothing changed'); }
-}
-const STORE_FILES = ['profile.json', 'exemplars.jsonl', 'pairs.jsonl', 'style-words.json', 'rules.md', 'CHANGELOG.jsonl'];
-// The changelog only records pushes, so it never decides whether a side changed.
-const CONTENT_FILES = STORE_FILES.filter(name => name !== 'CHANGELOG.jsonl');
-type Store = Record<string, string>;
 type Hashes = Record<string, string>;
-/** `.sync.json`: the Trove version and content hashes of the last verified sync; `pending` marks a pull that is replacing files. */
-type SyncState = { itemId?: string; version?: number; hashes?: Hashes; pending?: Hashes };
-export type SyncOptions = { takeTrove?: boolean; overVersion?: number; allowEmpty?: boolean };
-/** profile.json carries a derived voiceVersion, which is left out so that only the author's content counts. */
-function contentHash(name: string, text: string): string {
-  if (name !== 'profile.json' || !text) return sha(text);
-  try {
-    const { voiceVersion: _derived, ...rest } = JSON.parse(text) as Record<string, unknown>;
-    return sha(JSON.stringify(rest));
-  } catch { return sha(text); }
-}
-function hashStore(files: Store): Hashes { return Object.fromEntries(CONTENT_FILES.map(name => [name, contentHash(name, files[name] ?? '')])); }
-function differing(a: Hashes, b: Hashes): string[] { return CONTENT_FILES.filter(name => (a[name] ?? sha('')) !== (b[name] ?? sha(''))); }
-function hasContent(name: string, text: string): boolean {
-  if (!text.trim()) return false;
-  if (name !== 'style-words.json') return true;
-  try { return Object.values(JSON.parse(text) as Record<string, unknown>).some(value => Array.isArray(value) ? value.length > 0 : Boolean(value)); }
-  catch { return true; }
-}
+/** `.sync.json`: the Trove version of the last pull, the form it had, and the hashes of the files it wrote. */
+type SyncState = { itemId?: string; version?: number; form?: Form; hashes?: Hashes };
+function hashStore(files: Store): Hashes { return Object.fromEntries(STORE_FILES.map(name => [name, sha(files[name] ?? '')])); }
+function same(a: Hashes, b: Hashes | undefined): boolean { return b !== undefined && STORE_FILES.every(name => a[name] === b[name]); }
 function writeAtomic(path: string, text: string): void { writeFileSync(`${path}.tmp`, text); renameSync(`${path}.tmp`, path); }
 function readStore(dir: string): Store { return Object.fromEntries(STORE_FILES.map(name => [name, existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : ''])); }
 function readState(dir: string): SyncState {
   const path = join(dir, '.sync.json');
   return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as SyncState : {};
 }
-function writeState(dir: string, state: SyncState): void { writeAtomic(join(dir, '.sync.json'), JSON.stringify(state, null, 2)); }
-/** A complete copy of one store, read back before anything depends on it. */
-function exportStore(target: string, files: Store): void {
-  mkdirSync(target, { recursive: true });
-  for (const name of STORE_FILES) writeFileSync(join(target, name), files[name] ?? '');
-  const written = readStore(target);
-  if (STORE_FILES.some(name => written[name] !== (files[name] ?? ''))) throw new AwError('ERROR', 'voice.sync', `export to ${target} could not be verified; nothing changed`);
-}
-function storeId(files: Store): string { return sha(JSON.stringify(STORE_FILES.map(name => files[name] ?? ''))).slice(0, 10); }
-/** An `aw voice` command written into a message, complete so that it runs as written: both folders, single-quoted for the shell. */
-function awVoice(rest: string): string {
-  const quote = (path: string): string => `'${path.replaceAll("'", `'\\''`)}'`;
-  return `aw voice ${rest} --data-dir ${quote(dataOverride ?? configuredDataDir())} --project-dir ${quote(projectDir())}`;
+/** True when the voice comes from a Trove voice book, so that a change belongs in the book and not in the local copy. */
+export function voiceFromBook(dataRoot?: string): boolean { return readState(join(dataRoot ?? dataOverride ?? configuredDataDir(), 'voice')).form === 'book'; }
+type LocalPair = Pair & { book?: boolean };
+/** Corrections saved on this computer that the voice book does not hold yet: they stay in use until the book-writer files them. */
+function unfiled(dir: string, bookPairs: string): LocalPair[] {
+  const key = (pair: Pair): string => JSON.stringify([pair.before, pair.after].map(text => (text ?? '').replace(/\s+/g, ' ').trim()));
+  const held = new Set(bookPairs.split('\n').filter(Boolean).map(line => key(JSON.parse(line) as Pair)));
+  return readJsonl<LocalPair>(join(dir, 'pairs.jsonl')).filter(pair => !pair.book && !held.has(key(pair)));
 }
 function trove(args: string[]): string { return execFileSync('trove', args, { encoding: 'utf8', env: allowedEnv(process.env, 'trove') }); }
-/** The version is read before the content: a write in between makes the saved number too old, so the next push is refused. */
-function readRemote(id: string, step: string): { version: number; files: Store } {
-  const version = (JSON.parse(trove(['items', 'history', id, '--json', '--no-session'])) as { currentVersion?: unknown }).currentVersion;
-  if (typeof version !== 'number') throw new AwError('ERROR', step, 'Trove gave no version number for the voice store, so a checked write is not possible; nothing changed');
-  const text = unpageStore(readTroveItem(id, trove), step);
-  return { version, files: text.trim() ? JSON.parse(text) as Store : {} };
-}
-/** Stages every file first, so a failure there leaves the store untouched; `pending` lets a retry finish a half-done swap. */
-function replaceStore(dir: string, files: Store, state: SyncState, next: SyncState): void {
-  const local = readStore(dir);
-  if (STORE_FILES.some(name => local[name])) exportStore(join(dir, 'backups', `local-${storeId(local)}`), local);
-  for (const name of STORE_FILES) writeFileSync(join(dir, `.${name}.pull`), files[name] ?? '');
-  writeState(dir, { ...state, pending: hashStore(files) });
-  for (const name of STORE_FILES) renameSync(join(dir, `.${name}.pull`), join(dir, name));
-  writeState(dir, next);
-}
-function pullStore(dir: string, title: string, id: string, state: SyncState, options: SyncOptions): string {
-  const { version, files: remote } = readRemote(id, 'voice.pull');
-  const local = readStore(dir);
-  const localHashes = hashStore(local); const remoteHashes = hashStore(remote);
-  const synced: SyncState = { itemId: id, version, hashes: remoteHashes };
-  const localEmpty = CONTENT_FILES.every(name => !local[name]);
-  if (CONTENT_FILES.every(name => !remote[name])) {
-    if (localEmpty) throw new AwError('ERROR', 'voice.pull', 'the Trove voice store is empty; nothing to pull');
-    // Nothing is left to finish pulling, so the mark of an interrupted pull must not refuse the command named here.
-    writeState(dir, { ...state, pending: undefined });
-    throw new AwError('ERROR', 'voice.pull', `the Trove voice store is empty; the local store was kept — to publish it run: ${awVoice(`push --over-version ${version}`)}`);
-  }
-  const same = !differing(localHashes, remoteHashes).length;
-  if (same && !state.pending) { writeState(dir, synced); return `voice pull: ${title} is already up to date (version ${version})`; }
-  // A file left by an interrupted pull is either the last synced one or the one that was being written.
-  const halfPulled = state.pending !== undefined && CONTENT_FILES.every(name => [state.hashes?.[name] ?? sha(''), state.pending?.[name]].includes(localHashes[name]));
-  const localUnchanged = state.hashes !== undefined && !differing(localHashes, state.hashes).length;
-  if (same || localEmpty || halfPulled || localUnchanged || options.takeTrove) {
-    replaceStore(dir, remote, state, synced);
-    return `voice pull: synchronized ${title} (version ${version})`;
-  }
-  if (state.hashes && !differing(remoteHashes, state.hashes).length) {
-    writeState(dir, { itemId: id, version, hashes: state.hashes });
-    return `voice pull: only the local store changed, so it was kept — publish it with: ${awVoice('push')}`;
-  }
-  const conflict = join(dir, 'conflicts', `v${version}-${storeId(local)}`);
-  exportStore(join(conflict, 'local'), local);
-  exportStore(join(conflict, 'trove'), remote);
-  const report = join(conflict, 'report.md');
-  writeFileSync(report, [
-    `# Voice store conflict: ${title}`, '', `Trove version ${version}. Nothing was changed. Files that differ:`, '',
-    ...differing(localHashes, remoteHashes).map(name => `- ${name}`), '',
-    'Choose one complete store. Complete copies of both are in the local/ and trove/ folders beside this file.',
-    `- Keep the Trove copy: ${awVoice('pull --take-trove')}`,
-    `- Keep the local copy: ${awVoice(`push --over-version ${version}`)}`, '',
-  ].join('\n'));
-  // The choice is now the author's, so the mark of an interrupted pull must not refuse the push.
-  writeState(dir, { ...state, pending: undefined });
-  throw new AwError('ERROR', 'voice.pull', `both the local and the Trove store changed; nothing was changed — see ${report}`);
-}
-function pushStore(dir: string, title: string, id: string | undefined, state: SyncState, options: SyncOptions): string {
-  let local = readStore(dir);
-  if (!local['profile.json']) throw new AwError('ERROR', 'voice.push', `no local voice store to push — run: ${awVoice('pull')} (or /academic-writer:setup voice)`);
-  if (state.pending) throw new AwError('ERROR', 'voice.push', `the last pull was interrupted — run: ${awVoice('pull')}`);
-  let version: number | undefined;
-  if (id) {
-    const remote = readRemote(id, 'voice.push');
-    version = remote.version;
-    // Also the retry of a push whose write landed but whose read-back failed.
-    if (!differing(hashStore(local), hashStore(remote.files)).length) {
-      writeState(dir, { itemId: id, version, hashes: hashStore(local) });
-      return `voice push: ${title} is already up to date (version ${version})`;
-    }
-    const expected = options.overVersion ?? (state.itemId === id ? state.version : undefined);
-    if (expected !== version) throw new AwError('ERROR', 'voice.push', `Trove is at version ${version}, ${expected === undefined ? 'and this store was never synchronized with it' : `not version ${expected}`}; nothing was pushed — run: ${awVoice('pull')}`);
-    const emptied = CONTENT_FILES.filter(name => hasContent(name, remote.files[name] ?? '') && !hasContent(name, local[name] ?? ''));
-    if (emptied.length && !options.allowEmpty) throw new AwError('ERROR', 'voice.push', `this push would empty ${emptied.join(', ')} in Trove; nothing was pushed — add --allow-empty only if that is meant`);
-    exportStore(join(dir, 'backups', `trove-v${version}`), remote.files);
-  } else if (state.itemId && options.overVersion !== 0) {
-    throw new AwError('ERROR', 'voice.push', `the voice store that was synchronized before is no longer in Trove; nothing was pushed — to create it again run: ${awVoice('push --over-version 0')}`);
-  }
-  const profile = JSON.parse(local['profile.json']) as { voiceVersion?: string };
-  if (refreshVersion(dir) !== profile.voiceVersion) {
-    const voiceVersion = (JSON.parse(readFileSync(join(dir, 'profile.json'), 'utf8')) as { voiceVersion: string }).voiceVersion;
-    writeFileSync(join(dir, 'CHANGELOG.jsonl'), `${local['CHANGELOG.jsonl'] ?? ''}${JSON.stringify({ voiceVersion, at: new Date().toISOString() })}\n`);
-  }
-  local = readStore(dir);
-  const file = join(dir, '.trove-voice.md');
-  writeFileSync(file, pageStore(JSON.stringify(local, null, 2)));
-  let itemId = id;
-  if (itemId) trove(['items', 'put', itemId, '-f', file, '--expect-version', String(version)]);
-  else {
-    trove(['items', 'import', file, '--title', title]);
-    itemId = findItem(title);
-    if (!itemId) throw new AwError('ERROR', 'voice.push', 'the new Trove store could not be read back; run the push again');
-  }
-  const written = readRemote(itemId, 'voice.push');
-  if (STORE_FILES.some(name => (written.files[name] ?? '') !== local[name])) throw new AwError('ERROR', 'voice.push', 'Trove does not hold what was pushed, so the sync was not recorded; run the push again');
-  writeState(dir, { itemId, version: written.version, hashes: hashStore(local) });
-  return `voice push: synchronized ${title} (version ${written.version})`;
-}
 function findItem(title: string): string | undefined {
   const listing = JSON.parse(trove(['items', 'list', '--json'])) as { items?: Array<{ id?: string; title?: string }> };
   return listing.items?.find(row => row.title === title && typeof row.id === 'string')?.id;
 }
-/** The Trove copy is the authoritative one. Nothing is joined line by line: a sync takes one complete store or none. */
-export function voiceSync(direction: 'push' | 'pull', options: SyncOptions = {}): string {
+/**
+ * Brings the voice from Trove to this computer. The Trove book is the author's one voice and only the book-writer agent changes it, so
+ * nothing is ever written back. Whatever cannot be read leaves the last good copy in place.
+ */
+export function voicePull(): string {
   const dir = store(); mkdirSync(dir, { recursive: true });
   try {
     const profileText = readFileSync(join(projectDir(), '.academic-helper', 'profile.md'), 'utf8');
     const authorKey = /^author_key:\s*["']?([^\s"']+)/m.exec(profileText)?.[1];
-    if (!authorKey) throw new AwError('ERROR', `voice.${direction}`, 'author_key missing from project profile');
+    if (!authorKey) throw new AwError('ERROR', 'voice.pull', 'author_key missing from project profile');
     const title = `Voice Store — ${authorKey}`;
-    if (direction === 'push' && !existsSync(join(dir, 'profile.json'))) throw new AwError('ERROR', 'voice.push', `no local voice store to push — run: ${awVoice('pull')} (or /academic-writer:setup voice)`);
     const id = findItem(title);
-    if (direction === 'push') return pushStore(dir, title, id, readState(dir), options);
-    if (!id) throw new AwError('ERROR', 'voice.pull', 'no Trove voice store found');
-    return pullStore(dir, title, id, readState(dir), options);
+    if (!id) throw new AwError('ERROR', 'voice.pull', 'no Trove voice book found');
+    // The version is read before the text: a write in between makes the saved number too old, so the next pull reads again.
+    const version = (JSON.parse(trove(['items', 'history', id, '--json', '--no-session'])) as { currentVersion?: unknown }).currentVersion;
+    if (typeof version !== 'number') throw new AwError('ERROR', 'voice.pull', 'Trove gave no version number for the voice book; the local copy was kept');
+    const state = readState(dir); const local = readStore(dir); const untouched = same(hashStore(local), state.hashes);
+    if (untouched && state.itemId === id && state.version === version) return `voice pull: ${title} is already up to date (version ${version})`;
+    const { form, files } = readVoiceBook(readTroveItem(id, trove));
+    if (STORE_FILES.every(name => !files[name])) throw new AwError('ERROR', 'voice.pull', 'the Trove voice book is empty; the local copy was kept');
+    const localEmpty = STORE_FILES.every(name => !local[name]);
+    // A store in the old JSON form was written from a computer, so a computer may hold a newer one.
+    if (form === 'json' && !localEmpty && !untouched && !same(hashStore(local), hashStore(files))) return `voice pull: the copy on this computer differs from the old store in Trove and was kept — turn it into a voice book: /academic-writer:setup voice`;
+    const waiting = form === 'book' ? unfiled(dir, files['pairs.jsonl'] ?? '') : [];
+    const next: Store = { ...files, 'pairs.jsonl': `${files['pairs.jsonl'] ?? ''}${waiting.map(pair => `${JSON.stringify(pair)}\n`).join('')}` };
+    let kept = '';
+    if (!localEmpty && !untouched && !same(hashStore(local), hashStore(next))) {
+      const backup = join(dir, 'backups', `local-${sha(JSON.stringify(local)).slice(0, 10)}`);
+      mkdirSync(backup, { recursive: true });
+      for (const name of STORE_FILES) writeFileSync(join(backup, name), local[name] ?? '');
+      kept = `; the copy that was here is in ${backup}`;
+    }
+    // Every file is written beside its place first, so a failure there leaves the whole local store as it was. A swap that stops half-way
+    // is seen by the next pull, because the hashes of the last one no longer fit, and is done again.
+    for (const name of STORE_FILES) writeFileSync(join(dir, `.${name}.pull`), next[name] ?? '');
+    for (const name of STORE_FILES) renameSync(join(dir, `.${name}.pull`), join(dir, name));
+    writeAtomic(join(dir, '.sync.json'), JSON.stringify({ itemId: id, version, form, hashes: hashStore(next) } satisfies SyncState, null, 2));
+    return `voice pull: ${title}, version ${version}${kept}${waiting.length ? `; ${waiting.length} correction(s) from this computer are not in the voice book yet — /academic-writer:setup voice files them` : ''}`;
   } catch (error) {
     if (error instanceof AwError) throw error;
-    throw new AwError('ERROR', `voice.${direction}`, error instanceof Error ? error.message : 'Trove sync failed');
+    throw new AwError('ERROR', 'voice.pull', error instanceof Error ? error.message : 'Trove could not be read');
   }
+}
+/** Writes the local store as the pages of a voice book, for the book-writer to file. */
+export function voiceBookDraft(): string {
+  const dir = store();
+  if (!existsSync(join(dir, 'profile.json'))) throw new AwError('ERROR', 'voice.book', 'no local voice store — run /academic-writer:setup voice first');
+  const file = join(dir, 'voice-book-draft.md');
+  writeFileSync(file, draftVoiceBook(readStore(dir)));
+  return file;
+}
+/** The corrections that wait for the book-writer, in the form of the page "Voice · Corrections". */
+export function voiceUnfiled(): string {
+  const pairs = readJsonl<LocalPair>(join(store(), 'pairs.jsonl')).filter(pair => !pair.book);
+  return pairs.map(pair => `## Academic prose · (say what it shows)\n\n- Before: ${pair.before}\n- After: ${pair.after || TAKEN_OUT}\n`).join('\n');
 }
 export function voiceProjectDir(): string { return projectDir(); }

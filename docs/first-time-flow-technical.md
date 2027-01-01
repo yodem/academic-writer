@@ -30,7 +30,7 @@ On every `SessionStart`, in this order (see `src/hooks/hooks.json`):
 
 1. `lifecycle/session-env` reads the plugin options from the environment Claude Code sets for the hook (`CLAUDE_PLUGIN_OPTION_GOOGLE_API_KEY`, `CLAUDE_PLUGIN_OPTION_PAGEINDEX_COMMAND`, falling back to `USER_CONFIG_<KEY>`) and, **only if `.academic-helper/profile.md` exists**, appends `export GOOGLE_API_KEY=...` to Claude Code's session env file. When the built-in PageIndex helper is installed it also exports `AW_PAGEINDEX_HOME`. It never prints a key.
 2. `lifecycle/session-dashboard` prints the dashboard.
-3. `lifecycle/voice-pull` runs `skills/voice/voice-sync.sh pull` (non-fatal on failure).
+3. `lifecycle/voice-pull` runs `skills/setup/voice-sync.sh pull` (non-fatal on failure).
 4. `skills/voice/voice-migrate.sh` migrates legacy voice files.
 
 Other hooks: `SubagentStart` → `subagent-start` (adds the citation-verification rules and the current `rewriteCycles.max` to the `auditor`'s context, and to no other subagent); `Stop` → `notify-stop` and `gate-enforce` (blocks ending the turn while a gate listed in the run's `requiredGates` is failing or missing); `SessionEnd` → `session-end-log`.
