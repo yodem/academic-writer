@@ -55,14 +55,13 @@ variable by the start-up hook at the start of each session, in projects that hav
    article text is sent to Google when Gemini is on, why the key must never be pasted in the
    chat).
 2. Give the numbered steps to create a key at https://aistudio.google.com/apikey.
-3. Ask where to keep it (the `AskUserQuestion` in `gemini-key.md § Storing the key`) and give
-   the steps for the choice: `/plugin` → **Installed** → **academic-writer** → **Configure** →
-   `google_api_key` (recommended, kept in the keychain), or the macOS / Windows / Linux shell
-   profile steps.
+3. Give the steps to store it (`gemini-key.md § Storing the key`, Option A): `/plugin` →
+   **Installed** → **academic-writer** → **Configure** → `google_api_key` (kept in the keychain).
+   Use the shell profile steps (Option B) only if they ask for them or Option A does not work.
 4. Make sure `.academic-helper/profile.md` exists (write the Phase 2 fields now if Phase 4 has not
    run yet), so the start-up hook passes the key on after the restart.
 5. Ask the researcher to quit and reopen Claude Code in this folder, then run
-   `/academic-writer:setup` and choose **Check my Gemini key**, or re-run `/academic-writer:setup init`
+   `/academic-writer:setup` (it goes straight to the key check), or re-run `/academic-writer:setup init`
    and choose Update. Finish the remaining init phases first if they prefer; the key check can
    wait.
 

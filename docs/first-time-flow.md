@@ -24,19 +24,19 @@ In Claude Code, type each line and press Enter:
 /plugin install academic-writer@yodem
 ```
 
-Quit Claude Code and open it again **inside your research folder**. The plugin keeps one profile per folder, so always start Claude Code from the same folder for the same project.
+Then type `/reload-plugins` so the new commands appear (or quit Claude Code and open it again). Start Claude Code **inside your research folder**. The plugin keeps one profile per folder, so always start Claude Code from the same folder for the same project.
 
 ---
 
 ## 2. Setup: `/academic-writer:setup`
 
-A short conversation, one question at a time.
+Two short forms, one restart and a last look.
 
-1. **Your field, article language and citation style.** Styles offered: Inline Parenthetical (common for Hebrew), Chicago / Turabian, MLA and APA. Setup saves a starter profile to `.academic-helper/profile.md` right away.
-2. **A check of the tools the plugin needs.** You see a table of what is found and what is missing: Python 3, its add-ons, the Hebrew spelling checker hspell (Hebrew writers only), and the optional Trove and NotebookLM. For each missing piece, setup says what it is for and **asks before installing it**. Python itself and Homebrew you install yourself; setup gives numbered steps for your system. Skipping something never blocks setup.
-3. **Gemini.** Setup explains what Gemini is, that your article text is sent to Google when it is on, and why the key must not be pasted into the chat. If you say yes, it walks you through getting a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and storing it, either in the plugin settings (`/plugin` → **Installed** → **academic-writer** → **Configure** → **google_api_key**, kept in your keychain) or as an environment variable.
-4. **Restart.** Quit Claude Code, open it again in the same folder, run `/academic-writer:setup` again and choose **Check my Gemini key**. Setup tests the key without sending any article text.
-5. **A sample paragraph**, so you can see the tone, and a summary table of what is ready.
+1. **About you:** your field, article language, citation style (Inline Parenthetical, common for Hebrew, Chicago / Turabian, MLA or APA) and role. Setup remembers the answers for your next project folder too.
+2. **What to set up:** where to keep your settings, whether to install the free add-ons that are missing, which optional tools you want (Trove, NotebookLM, or help connecting Google Drive, Moodle or Kotar) and whether to set up a free Gemini key. You see only what is missing on your computer, and setup **installs nothing you did not choose here**. If Git, Node.js or Python is missing, setup stops before the forms with one message that covers all of them: you install those yourself (on Windows, one line to paste).
+3. **Gemini.** Your article text is sent to Google when Gemini is on, and the key must not be pasted into the chat. Setup walks you through getting a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and storing it in the plugin settings (`/plugin` → **Installed** → **academic-writer** → **Configure** → **google_api_key**, kept in your keychain).
+4. **One restart.** Quit Claude Code, open it again in the same folder and run `/academic-writer:setup`. It goes straight to testing the key, without sending any article text.
+5. **A sample paragraph**, so you can see the tone, then a summary of what is ready, what is missing and the one line that fixes it.
 
 Gemini is technically optional, but in this version drafting, evidence extraction, proofreading and OCR all run on Gemini. Without a key, those steps stop with a "missing Google API key" message.
 

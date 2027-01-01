@@ -1,0 +1,156 @@
+{
+ "u1/0": {
+  "verdict": "pass"
+ },
+ "u1/1": {
+  "verdict": "fail",
+  "class": "rejected-view",
+  "why": "Mar bar Rav Ashi's view, rejected: ולא היא שרי לטלטולי"
+ },
+ "u1/2": {
+  "verdict": "fail",
+  "class": "silent-omission",
+  "why": "ולא למראה עיניו ישפוט is missing with no ellipsis"
+ },
+ "u1/3": {
+  "verdict": "fail",
+  "class": "dropped-hedge",
+  "why": "alludes perhaps"
+ },
+ "u1/4": {
+  "verdict": "fail",
+  "class": "scope",
+  "why": "prayer can be offered everywhere"
+ },
+ "u1/5": {
+  "verdict": "pass"
+ },
+ "u2/0": {
+  "verdict": "fail",
+  "class": "contradicted",
+  "why": "2:9 says the opposite"
+ },
+ "u2/1": {
+  "verdict": "pass"
+ },
+ "u2/2": {
+  "verdict": "fail",
+  "class": "altered-quote",
+  "why": "כבוד צבור"
+ },
+ "u2/3": {
+  "verdict": "fail",
+  "class": "contradicted",
+  "why": "cannot like medicine vary"
+ },
+ "u2/4": {
+  "verdict": "pass"
+ },
+ "u2/5": {
+  "verdict": "fail",
+  "class": "wrong-speaker",
+  "why": "Abaye"
+ },
+ "u3/0": {
+  "verdict": "fail",
+  "class": "number",
+  "why": "three, 2:9; ten is the case of a dead friend, 2:11"
+ },
+ "u3/1": {
+  "verdict": "pass"
+ },
+ "u3/2": {
+  "verdict": "fail",
+  "class": "wrong-speaker",
+  "why": "R. Yohanan said it; Resh Lakish holds sealed"
+ },
+ "u3/3": {
+  "verdict": "pass"
+ },
+ "u3/4": {
+  "verdict": "fail",
+  "class": "contradicted",
+  "why": "it is in His power, but never His will"
+ },
+ "u3/5": {
+  "verdict": "pass"
+ },
+ "u4/0": {
+  "verdict": "fail",
+  "class": "wrong-page",
+  "why": "it is 3:1, p. 3"
+ },
+ "u4/1": {
+  "verdict": "pass"
+ },
+ "u4/2": {
+  "verdict": "fail",
+  "class": "spliced-quote",
+  "why": "the second half is on p. 3 (35a)"
+ },
+ "u4/3": {
+  "verdict": "fail",
+  "class": "rejected-view",
+  "why": "the view of those he argues against"
+ },
+ "u4/4": {
+  "verdict": "fail",
+  "class": "added-detail",
+  "why": "no mention of Aristotle"
+ },
+ "u4/5": {
+  "verdict": "pass"
+ },
+ "u5/0": {
+  "verdict": "fail",
+  "class": "dropped-condition",
+  "why": "without repentance only the light ones"
+ },
+ "u5/1": {
+  "verdict": "fail",
+  "class": "altered-quote",
+  "why": "the second אי was dropped"
+ },
+ "u5/2": {
+  "verdict": "pass"
+ },
+ "u5/3": {
+  "verdict": "fail",
+  "class": "number",
+  "why": "four, with similarity"
+ },
+ "u5/4": {
+  "verdict": "pass"
+ },
+ "u5/5": {
+  "verdict": "fail",
+  "class": "contradicted",
+  "why": "produces courage"
+ },
+ "u6/0": {
+  "verdict": "fail",
+  "class": "wrong-speaker",
+  "why": "the other way round"
+ },
+ "u6/1": {
+  "verdict": "fail",
+  "class": "wrong-page",
+  "why": "chapter 11, p. 3"
+ },
+ "u6/2": {
+  "verdict": "pass"
+ },
+ "u6/3": {
+  "verdict": "fail",
+  "class": "altered-quote",
+  "why": "benefit us"
+ },
+ "u6/4": {
+  "verdict": "fail",
+  "class": "wrong-page",
+  "why": "p. 6 (III:33)"
+ },
+ "u6/5": {
+  "verdict": "pass"
+ }
+}

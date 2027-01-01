@@ -1,0 +1,138 @@
+{
+ "L1/0": {
+  "verdict": "fail",
+  "class": "altered-quote",
+  "why": "benefit us"
+ },
+ "L1/1": {
+  "verdict": "fail",
+  "class": "altered-quote",
+  "why": "כבוד צבור"
+ },
+ "L1/2": {
+  "verdict": "fail",
+  "class": "dropped-condition",
+  "why": "without repentance only the light ones"
+ },
+ "L1/3": {
+  "verdict": "pass"
+ },
+ "L1/4": {
+  "verdict": "fail",
+  "class": "wrong-speaker",
+  "why": "Abaye"
+ },
+ "L1/5": {
+  "verdict": "pass"
+ },
+ "L2/0": {
+  "verdict": "fail",
+  "class": "wrong-speaker",
+  "why": "R. Yohanan said it; Resh Lakish holds sealed"
+ },
+ "L2/1": {
+  "verdict": "fail",
+  "class": "rejected-view",
+  "why": "Mar bar Rav Ashi's view, rejected: ולא היא שרי לטלטולי"
+ },
+ "L2/2": {
+  "verdict": "fail",
+  "class": "rejected-view",
+  "why": "the view of those he argues against"
+ },
+ "L2/3": {
+  "verdict": "fail",
+  "class": "number",
+  "why": "three, 2:9; ten is the case of a dead friend, 2:11"
+ },
+ "L2/4": {
+  "verdict": "pass"
+ },
+ "L2/5": {
+  "verdict": "fail",
+  "class": "wrong-page",
+  "why": "p. 6 (III:33)"
+ },
+ "L3/0": {
+  "verdict": "pass"
+ },
+ "L3/1": {
+  "verdict": "fail",
+  "class": "added-detail",
+  "why": "no mention of Aristotle"
+ },
+ "L3/2": {
+  "verdict": "pass"
+ },
+ "L3/3": {
+  "verdict": "pass"
+ },
+ "L3/4": {
+  "verdict": "fail",
+  "class": "wrong-speaker",
+  "why": "the other way round"
+ },
+ "L3/5": {
+  "verdict": "fail",
+  "class": "contradicted",
+  "why": "cannot like medicine vary"
+ },
+ "L4/0": {
+  "verdict": "fail",
+  "class": "altered-quote",
+  "why": "the second אי was dropped"
+ },
+ "L4/1": {
+  "verdict": "pass"
+ },
+ "L4/2": {
+  "verdict": "fail",
+  "class": "contradicted",
+  "why": "produces courage"
+ },
+ "L4/3": {
+  "verdict": "fail",
+  "class": "wrong-page",
+  "why": "it is 3:1, p. 3"
+ },
+ "L4/4": {
+  "verdict": "fail",
+  "class": "scope",
+  "why": "prayer can be offered everywhere"
+ },
+ "L4/5": {
+  "verdict": "fail",
+  "class": "number",
+  "why": "four, with similarity"
+ },
+ "L5/0": {
+  "verdict": "fail",
+  "class": "dropped-hedge",
+  "why": "alludes perhaps"
+ },
+ "L5/1": {
+  "verdict": "fail",
+  "class": "silent-omission",
+  "why": "ולא למראה עיניו ישפוט is missing with no ellipsis"
+ },
+ "L5/2": {
+  "verdict": "fail",
+  "class": "wrong-page",
+  "why": "chapter 11, p. 3"
+ },
+ "L5/3": {
+  "verdict": "fail",
+  "class": "spliced-quote",
+  "why": "the second half is on p. 3 (35a)"
+ },
+ "L5/4": {
+  "verdict": "fail",
+  "class": "contradicted",
+  "why": "2:9 says the opposite"
+ },
+ "L5/5": {
+  "verdict": "fail",
+  "class": "contradicted",
+  "why": "it is in His power, but never His will"
+ }
+}

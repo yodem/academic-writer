@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""A stand-in for the `trove` command: serves the fixture books to the real `aw library read`, and nothing else."""
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def wanted(spec, count):
+    pages = []
+    for piece in spec.split(","):
+        first, _, last = piece.partition("-")
+        pages += range(int(first), min(int(last or first), count) + 1)
+    return pages
+
+
+def main(args):
+    if args[:2] not in (["items", "read"], ["items", "toc"]) or len(args) < 3:
+        sys.stderr.write("trove stand-in: only 'items read' and 'items toc' work here\n")
+        return 2
+    path = Path(os.environ.get("TROVE_FIXTURE_PAGES") or Path(__file__).resolve().parent.parent / "fixture" / "pages") / (args[2] + ".json")
+    if not path.is_file():
+        sys.stderr.write("trove stand-in: no such item\n")
+        return 1
+    book = json.loads(path.read_text(encoding="utf-8"))
+    item = {"id": book["id"], "title": book["title"], "pageCount": len(book["pages"]), "version": 1}
+    if args[1] == "toc":
+        item["toc"] = [{"title": p.splitlines()[0].lstrip("# "), "page": n, "level": 1} for n, p in enumerate(book["pages"], 1)]
+    else:
+        spec = args[args.index("--pages") + 1] if "--pages" in args else "1"
+        item["pages"] = [{"pageNum": n, "content": book["pages"][n - 1]} for n in wanted(spec, len(book["pages"]))]
+    sys.stdout.write(json.dumps({"items": [item]}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

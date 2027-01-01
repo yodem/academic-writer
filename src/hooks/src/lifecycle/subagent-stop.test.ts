@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { subagentStop } from './subagent-stop.js';
+import { FINISH_THE_AUDIT, subagentStop } from './subagent-stop.js';
 import { subagentStart } from './subagent-start.js';
 
 type Row = { unit?: string; kind: string; run: string; flow: string; verdict?: string; paragraph?: number; reason?: string; agent?: string };
@@ -62,12 +62,32 @@ test('the reply is read from the agent transcript when last_assistant_message is
 test('prose output yields one unknown verdict', () => {
   const { root, file } = project();
   try {
-    subagentStop(input(root, { agent_type: 'academic-writer:auditor', last_assistant_message: 'All paragraphs look fine to me.' }));
+    subagentStop(input(root, { agent_type: 'academic-writer:auditor', stop_hook_active: true, last_assistant_message: 'All paragraphs look fine to me.' }));
     const verdicts = rows(file).filter((row) => row.kind === 'audit_verdict');
     assert.equal(verdicts.length, 1);
     assert.equal(verdicts[0]!.verdict, 'unknown');
-    subagentStop(input(root, { agent_type: 'auditor', last_assistant_message: '```json\n{not json\n```' }));
+    subagentStop(input(root, { agent_type: 'auditor', stop_hook_active: true, last_assistant_message: '```json\n{not json\n```' }));
     assert.equal(rows(file).filter((row) => row.kind === 'audit_verdict' && row.verdict === 'unknown').length, 2);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('an auditor that stops without verdicts is sent back once, and that stop is not recorded', () => {
+  const { root, file } = project();
+  const stop = (last_assistant_message: string, extra: Record<string, unknown> = {}) =>
+    subagentStop(input(root, { agent_type: 'academic-writer:auditor', last_assistant_message, ...extra }));
+  try {
+    const before = readFileSync(file, 'utf8');
+    for (const text of ["The checks are finished; I'm now writing up the verdicts.", '', '```json\n{"results": [{"feedback": "he said "no" here"}]}\n```', '```json\n{"results": []}\n```']) {
+      const result = stop(text);
+      assert.equal(result.decision, 'block', text);
+      assert.equal(result.reason, FINISH_THE_AUDIT);
+    }
+    assert.equal(readFileSync(file, 'utf8'), before);
+    assert.equal(stop('still no verdicts', { stop_hook_active: true }).decision, undefined);
+    const results = [{ paragraphIndex: 0, verdict: 'PASS', feedback: 'ok', taggedText: 'x' }];
+    assert.equal(stop(auditorReply(results)).decision, undefined);
+    assert.equal(stop(JSON.stringify({ results })).decision, undefined, 'bare JSON can be read too');
+    assert.equal(subagentStop(input(root, { agent_type: 'Explore', last_assistant_message: 'done' })).decision, undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

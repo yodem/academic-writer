@@ -102,6 +102,25 @@ export function auditVerdicts(text: string | undefined): ActivityFields[] {
   }
 }
 
+/** What the auditor hears when it stops without its verdicts. It has already read the pages, so finishing costs little. */
+export const FINISH_THE_AUDIT = 'Your last message holds no verdicts that can be read, so nothing of this audit counts yet. '
+  + 'Reply now with only the fenced ```json block your instructions describe: a "results" list with one entry for every PARAGRAPH_INDEX you were given. '
+  + 'Use the checks you have already run. If a check was not finished, finish it first; never PASS a claim you did not verify. '
+  + 'Escape every straight quotation mark inside a JSON string.';
+
+/** Whether the text holds a verdict list, fenced or bare: what the commands that read the auditor's answer can use. */
+function holdsVerdicts(text: string): boolean {
+  const candidates = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((match) => match[1]!);
+  return [...candidates, text].some((candidate) => {
+    try {
+      const parsed = JSON.parse(candidate) as { results?: unknown } | null;
+      return Array.isArray(parsed?.results) && parsed.results.length > 0;
+    } catch {
+      return false;
+    }
+  });
+}
+
 function statusFallback(projectDir: string): string | undefined {
   const root = process.env['CLAUDE_PLUGIN_ROOT'];
   if (!root) return undefined;
@@ -124,6 +143,8 @@ export function subagentStop(input: SubagentStopInput): HookResult {
   let wrote = false;
   if (AUDITOR_TYPES.has(agent)) {
     const text = input.last_assistant_message ?? lastAssistantText(input.agent_transcript_path);
+    // Once only (stop_hook_active is set on the second stop), and nothing is recorded for the unfinished answer.
+    if (text !== undefined && !input.stop_hook_active && !holdsVerdicts(text)) return { continue: true, decision: 'block', reason: FINISH_THE_AUDIT };
     const unit = auditedUnit(input.agent_transcript_path);
     wrote = recordActivity(projectDir, 'step_start', { step: 'audit', agent }, options) || wrote;
     for (const fields of auditVerdicts(text)) wrote = recordActivity(projectDir, 'audit_verdict', { ...fields, ...(unit ? { unit } : {}), agent }, options) || wrote;

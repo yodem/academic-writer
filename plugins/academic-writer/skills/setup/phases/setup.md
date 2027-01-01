@@ -1,14 +1,15 @@
 # Academic Writer — Setup Wizard
 
 You are guiding a humanities researcher, often with no programming background, through first-run
-setup. Speak plainly and warmly, one question at a time. Every technical word gets a one-line
+setup. Speak plainly and warmly. The whole setup is **two short forms, one restart and a last look**: never add a
+question whose answer you can find yourself or that can wait. Every technical word gets a one-line
 explanation the first time it appears. Match the researcher's language: if they write in Hebrew,
 answer in Hebrew.
 
 Four rules hold for the whole wizard:
 
 1. **Ask before you install.** Run an install command only after the researcher chose "Install" in
-   an `AskUserQuestion` for that specific tool. Report the result in one plain sentence.
+   an `AskUserQuestion` that names that specific tool (one form may name several). Report the result in one plain sentence.
 2. **Never ask for the Gemini key in the chat.** Chat messages are saved in the conversation
    history, so a key typed there could be read later. The key goes into Claude Code's plugin
    settings (the keychain) or the researcher's own shell profile — never into a message or a file
@@ -51,21 +52,13 @@ mkdir -p past-articles .academic-helper .academic-helper/logs && cp -n "${CLAUDE
 cat .academic-helper/profile.md 2>/dev/null && echo "EXISTS" || echo "NOT_FOUND"
 ```
 
-If a profile exists, ask:
+If a profile exists, do not ask where to start. Look at its `## Setup` block (written in Step 3):
 
-```python
-AskUserQuestion(questions=[{
-  "question": "You've run setup here before. Where should we start?",
-  "header": "Welcome back",
-  "options": [
-    {"label": "Check my Gemini key", "description": "Pick up after a restart — jump straight to testing the key."},
-    {"label": "Check everything again", "description": "Re-run the whole check. Your saved answers are kept, not wiped."}
-  ],
-  "multiSelect": false
-}])
-```
-
-"Check my Gemini key" → jump to Step 5f. Otherwise continue.
+- `"finished": false` → **go on after the restart.** Say "Welcome back, I'll go on from where we stopped". Check the
+  prerequisites below, read the saved answers (the command in Step 1), then do only what is pending, and show neither form: the sign-in of every tool in `signIn` (Steps 4d and 4e, all in one
+  message, leaving out a tool whose check already passes), then the key check (Step 5f) if Gemini was chosen, then Step 6.
+- `"finished": true`, or no such block → a new run. Go through the steps in order; each form leaves out what is already
+  answered or working, and things declined earlier may be offered again. If nothing is left to ask, go to Step 7.
 
 ### Prerequisites first: Git, Node.js and Python
 
@@ -80,35 +73,54 @@ sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" --version 2>&1 | head -1
 ```
 
 `git version 2.x`, `v20` or higher and `Python 3.9` or higher pass (`aw-python` tries `python3`, `python`, `py -3` and
-skips the Microsoft Store stand-in for `python.exe`). For anything else say what it is for and that you cannot install
-it (Python: "Python is not installed (or is too old). It is the free engine that saves your settings and builds your
-Word files, and I can't install it for you."), print the steps from `${CLAUDE_SKILL_DIR}/references/dependencies.md § Git`, `§ Node.js`
-and `§ Python 3` for their system, and end your turn. Windows: `winget install --id Git.Git -e`,
-`winget install --id OpenJS.NodeJS.LTS -e`, `winget install --id Python.Python.3.12 -e` (or the python.org installer
-with **"Add python.exe to PATH"** ticked). Then they quit Claude Code completely, open it again in this folder
-(a program installed while it runs is not found) and type `/academic-writer:setup`; answers are saved. Stop: no
-`home.py`, `home_migrate.py` or `setup_checks.py` without Python.
+skips the Microsoft Store stand-in for `python.exe`). If all pass, say nothing about them.
+
+Otherwise give **one** message that covers everything missing, so the researcher installs once and restarts once. Three
+parts, in this order: what is missing and what it is for, in one line each (Python: "Python is not installed (or is too
+old). It is the free engine that saves your settings and builds your Word files, and I can't install it for you."); what
+to do; what happens next.
+
+- **Windows:** one line to paste in PowerShell (Start menu, type `PowerShell`, press Enter). Keep only the parts that are
+  missing, joined with `;`:
+  `winget install --id Git.Git -e; winget install --id OpenJS.NodeJS.LTS -e; winget install --id Python.Python.3.12 -e`.
+  Say that Windows may ask for permission once for each program: choose **Yes**. If PowerShell does not know `winget`,
+  use the download links in the reference (for Python, tick **"Add python.exe to PATH"**).
+- **Mac and Linux:** the steps from `${CLAUDE_SKILL_DIR}/references/dependencies.md § Git`, `§ Node.js` and `§ Python 3`, only
+  for what is missing.
+
+What happens next: they quit Claude Code completely, open it again in this folder (a program installed while it runs is
+not found) and type `/academic-writer:setup`. End your turn and stop: no `home.py`, `home_migrate.py` or
+`setup_checks.py` without Python.
 
 ---
 
-## Step 1 — Welcome
+## Step 1 — What is already known
+
+Read the saved answers before asking anything (this changes nothing):
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/home.py" --data-dir "${CLAUDE_PLUGIN_DATA}" show
+```
+
+If it names a home folder that exists, read its `.academic-helper/home.md` (an older setup may have left the answers in this
+folder's `.academic-helper/profile.md` instead). An answer that is there is kept, not asked
+again: a second project folder needs no form at all. Say in one sentence what you are using (field, language, citation
+style, role) and that `/academic-writer:setup update-field` or a plain request changes it.
 
 The welcome is **part of the first question's text** (Step 2), because text printed just before a question may
-not be shown: "I'll ask one short question at a time, explain anything technical, and won't install anything
-without asking you first. It takes about ten minutes."
+not be shown.
 
 ---
 
-## Step 2 — The basics
+## Step 2 — First form: about you
 
-Just enough to write a sample paragraph; `/academic-writer:setup init` builds the full profile later.
-
-AskUserQuestion needs 2 to 4 options, and always adds an **Other** choice that lets the researcher type their own
-answer. So offer broad examples; most people will choose Other and type their exact field.
+Ask everything about the researcher in **one** `AskUserQuestion` call, leaving out what Step 1 already found.
+`/academic-writer:setup init` builds the full profile later. AskUserQuestion always adds an **Other** choice for a typed
+answer; take a chosen label or typed text as it is and do not ask a second time for a more exact field.
 
 ```python
 AskUserQuestion(questions=[{
-  "question": "Hi! I'll get Academic Writer ready for you. It takes about ten minutes. I'll ask one short question at a time, explain anything technical, and won't install anything without asking you first. (Use the arrow keys and Enter to choose; pick \"Other\" to type your own answer.) First: what is your field of study?",
+  "question": "Hi! I'll get Academic Writer ready for you: two short forms, a free Gemini key and one restart. I won't install anything without asking. (Arrow keys and Enter choose; \"Other\" lets you type your own answer.) What is your field of study? Type it with \"Other\" if you want it exact, for example: Medieval Hebrew poetry.",
   "header": "Field",
   "options": [
     {"label": "Jewish studies", "description": "Talmud, Bible, Jewish history or thought."},
@@ -117,28 +129,15 @@ AskUserQuestion(questions=[{
     {"label": "Philosophy or religion", "description": "Philosophy, theology, religious studies."}
   ],
   "multiSelect": false
-}])
-```
-
-If they choose one of these broad examples, ask in plain chat for the specific field in a few words (for example "Medieval
-Hebrew Poetry") and wait for the reply. Store the specific answer as `fieldOfStudy`.
-
-```python
-AskUserQuestion(questions=[{
+}, {
   "question": "Which language will you write your articles in?",
   "header": "Language",
   "options": [
-    {"label": "Hebrew", "description": "Right-to-left; I'll also offer a Hebrew spelling checker."},
+    {"label": "Hebrew", "description": "Right-to-left."},
     {"label": "English", "description": "Left-to-right. For another language, choose Other and type its name."}
   ],
   "multiSelect": false
-}])
-```
-
-Store as `targetLanguage`.
-
-```python
-AskUserQuestion(questions=[{
+}, {
   "question": "Which citation style do you use? (A citation style is the format of your footnotes and references.)",
   "header": "Citations",
   "options": [
@@ -148,16 +147,7 @@ AskUserQuestion(questions=[{
     {"label": "APA", "description": "(Author, Year) — common in social sciences."}
   ],
   "multiSelect": false
-}])
-```
-
-Map: Inline → `inline-parenthetical`, Chicago → `chicago`, MLA → `mla`, APA → `apa`. Store as
-`citationStyle`.
-
-### 2b. Your role
-
-```python
-AskUserQuestion(questions=[{
+}, {
   "question": "Which describes you best? This only decides which next steps I suggest at the end.",
   "header": "Your role",
   "options": [
@@ -169,35 +159,31 @@ AskUserQuestion(questions=[{
 }])
 ```
 
-Store as `role` (`student`, `lecturer` or `researcher`). These are the only three values.
-A course you teach is a kind of folder, which `/academic-writer:setup init` registers later.
+### 2b. What to store
+
+- `fieldOfStudy`: the chosen or typed field. `targetLanguage`: the language.
+- `citationStyle`: Inline → `inline-parenthetical`, Chicago → `chicago`, MLA → `mla`, APA → `apa`.
+- `role`: `student`, `lecturer` or `researcher`. These are the only three values. A course you teach is a kind of folder,
+  which `/academic-writer:setup init` registers later.
 
 ### 2c. Your home folder
 
 The home folder is one visible folder that holds your identity and defaults (`home.md`), your
-course registry and the list of your workspaces (every project or course folder you work in). First
-see whether one is already chosen:
+course registry and the list of your workspaces (every project or course folder you work in). It is one ordinary folder
+on the computer, not the computer's main home directory. Skip this if Step 1 found one.
+
+Do not ask about it separately: it is the first question of the second form (Step 3). Only if the researcher answers
+"Choose another folder" on **macOS**, tell them "A Finder window will open. Pick (or make, with **New Folder**) the
+folder, then click **Choose**. If you don't see the window, look for a new icon in the Dock", and open the picker:
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/home.py" --data-dir "${CLAUDE_PLUGIN_DATA}" show
+osascript -e 'POSIX path of (choose folder with prompt "Choose the folder where Academic Writer keeps your work")'
 ```
 
-If it names a home that exists, say so in one sentence and keep it. Otherwise choose one:
+On any other system, or if the picker fails or is cancelled, ask them to type the path in plain chat. The folder is
+created if it does not exist.
 
-- **macOS:** open the system folder picker. Tell them first, in the same message that precedes it, what will
-  happen: "A Finder window will open. Pick (or make, with **New Folder**) the folder where you keep your academic
-  work, then click **Choose**. If you don't see the window, look for a new icon in the Dock; it can hide behind Claude Code."
-
-  ```bash
-  osascript -e 'POSIX path of (choose folder with prompt "Choose the folder where Academic Writer keeps your work")'
-  ```
-
-- **Any other system, or if the picker fails or is cancelled:** ask with `AskUserQuestion`; offer
-  `~/Documents/Academic`, the current folder, and "Other" (the researcher types a path). Say that
-  the folder is created if it does not exist. A "home folder" here is just one ordinary folder on your computer, not your
-  computer's main home directory.
-
-Then save the pointer and your answers in one call. `home.py set` writes the pointer file, the home's
+**After the second form**, save the pointer and the answers in one call. `home.py set` writes the pointer file, the home's
 `.academic-helper/` folder and `home.md` (your identity and defaults); it keeps anything `home.md` already held and
 only fills in the answers you pass. Pass every answer you collected in Step 2 (`--name` only if you asked for it):
 
@@ -221,169 +207,59 @@ only passes the Gemini key on in a project that has this file, so it must exist 
 
 ---
 
-## Step 3 — What I'll check
+## Step 3 — Second form: what to set up
 
-Run the one checks script (it changes nothing and never prints a key):
+First run the one checks script, silently (it changes nothing and never prints a key):
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" "${CLAUDE_PLUGIN_ROOT}/scripts/setup_checks.py" --data-dir "${CLAUDE_PLUGIN_DATA}" --json
 ```
 
-Each row has an `id`, `ok`, `optional` and a plain-language reason; Steps 4 and 8 read them (the per-OS lines in
-`${CLAUDE_SKILL_DIR}/references/dependencies.md` are the fallback if the script cannot run). Show a short table — the tool, what it is for in
-one phrase, ✓ found / ✗ missing / optional — for: Python 3 (`python`), the Python packages (`python-addons`), hspell
-(`hspell`, Hebrew writers only), Git (`git`), Node.js (`node`), then the connections: Google Drive (`drive`),
-NotebookLM (`notebooklm`), Trove (`trove`), Kotar (`kotar`) and Moodle (`moodle`), and the Gemini key (`gemini-key`).
-`drive` and `moodle` always show "check by hand" (no script can see them). Every row also carries `fix_windows` and
-`fix_mac`: show the line for the researcher's system.
+Each row has an `id`, `ok`, `optional`, a plain-language reason, and `fix_windows` and `fix_mac` lines; Steps 4, 7 and 8
+read them (`${CLAUDE_SKILL_DIR}/references/dependencies.md` is the fallback if the script cannot run). Do not print a table of
+checks or wait for a "go": what was found is not news, and what is missing is in the form.
 
-> "Here's what I'll go through. Anything already ✓ we skip. For each missing piece I'll tell you
-> what it's for and ask before installing. Say 'go' when you're ready."
+Then ask the questions below in **one** `AskUserQuestion` call, and drop each one that does not apply:
 
-Then **end your turn** (rule 3: the next step is a question, and the table would not be shown if you asked in
-the same turn). If every row is ok, skip this pause and go to Step 5.
+- **Home folder**: drop it if Step 1 found one.
+- **Add-ons**: drop it if nothing is missing. MISSING_LIST is the names in the `python-addons` row's reason, plus `hspell`
+  when the language is Hebrew, the `hspell` row is not ok, and it can be installed here (a Mac that has Homebrew).
+- **Tools**: leave out Trove or NotebookLM if its row is ok; drop the question if both are ok.
+- **Gemini key**: drop it if the `gemini-key` row is ok.
 
----
-
-## Step 4 — One tool at a time
-
-Handle each missing item in this order. For each: say what it is for in one sentence (the
-sentences are in `${CLAUDE_SKILL_DIR}/references/dependencies.md`), ask, act, then re-run its detection line and report
-in plain words. A skipped or failed item never blocks setup; note it for the summary.
-
-### 4a. Git, Node.js and Python 3 (the researcher installs them)
-
-If the `git`, `node` or `python` row is not ok, Claude cannot install it (the prerequisites step above already
-printed the steps; use the row's `fix_windows` or `fix_mac` line). Stop here: the rest of setup needs them, and the
-researcher must restart Claude Code after installing. Tell them: "Your answers so far are saved. Quit Claude Code
-completely, open it again in this same folder, and type `/academic-writer:setup`; I'll skip what is already done."
-
-
-### 4b. Python packages (Claude installs after asking)
-
-Skip if the `python-addons` row is ok. Otherwise (the missing names are in its reason):
+In MISSING_LIST say what each name is for in two or three words ("pdfplumber, to read PDFs; hspell, Hebrew spelling"). Ask this
+form in the language they write in with you, or else in the article language they chose.
 
 ```python
 AskUserQuestion(questions=[{
-  "question": "Academic Writer needs a few free Python add-ons to open Word and PDF files and build your finished document (missing: MISSING_LIST). May I install them now?",
-  "header": "Python",
+  "question": "Where should Academic Writer keep your settings and the list of your projects? One ordinary folder; it is created if it doesn't exist.",
+  "header": "Home folder",
   "options": [
-    {"label": "Install", "description": "One command, usually under a minute. Installs for your user account only."},
-    {"label": "Skip for now", "description": "Reading PDFs and building the .docx won't work until they're installed."}
+    {"label": "Documents/Academic", "description": "A new folder called Academic inside your Documents (~/Documents/Academic)."},
+    {"label": "This folder", "description": "The folder Claude Code is open in now."},
+    {"label": "Choose another folder", "description": "On a Mac a window opens to pick it. Elsewhere you type its path."}
   ],
   "multiSelect": false
-}])
-```
-
-Only on "Install":
-
-```bash
-sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -m pip install --user python-docx lxml pdfplumber pymupdf jsonschema
-```
-
-Re-run `setup_checks.py --json` and read the `python-addons` row. On failure, read `${CLAUDE_SKILL_DIR}/references/troubleshooting.md § pip install failures`
-and explain the fix before offering a retry (any retry with a different command is asked again).
-
-### 4c. Homebrew and hspell — Hebrew spelling checker (Hebrew writers on a Mac or Linux only)
-
-Skip unless `targetLanguage` is Hebrew and hspell is missing. On Windows there is no installer (the row's `fix_windows`
-line points to WSL); proofreading skips that check. On Linux give the steps from the reference (they need a password,
-so the researcher runs them in a regular terminal window). On a Mac, if `BREW_MISSING`, Homebrew (a free installer for
-Mac tools, needing the Mac password) is installed by the researcher in Terminal: steps in `${CLAUDE_SKILL_DIR}/references/dependencies.md
-§ Homebrew`, verified with `brew --version` next turn; Trove and NotebookLM do not need it. Then ask with
-`AskUserQuestion` (header "Hebrew spell"; options "Install": uses Homebrew, about a minute / "Skip": proofreading
-still works with one fewer safety net): "hspell is a free Hebrew spelling dictionary that catches typos that are easy
-to miss. Install it?" Only on "Install": `brew install hspell`.
-
-### Connections: the order (all optional, each skippable)
-
-One at a time, saying what each gives the student; a "Skip" never blocks the next. Details and the Windows and Mac
-lines: `${CLAUDE_SKILL_DIR}/references/dependencies.md § Google Drive, Kotar and Moodle` and each row's `fix_windows` / `fix_mac`.
-
-1. **Google Drive** (`drive`, first): the Claude connector (Customize, Connectors, Google Drive; https://support.claude.com/en/articles/10166901). Keeps and finds course files. No script sees it: ask "Is Google Drive connected?".
-2. **NotebookLM** (`notebooklm`): step 4e. Answers questions about a set of sources.
-3. **Trove** (`trove`): step 4d. Your searchable source library, with exact pages.
-4. **Kotar** (`kotar`): `/academic-writer:library kotar-fetch` downloads a Kotar book's cited pages as one PDF. Needs Chrome signed in to Kotar.
-5. **Moodle** (`moodle`, the course site): the courses command reads pages and readings. Needs Chrome with the Claude in Chrome extension, signed in; never ask for the password.
-
-### 4d. Trove — your research library (optional)
-
-Skip if found. Explain it in one sentence (reference), then:
-
-```python
-AskUserQuestion(questions=[{
-  "question": "Trove is an online library for your source PDFs, so I can search and quote them with exact pages. Set it up?",
-  "header": "Trove",
+}, {
+  "question": "A few free add-ons are missing on this computer: MISSING_LIST. May I install them?",
+  "header": "Add-ons",
   "options": [
-    {"label": "Install", "description": "I download and run Trove's own installer (one command); then you create a Trove account or sign in once, in your browser."},
-    {"label": "Skip", "description": "You can add it later by running setup again."}
+    {"label": "Install", "description": "Usually under a minute. They are free and change nothing else."},
+    {"label": "Skip for now", "description": "What they are for won't work until they're installed."}
   ],
   "multiSelect": false
-}])
-```
-
-Only on "Install", on macOS or Linux:
-
-```bash
-curl -fsSL https://heytrove.ai/install.sh | sh
-```
-
-On Windows, point to https://heytrove.ai/install instead. If `command -v trove` still finds nothing, the new
-tool is not visible to this session yet: the researcher quits Claude Code fully and opens it again in the same folder
-(answers saved), then setup picks up at Trove.
-
-Then the researcher signs in themselves: give the numbered steps from `${CLAUDE_SKILL_DIR}/references/dependencies.md § Trove`
-(sign-up, `! trove login`, how they know it worked), end your turn, and verify next turn with
-`trove auth whoami --no-session`.
-
-### 4e. NotebookLM — source Q&A (optional)
-
-Skip if found, or if `npm` is missing (say it's optional and can be added later; `${CLAUDE_SKILL_DIR}/references/dependencies.md § NotebookLM` explains how to add Node.js if they want it now). Otherwise:
-
-```python
-AskUserQuestion(questions=[{
-  "question": "NotebookLM is Google's tool for asking questions about a set of sources; I can use it as a second research assistant. Install its connector?",
-  "header": "NotebookLM",
+}, {
+  "question": "Which of these do you want to use? All are optional and can be added later. Choosing Trove or NotebookLM means I install its free connector now, and you sign in once.",
+  "header": "Tools",
   "options": [
-    {"label": "Install", "description": "One command; you then sign in with Google once."},
-    {"label": "Skip", "description": "Nothing else depends on it."}
+    {"label": "Trove", "description": "An online library for your source PDFs, so I can search and quote them with exact pages."},
+    {"label": "NotebookLM", "description": "Google's tool for asking questions about a set of sources."},
+    {"label": "Drive, Moodle or Kotar", "description": "Your Google Drive, course site or Kotar books. I'll show you how to connect them at the end."},
+    {"label": "None for now", "description": "Nothing else depends on them."}
   ],
-  "multiSelect": false
-}])
-```
-
-Only on "Install":
-
-```bash
-npm install -g notebooklm-mcp-cli
-```
-
-Then the researcher signs in themselves: give the numbered steps from `${CLAUDE_SKILL_DIR}/references/dependencies.md § NotebookLM`
-(`! nlm login`, a Google sign-in page, how they know it worked), end your turn, and verify next turn with
-`nlm login --check`.
-
-### 4f. PageIndex library (optional; Trove stays the default)
-
-PageIndex is a second way to find pages in the researcher's books. Offer it once, in plain words, only after the
-connections step. `${CLAUDE_SKILL_DIR}/references/pageindex.md` is the source for the question, the install plan and the "I run my own
-server" path: set it up here (dry-run plan first), connect their own server (the `pageindex_command` setting; never a
-host or password in chat), or not now (Trove only). Never install without a yes; failures are in `${CLAUDE_SKILL_DIR}/references/troubleshooting.md`.
-
----
-
-## Step 5 — Gemini
-
-Read `${CLAUDE_SKILL_DIR}/references/gemini-key.md` now; it is the source for every sentence and command below.
-
-### 5a. Explain and ask
-
-Use the "What to tell the researcher" facts from the reference (what Gemini and an API key are, the free tier, that
-article text is sent to Google when Gemini is on, and why the key must not go in the chat), shortened into the
-question text itself, because the question must carry them:
-
-```python
-AskUserQuestion(questions=[{
-  "question": "Gemini is Google's AI model; Academic Writer uses it to draft, proofread and read scans, while Claude still checks every citation. It needs an \"API key\": a long password from your own Google account (Google's free tier is normally enough). When Gemini is on, your article text is sent to Google. Never paste the key into this chat. Set up your free key now?",
+  "multiSelect": true
+}, {
+  "question": "Gemini is Google's AI model; Academic Writer uses it to draft, proofread and read scans, while Claude still checks every citation. It needs an \"API key\": a long password from your own Google account (Google's free tier is normally enough). When Gemini is on, your article text and the source passages it uses are sent to Google. On the free tier Google may use it to improve its products. Never paste the key into this chat. Set up your free key now?",
   "header": "Gemini key",
   "options": [
     {"label": "Yes, set it up", "description": "About five minutes: get a free key, store it safely, restart once."},
@@ -393,7 +269,94 @@ AskUserQuestion(questions=[{
 }])
 ```
 
-"Not now" → record `gemini.enabled: false`, tell the researcher in one sentence which commands will ask for the key later (`write`, `edit`, `proofread`, `ocr`), and go to Step 6.
+Then do 2c's save, and write the answers into the folder profile at once, because a new session after the restart knows only
+what is written there. Under `## Setup`:
+
+```json
+{ "finished": false, "gemini": true, "signIn": ["trove"], "connect": ["drive"] }
+```
+
+`gemini`: whether they said yes. `signIn`: the chosen tools (`trove`, `notebooklm`) whose sign-in is not confirmed yet; take a tool out when its check passes, and only then mark it
+`"enabled": true` in `## Tools`. `connect`: `["drive", "moodle", "kotar"]` if they chose that option, for the summary. A tool they did not choose is `"enabled": false` in `## Tools`;
+"Not now" for Gemini is `"enabled": false` in `## Gemini`.
+
+---
+
+## Step 4 — Install what was chosen
+
+The form is the permission: run an install below only if the Step 3 answer named it, and ask nothing more. Do them one
+after another and say in one plain sentence how each went. A failed item never blocks setup: keep going and put it in the
+summary with its fix line.
+
+### 4a. Git, Node.js and Python 3 (the researcher installs them)
+
+Step 0 already stopped if one is missing. If a `git`, `node` or `python` row is still not ok here, give its `fix_windows` or
+`fix_mac` line and the one-message form of Step 0, and stop.
+
+### 4b. Python packages
+
+Only if the Add-ons answer in the Step 3 `AskUserQuestion` was "Install":
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/bin/aw-python" -m pip install --user python-docx lxml pdfplumber pymupdf jsonschema
+```
+
+Re-run `setup_checks.py --json` and read the `python-addons` row. On failure, read `${CLAUDE_SKILL_DIR}/references/troubleshooting.md § pip install failures`
+and explain the fix before offering a retry (any retry with a different command is asked again).
+
+### 4c. hspell — Hebrew spelling checker
+
+If the Add-ons question named `hspell` and the answer was "Install", run `brew install hspell`. In every other case
+(Windows, Linux, or a Mac without Homebrew) ask nothing and install nothing: proofreading works with one fewer safety
+net, and the summary gives the row's fix line (`${CLAUDE_SKILL_DIR}/references/dependencies.md § Homebrew` and `§ hspell`).
+
+### 4d. Trove — your research library (optional)
+
+Only if chosen in the Step 3 form. On macOS or Linux:
+
+```bash
+curl -fsSL https://heytrove.ai/install.sh | sh
+```
+
+On Windows, point to https://heytrove.ai/install instead. If `command -v trove` still finds nothing, the new tool is not
+visible to this session yet: it stays in `signIn`, and the sign-in comes after the one restart in Step 5e (do that restart
+even without Gemini).
+
+If it is visible, the researcher signs in themselves now: give the numbered steps from `${CLAUDE_SKILL_DIR}/references/dependencies.md § Trove`
+(sign-up, `! trove login`, how they know it worked), end your turn, and verify next turn with
+`trove auth whoami --no-session`.
+
+### 4e. NotebookLM — source Q&A (optional)
+
+Only if chosen in the Step 3 `AskUserQuestion`:
+
+```bash
+npm install -g notebooklm-mcp-cli
+```
+
+If `npm` is missing, say so in one sentence and go on (`${CLAUDE_SKILL_DIR}/references/dependencies.md § NotebookLM`). If
+`command -v nlm` finds nothing afterwards, the sign-in waits for the restart, as with Trove. Otherwise the researcher signs in themselves: give the numbered steps from the same section (`! nlm login`, a Google sign-in page, how
+they know it worked), end your turn, and verify next turn with `nlm login --check`.
+
+### 4f. What setup does not ask about
+
+- **Google Drive, Moodle and Kotar** need nothing installed by Claude. If they were chosen, add their lines to the summary
+  (Step 7) from `${CLAUDE_SKILL_DIR}/references/dependencies.md § Google Drive, Kotar and Moodle`: where to click, and that it can be done any time.
+- **PageIndex**, a second way to find pages in the researcher's books, is optional, and Trove stays the default. Do not offer
+  it here; `/academic-writer:setup update-tools` adds it. Never install without a yes. If the researcher asks for it now, follow
+  `${CLAUDE_SKILL_DIR}/references/pageindex.md` (the question, the dry-run plan, or their own server through the
+  `pageindex_command` setting; never a host or password in chat).
+
+---
+
+## Step 5 — Gemini
+
+Read `${CLAUDE_SKILL_DIR}/references/gemini-key.md` now; it is the source for every sentence and command below.
+
+### 5a. Asked already
+
+The question was in the second form. "Not now" → tell the researcher in one sentence which commands will ask for the key
+later (`write`, `edit`, `proofread`, `ocr`). If a sign-in waits for the restart, go to Step 5e; otherwise to Step 6.
 
 ### 5b. Already set?
 
@@ -411,20 +374,18 @@ Wait for them to say they have copied it.
 
 ### 5d. Store the key (the researcher does this)
 
-Ask where to keep it with the `AskUserQuestion` in `${CLAUDE_SKILL_DIR}/references/gemini-key.md § Storing the key`,
-then print the numbered steps for their choice (end your turn; they say "done" when stored):
+Do not ask where to keep it. Print the numbered steps of `${CLAUDE_SKILL_DIR}/references/gemini-key.md § Storing the key`, Option A
+(plugin settings): `/plugin` → **Installed** → **academic-writer** → **Configure** → paste into **google_api_key**. Claude
+Code keeps it in the operating system's keychain (the built-in password store), never in a plain settings file. Use
+Option B (a shell profile) only if they ask for it or Option A does not work.
 
-- **Plugin settings (recommended):** `/plugin` → **Installed** → **academic-writer** →
-  **Configure** → paste into **google_api_key**. Claude Code keeps it in the operating system's
-  keychain (the built-in password store), never in a plain settings file.
-- **Shell profile:** the macOS, Windows or Linux steps from the reference.
+### 5e. The one restart
 
-### 5e. Restart
+Print it in the **same message** as 5d, so that storing the key and restarting are one list: the steps from
+`${CLAUDE_SKILL_DIR}/references/dependencies.md § Restarting Claude Code` in full (quit completely, reopen in the same folder, type
+`/academic-writer:setup`). Say: "Your answers so far are saved, and I'll go straight to testing the key."
 
-Give the restart steps from `${CLAUDE_SKILL_DIR}/references/dependencies.md § Restarting Claude Code` in full (quit completely, reopen in the
-same folder, type `/academic-writer:setup`, choose **Check my Gemini key**) and say: "Your answers so far are saved."
-
-Stop the wizard here until they come back.
+Before you print it, check that the folder profile is saved (2c). Stop the wizard here until they come back.
 
 ### 5f. Check the key
 
@@ -438,16 +399,18 @@ failed — note the failure in the summary.
 
 ## Step 6 — Sample paragraph
 
-A quick proof that the conversation works, not a full article. Read `${CLAUDE_SKILL_DIR}/references/finish.md § Step 6`: it takes
-**two turns** (ask a topic; then ask "Does this look right?" with the 2-4 sentence paragraph **inside the question
-text**), because a paragraph printed just before a question may not be shown. Either answer completes setup.
+A quick proof that the conversation works, not a full article. Read `${CLAUDE_SKILL_DIR}/references/finish.md § Step 6`: one
+question, with the 2-4 sentence paragraph **inside the question text**, because a paragraph printed just before a question
+may not be shown. Either answer completes setup.
 
 ---
 
 ## Step 7 — Save and summarize
 
-Update `.academic-helper/profile.md` with the `## Gemini` block and anything else gathered, keeping
-every existing field. Show:
+Update `.academic-helper/profile.md` with the `## Gemini` block and anything else gathered, set `"finished": true` in
+`## Setup`, and keep
+every existing field. Show this table without the rows that say nothing new (not needed, not chosen). A ⚠ row always has
+three things: what is missing, what will not work without it, and the one line that fixes it on their system:
 
 > | Item | Status |
 > |------|--------|
@@ -456,7 +419,7 @@ every existing field. Show:
 > | Python and its add-ons | ✓ Ready / ⚠ [what's missing and the one-line fix] |
 > | Hebrew spelling (hspell) | ✓ / skipped / not available on Windows / not needed |
 > | Trove / NotebookLM | ✓ / skipped (optional) |
-> | PageIndex library | — Not now (Trove only) / ✓ Built-in helper installed [tier] / ✓ Your own server set in `pageindex_command` / ⚠ [problem in plain words] |
+> | Drive, Moodle, Kotar | where to click to connect each one (only if chosen) |
 > | Gemini | ✓ Key works / ⚠ [problem in plain words] / — Not set up yet (needed to write, proofread, read scans) |
 > | Sample paragraph | ✓ Looked good / noted: [feedback] |
 
@@ -468,22 +431,5 @@ Re-run `setup_checks.py --json` once more, then print the short block in `${CLAU
 researcher's `role` (at most 8 lines, plain words, in `targetLanguage`). Researchers get three concrete next steps: put
 5 to 10 past articles in the `past-articles` folder and run `/academic-writer:setup init`; `/academic-writer:write`; and
 `/academic-writer:write research`. List only commands whose prerequisites passed, and always end with
-`/academic-writer:setup intro`. End your turn after the block and ask Step 9 in the next turn.
-
-## Step 9 — What next
-
-```python
-AskUserQuestion(questions=[{
-  "question": "You're set up. What would you like to do next?",
-  "header": "Next step",
-  "options": [
-    {"label": "Show me the guide", "description": "Opens the illustrated guide in your browser: /academic-writer:setup intro"},
-    {"label": "Start an article", "description": "Begin writing now: /academic-writer:write"},
-    {"label": "Teach it my style", "description": "Fuller onboarding from your past articles: /academic-writer:setup init"},
-    {"label": "I'm done for now", "description": "Everything is saved. Run /academic-writer:setup help any time for the command list."}
-  ],
-  "multiSelect": false
-}])
-```
-
-Tell them which command to type for their choice. Re-running `setup` or `init` is always safe: they never wipe the profile.
+`/academic-writer:setup intro`. Put the Step 7 table and this block in one message. It is the end of setup: do not ask what to
+do next. Re-running `setup` or `init` is always safe: they never wipe the profile.

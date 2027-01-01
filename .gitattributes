@@ -16,3 +16,4 @@ src/hooks/bin/guard.sh text eol=lf
 plugins/academic-writer/hooks/bin/guard.sh text eol=lf
 
 plugins/academic-writer/mcp/gemini-server/dist/index.js -diff linguist-generated=true
+evals/citation-audit/bin/trove text eol=lf

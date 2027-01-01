@@ -287,6 +287,12 @@ function verdictsOf(answer: unknown): Verdict[] {
     return { paragraphIndex: Number(row.paragraphIndex), verdict: String(row.verdict), feedback: String(row.feedback ?? ''), taggedText: typeof row.taggedText === 'string' ? row.taggedText : null };
   });
 }
+/** A paragraph without exactly one verdict was not checked: it is named, it gets a note, and it never counts as passed. */
+function completed(paragraphs: string[], given: Verdict[]): { verdicts: Verdict[]; unanswered: number[] } {
+  const unanswered = paragraphs.flatMap((_, index) => given.filter((row) => row.paragraphIndex === index).length === 1 ? [] : [index]);
+  const missing = unanswered.map((paragraphIndex): Verdict => ({ paragraphIndex, verdict: 'PARTIAL', feedback: 'the citation check gave no clear verdict on this paragraph.', taggedText: null }));
+  return { verdicts: [...given.filter((row) => !unanswered.includes(row.paragraphIndex)), ...missing], unanswered };
+}
 /** Notes of one auditor answer about `paragraphs`: the tags of passed paragraphs, the feedback of the others. */
 function notesOf(unitId: string, paragraphs: string[], verdicts: Verdict[]): { notes: AuditNote[]; missed: Missed[] } {
   const notes: AuditNote[] = []; const missed: Missed[] = [];
@@ -312,14 +318,15 @@ function keepNotes(project: string, runId: string, unitId: string, indexes: Set<
   writeJson(file, { v: 1, notes: [...kept, ...notes] });
 }
 
-export function recordAudit(project: string, runId: string, unitId: string, answer: unknown): { unit: string; notes: number; notApplied: Missed[] } {
+export function recordAudit(project: string, runId: string, unitId: string, answer: unknown): { unit: string; notes: number; notApplied: Missed[]; unanswered: number[] } {
   const draft = draftFileOf(project, unitId);
   if (!existsSync(draft)) throw fail(`there is no draft ${unitId}`);
-  const verdicts = verdictsOf(answer);
-  const { notes, missed } = notesOf(unitId, paragraphsOf(readText(draft)), verdicts);
+  const paragraphs = paragraphsOf(readText(draft));
+  const { verdicts, unanswered } = completed(paragraphs, verdictsOf(answer));
+  const { notes, missed } = notesOf(unitId, paragraphs, verdicts);
   // the auditor gets a whole unit, so its answer is the whole truth about it: a redraft leaves no old notes
   keepNotes(project, runId, unitId, null, notes);
-  return { unit: unitId, notes: notes.length, notApplied: missed };
+  return { unit: unitId, notes: notes.length, notApplied: missed, unanswered };
 }
 
 /** A tag that reached a draft anyway is moved to the notes before the Word file is made. */
@@ -537,7 +544,7 @@ export function compare(store: Store, options: { old: string; now: string; instr
   const old = paragraphsOf(oldRaw); const now = paragraphsOf(newRaw);
   if (old.length !== map.rows.length) throw fail('the --old file was changed: run "aw suggest text" again');
   const batch: Batch = { comments: [], missed: [] };
-  const audit = options.audit === undefined ? [] : verdictsOf(options.audit);
+  const audit = options.audit === undefined ? [] : completed(now, verdictsOf(options.audit)).verdicts;
   const { notes, missed } = notesOf('edit', now, audit);
   batch.missed.push(...missed);
   const failed = new Set(audit.filter((row) => row.verdict === 'FAIL').map((row) => row.paragraphIndex));

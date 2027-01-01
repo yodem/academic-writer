@@ -25,14 +25,19 @@ Also useful:
 
 ## On Windows: install three free programs first
 
-Do this before the install steps below; it takes about 10 minutes. Open **PowerShell** (Start menu, type `PowerShell`, press Enter) and run the lines one at a time, or use the download links.
+Do this before the install steps below; it takes about 10 minutes. Open **PowerShell** (Start menu, type `PowerShell`, press Enter), paste this one line and press Enter. Windows may ask for permission once for each program: choose **Yes**.
 
-1. **Git**, which Claude Code uses to download the plugin and to run commands on Windows: `winget install --id Git.Git -e` (or download it from [git-scm.com](https://git-scm.com/download/win)).
-2. **Node.js**, which the plugin's own tool (`aw`) and its start-up checks run on: `winget install --id OpenJS.NodeJS.LTS -e` (or the LTS download from [nodejs.org](https://nodejs.org)). Without it every session start prints `node: command not found`.
-3. **Python 3**, which reads PDFs and builds Word files: download it from [python.org/downloads](https://www.python.org/downloads/) and **tick "Add python.exe to PATH"** on the installer's first screen, or run `winget install --id Python.Python.3.12 -e`.
-4. **Close Claude Code completely and open it again** (and any open PowerShell window). A program installed while Claude Code is open is not found until it restarts.
+```powershell
+winget install --id Git.Git -e; winget install --id OpenJS.NodeJS.LTS -e; winget install --id Python.Python.3.12 -e
+```
 
-Then follow *Install* below. Setup (`/academic-writer:setup`) checks all three first and shows these same lines for anything missing. After the plugin is set up, it offers the optional connections, in this order, each skippable:
+- **Git** downloads the plugin and runs commands on Windows ([git-scm.com](https://git-scm.com/download/win)).
+- **Node.js** runs the plugin's own tool (`aw`) and its start-up checks ([nodejs.org](https://nodejs.org), the LTS download). Without it every session start prints `node: command not found`.
+- **Python 3** reads PDFs and builds Word files ([python.org/downloads](https://www.python.org/downloads/); in that installer **tick "Add python.exe to PATH"** on the first screen).
+
+If PowerShell does not know `winget`, use the three download links. When it is done, **close the PowerShell window**, and if Claude Code was open, close it completely and open it again: a program installed while it is open is not found until it restarts.
+
+Then follow *Install* below. Setup (`/academic-writer:setup`) checks all three first and gives you the same line for anything missing. It also asks once which of these optional connections you want; you can add any of them later:
 
 1. **Google Drive** (in the Claude app or claude.ai: Customize, then Connectors, then Google Drive; [how](https://support.claude.com/en/articles/10166901)). Keeps and finds your course files.
 2. **NotebookLM**: asks questions about your sources. Needs Node.js.
@@ -70,7 +75,7 @@ If Terminal says `command not found: claude`, close it and open a new Terminal w
 
 The first line tells Claude Code where to find the plugin (a *marketplace* is a list of plugins; this one is called `yodem`). The second installs it. Each prints a short confirmation. If the first one says it cannot find the marketplace, check the line is typed exactly as above and try again; if it still fails, copy the message and paste it to Claude. (A line starting with `/` is typed in Claude Code's prompt box, not in Terminal.)
 
-**Step C. Restart.** Type `/exit` and press Enter, then type `claude` again in the same folder, so the new commands appear.
+**Step C. Load it.** Type `/reload-plugins` and press Enter, so the new commands appear. If they don't, type `/exit`, press Enter, and type `claude` again in the same folder.
 
 **Step D. Check it.** Type `/plugin`, open the **Installed** tab with the arrow keys, and look for **academic-writer**. If it is missing, repeat Step B. Then go to *First steps* below.
 
@@ -88,7 +93,7 @@ claude plugin install academic-writer@yodem
 Run these inside Claude Code, started in your research folder (not your main home folder).
 
 1. **`/academic-writer:setup intro`** opens the full guide in your web browser.
-2. **`/academic-writer:setup`** is a short guided conversation, one question at a time, about ten minutes. It asks your field, article language and citation style; checks the tools the plugin needs and **asks your permission before installing anything**; walks you through getting and safely storing a free Gemini key, then tests it; and writes one short sample paragraph. After you store the key, setup asks you to quit Claude Code completely, open it again in the same folder, type `/academic-writer:setup` and choose **Check my Gemini key**; your answers are saved.
+2. **`/academic-writer:setup`** is two short forms, one restart and a sample paragraph. The first form asks your field, article language, citation style and role. The second asks where to keep your settings, which optional tools you want, whether to set up a free Gemini key, and **your permission before installing anything**. Then setup walks you through getting and safely storing the key. After you store it, quit Claude Code completely, open it again in the same folder and type `/academic-writer:setup`: it goes straight to testing the key. Your answers are saved, also for your next project folder.
 3. **`/academic-writer:setup init`** (recommended) builds your full profile. First copy 5 to 10 of your published articles (PDF or Word) into the `past-articles` folder inside your research folder (setup created it). Init reads them, shows you what it learned about your style so you can correct it, and helps you connect your source library.
 4. **`/academic-writer:write`** starts your first article.
 
@@ -189,7 +194,7 @@ Your books are read from **Trove** unless you choose otherwise. Nothing here cha
 
 **What the choices are.** Each article project can read its books from Trove (the default), from **PageIndex**, or from both, where one library answers and the other is tested quietly in the background without ever changing, slowing or failing your result. PageIndex is a second library that keeps a short outline of every book, with a few lines on each section, so Claude can go straight to the likely page. You choose per article, and you can change your mind with `/academic-writer:setup update-tools`.
 
-**Two ways to get PageIndex.** Setup, init and update-tools offer both, in plain words, and ask before doing anything:
+**Two ways to get PageIndex.** `/academic-writer:setup init` and `update-tools` offer both, in plain words, and ask before doing anything:
 
 1. **The plugin's own helper.** The plugin sets up a small helper in its own data folder (not in your system). The basic helper is about 100 MB and needs Python 3.9 or newer; a larger one (about 500 MB, Python 3.10 or newer and, on a Mac, the `pango` library) can also prepare a book that has no table of contents. You can remove it again. The steps are below.
 2. **Your own PageIndex.** If you already run PageIndex yourself, for example on a server, you type its command into the plugin's `pageindex_command` setting (`/plugin`, then **Installed**, then **academic-writer**, then **Configure**). A command you set yourself always wins over the built-in helper.
@@ -202,7 +207,7 @@ Your books are read from **Trove** unless you choose otherwise. Nothing here cha
 
 **Install steps for the built-in helper.** Run these in Claude Code, started in your research folder, and answer the questions it asks:
 
-1. Type `/academic-writer:setup update-tools` (or `/academic-writer:setup`, the first time) and say you want PageIndex. Among the choices it offers, pick **Set it up on this computer**.
+1. Type `/academic-writer:setup update-tools` and say you want PageIndex. Among the choices it offers, pick **Set it up on this computer**.
 2. Read the plan it shows (which size, how much disk space, where it goes) and say yes if you want it. Nothing is installed before that.
 3. If it says your Python is too old or `pango` is missing for the larger helper, you can accept the basic helper or follow the short steps it gives for your system. It never installs Python for you.
 4. Type `/academic-writer:setup health` to confirm it is ready. It shows which helper is in use.

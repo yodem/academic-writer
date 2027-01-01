@@ -296,9 +296,14 @@ For each unit's batch of `results`:
   --run <run-id> --unit <unitId> --results "$CLAUDE_PROJECT_DIR/.academic-helper/runs/<run-id>/audit-<unitId>.json"
 ```
 
-- Any `FAIL`/`PARTIAL` paragraph, or any paragraph the auditor omitted or listed twice (an ERROR,
-  never a silent pass): collect its `feedback` (or, for an omitted/duplicate index, a note saying
-  so) into a feedback file for that unit, e.g. a JSON array of `{paragraphIndex, feedback}`.
+- **No verdict is not a failed citation.** When the command says the answer is not the auditor's JSON
+  answer, or its `unanswered` list is not empty (paragraphs the auditor omitted or listed twice), run
+  the auditor again on the whole unit, once, and record the new answer. Do not redraft for this and do
+  not count it as a rewrite attempt: the text was never judged. If a paragraph still has no verdict
+  after that, leave its text as it is, name it in the closing report (W6) as not checked, and never
+  call it passed.
+- Any `FAIL`/`PARTIAL` paragraph: collect its `feedback` into a feedback file for that unit, e.g. a
+  JSON array of `{paragraphIndex, feedback}`.
 - A unit with any collected feedback — from the auditor above, or from a W3 code-gate `failures[]`
   entry — gets redrafted:
 

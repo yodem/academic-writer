@@ -5,24 +5,10 @@
 ## Step 6 — Sample paragraph
 
 A quick proof that the conversation works, not a full article. The paragraph must reach the researcher's eyes
-before they are asked about it (rule 3), so this step takes **two turns**.
+before they are asked about it (rule 3), so it travels inside the question.
 
-**Turn 1.** Ask for a topic:
-
-```python
-AskUserQuestion(questions=[{
-  "question": "Let's write one short sample paragraph so you can see it working. Give me a small topic (choose \"Other\" to type it, e.g. \"the printing press\"), or I'll pick one.",
-  "header": "Sample",
-  "options": [
-    {"label": "Pick one for me", "description": "I'll choose a general topic in your field."},
-    {"label": "I'll type a topic", "description": "Then choose Other and type it."}
-  ],
-  "multiSelect": false
-}])
-```
-
-**Turn 2.** Write 2-4 sentences on that topic, in the register of `fieldOfStudy` and in `targetLanguage`, and ask
-about them with the paragraph **inside the question text** (the choice stays visible with it):
+Choose a small general topic in `fieldOfStudy` yourself. Write 2-4 sentences on it in `targetLanguage`, in the register of that
+field, with no citations, and ask about them with the paragraph **inside the question text**:
 
 ```python
 AskUserQuestion(questions=[{
@@ -44,8 +30,7 @@ plain chat instead. Either answer completes setup.
 Re-run `setup_checks.py --json` once more, then print a short block (at most 8 lines, plain words, in
 `targetLanguage`) for the researcher's `role`. Give each command with one concrete sentence about what to do.
 List only commands whose prerequisites passed in that run, and leave out the rest instead of apologising for them.
-Always end with `/academic-writer:setup intro`. This block is the last thing printed before Step 9's question, so
-**end your turn after it** and ask Step 9 in the next turn (or fold the list into Step 9's question text).
+Always end with `/academic-writer:setup intro`. This block ends setup: no question follows it.
 
 | Role | Candidate commands | Needs |
 |---|---|---|
@@ -56,7 +41,7 @@ Always end with `/academic-writer:setup intro`. This block is the last thing pri
 **Researcher block (use this wording, translated to `targetLanguage`):**
 
 > 1. **Teach it your style:** copy 5 to 10 of your published articles (PDF or Word) into the `past-articles`
->    folder inside this project folder (open it in Finder: Cmd+Space, or right-click the folder), then type
+>    folder inside this project folder, then type
 >    `/academic-writer:setup init`. It reads them and shows you what it learned so you can correct it.
 > 2. **Write an article:** type `/academic-writer:write`; I ask one question at a time and you decide the thesis and outline. (Needs the Gemini key.)
 > 3. **Research your sources:** add them to Trove with `/academic-writer:library ingest`, then ask with `/academic-writer:write research`. (Needs Trove.)

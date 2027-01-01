@@ -45,13 +45,14 @@ Other hooks: `SubagentStart` → `subagent-start` (adds the citation-verificatio
 
 | Step | What happens | Writes |
 |---|---|---|
-| 0 Preflight | `mkdir -p past-articles .academic-helper .academic-helper/logs`; copies `thresholds.json`. If a profile exists, offers "Check my Gemini key" (jump to 5f) or a full re-check. | folders |
-| 2 Basics | `fieldOfStudy`, `targetLanguage`, `citationStyle` (`inline-parenthetical` / `chicago` / `mla` / `apa`). **Saves the profile immediately**, because `session-env` exports the key only when the profile exists. | `.academic-helper/profile.md` |
-| 3 Detection | Runs the detection lines in `references/dependencies.md` and `references/python-deps.md` in parallel; shows a found / missing table. | none |
-| 4 Tools | For each missing item: one-sentence explanation, `AskUserQuestion`, install only on "Install", re-detect. `python3 -m pip install --user python-docx lxml pdfplumber pymupdf jsonschema`; `brew install hspell` (Hebrew, macOS); `curl -fsSL https://heytrove.ai/install.sh | sh`; `npm install -g notebooklm-mcp-cli`. Python and Homebrew get per-OS steps for the researcher; sign-ins (`! trove login`, `! nlm login`) are typed by the researcher. | none |
-| 5 Gemini | Explains the key and the data flow, asks. Storage: plugin settings (`/plugin` → Installed → academic-writer → Configure → `google_api_key`, OS keychain) or a shell/user environment variable. Then restart. 5f runs `aw models check` (no network) and a `curl` to the Gemini models list with the key in the `x-goog-api-key` header (never printed, no article text). | `## Gemini` block |
+| 0 Preflight | `mkdir -p past-articles .academic-helper .academic-helper/logs`; copies `thresholds.json`. Git, Node.js and Python: one message for all that is missing (Windows: one `winget` line), then stop. An existing profile resumes at the first unfinished step, with no question. | folders |
+| 1 Known answers | `home.py show` and `home.md`; what is there is not asked again. | none |
+| 2 First form | One `AskUserQuestion` with up to four questions: `fieldOfStudy`, `targetLanguage`, `citationStyle` (`inline-parenthetical` / `chicago` / `mla` / `apa`), `role`. | none |
+| 3 Second form | `setup_checks.py --json`, then one `AskUserQuestion`: home folder, add-ons, optional tools (multi-select), Gemini. **Then saves `home.md` and the folder profile**, because `session-env` exports the key only when the profile exists. `## Setup` (`finished`, `gemini`, `signIn`, `connect`) tells the session after the restart what is pending, so it shows no form again. | `home.md`, `.academic-helper/profile.md` |
+| 4 Install | Only what the second form named: `python3 -m pip install --user python-docx lxml pdfplumber pymupdf jsonschema`; `brew install hspell` (Hebrew, a Mac with Homebrew); `curl -fsSL https://heytrove.ai/install.sh \| sh`; `npm install -g notebooklm-mcp-cli`. Sign-ins (`! trove login`, `! nlm login`) are typed by the researcher. PageIndex is only in `update-tools`. | none |
+| 5 Gemini | Storage: plugin settings (`/plugin` → Installed → academic-writer → Configure → `google_api_key`, OS keychain); a shell or user environment variable is the fallback. Storing and the one restart are one list. 5f runs `aw models check` (no network) and a `curl` to the Gemini models list with the key in the `x-goog-api-key` header (never printed, no article text). | `## Gemini` block |
 | 6 Sample | 2 to 4 sentences written by Claude in the researcher's register. | none |
-| 7–8 | Summary table; offers `/academic-writer:setup intro`, `/academic-writer:write`, `/academic-writer:setup init`. | profile |
+| 7–8 | Summary of what is new, with a fix line for what is missing; names `/academic-writer:setup intro`, `/academic-writer:write`, `/academic-writer:setup init`. | profile |
 
 Reference files: `src/skills/setup/references/{dependencies,python-deps,gemini-key,troubleshooting}.md`.
 
@@ -124,7 +125,7 @@ The auditor is the only mandatory hard gate and always runs. Nothing replaces th
 | State | Cause | Recovery |
 |---|---|---|
 | No profile | Setup never ran in this folder, or Claude Code was started elsewhere | `/academic-writer:setup` in the research folder |
-| `missing Google API key` from `aw` | No key stored, no restart since storing it, or no profile when the session started | `/academic-writer:setup` → "Check my Gemini key"; restart in the research folder |
+| `missing Google API key` from `aw` | No key stored, no restart since storing it, or no profile when the session started | restart in the research folder, then `/academic-writer:setup` (it goes to the key check) |
 | Write stops at the voice gate | `AUTHOR_VOICE.md` missing, a stub, or unreadable | `/academic-writer:setup voice` |
 | `gate.py outline-v2` exit 1 | An unapproved claim or an outline that does not match intent or evidence | Revise the outline or approvals, rerun the gate |
 | `aw draft` exit 2 | A unit failed a code gate | Redraft that unit with a feedback file (counts as a rewrite cycle) |
