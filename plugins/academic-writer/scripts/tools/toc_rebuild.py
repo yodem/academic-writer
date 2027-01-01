@@ -115,8 +115,8 @@ def classify(heading: str) -> str:
         return "lessons_index"
     if heading == "חומרי קריאה":
         return "readings_index"
-    if heading.startswith("Course · Changelog"):
-        return "changelog"
+    if heading.startswith(("Course · מועדים ומטלות", "Course · Changelog")):  # the old title until every book is changed
+        return "dates"
     if LESSON_RE.match(heading):
         return "lesson"
     if GUIDE_RE.search(heading):
@@ -241,7 +241,7 @@ def build_plan(page_count: int, existing: list[dict], get_page, hints: dict | No
         # level
         if p == 1:
             default = 1
-        elif kind in ("lessons_index", "readings_index", "changelog"):
+        elif kind in ("lessons_index", "readings_index", "dates"):
             default = 1
         elif kind == "lesson":
             default = 2
@@ -263,7 +263,7 @@ def build_plan(page_count: int, existing: list[dict], get_page, hints: dict | No
         level = max(1, min(level, prev_level + 1))
         # entries that belong under the readings index wherever they sit (a source appended after the lessons)
         grp = "readings" if kind in ("guide", "source") or (kind == "other" and state == "readings") else None
-        if p == 1 or kind in ("changelog",):
+        if p == 1 or kind == "dates":
             state = None
         elif kind in ("lessons_index", "lesson"):
             state = "lessons"

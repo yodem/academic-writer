@@ -151,7 +151,7 @@ await (async () => {
 
 ## Course-page notes for Trove
 
-For each course, write what this run found that is not a file to `REG/queue/trove-notes/<slug>-<run_id>.json`: `{"course": "<slug>", "run_id": "...", "notes": [{"kind": "announcement" | "assignment" | "event" | "link" | "zoom", "date": "YYYY-MM-DD", "title": "...", "text": "<a short summary, 300 characters at most>", "url": "<Lemida link>"}]}`. Skip a course with nothing new. The nightly's Trove step (`/academic-writer:courses trove-notes`) places these on the book's `Course · Changelog` page; the watch never writes to Trove itself.
+For each course, write what this run found that is not a file to `REG/queue/trove-notes/<slug>-<run_id>.json`: `{"course": "<slug>", "run_id": "...", "notes": [{"kind": "announcement" | "assignment" | "event" | "link" | "zoom", "date": "YYYY-MM-DD", "title": "...", "text": "<a short summary, 300 characters at most>", "url": "<Lemida link>"}]}`. Skip a course with nothing new. The nightly's `tools/dates_page.py` shows these on the book's page `Course · מועדים ומטלות` for two weeks; the watch never writes to Trove itself. Write a deadline as its chore too: the page takes its dates from the chores.
 
 ## Per course
 

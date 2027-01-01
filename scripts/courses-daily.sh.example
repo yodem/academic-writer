@@ -24,7 +24,7 @@
 # The watch (c) also reads Lemida's upcoming events (a dated chore each), marks the notifications read once every one
 # was opened, and writes course-page notes to queue/trove-notes/.
 #   d. queued lesson jobs          /academic-writer:courses lesson-notes --pending
-#   d2. claude -p trove-notes      /academic-writer:courses trove-notes   (only when queue/trove-notes/*.json exist)
+#   f2. dates_page.py --all        the page "Course · מועדים ומטלות" of every course book (no model)
 #   e. tools/toc_audit.py --all    failure -> a manual chore (the job is not failed by it)
 #   e2. calendar                   calendar-pending.py list; Chrome running -> claude -p --chrome /academic-writer:courses calendar-sync
 #                                  (Google Calendar in the signed-in Chrome, 7d/3d/1d reminders); what is still unmapped -> a manual chore
@@ -83,7 +83,6 @@ LESSON_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*)
 
 EXTRACT_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove items:*),Bash(TROVE_WRITER=course-pages trove items:*),Bash(TROVE_WRITER=source-copy trove items:*),Bash(trove ms show:*),Bash(trove auth whoami:*),Bash(pdftoppm:*),Bash(aw:*),Bash(tesseract:*),Bash($HOME/.academic-writer/bin/book-lock.sh:*),Bash(mkdir:*),Bash(mv:*),Bash(ls:*),Bash(cat:*),Bash(date:*)"
 CAL_TOOLS="mcp__claude-in-chrome__*,Read,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(date:*)"
-NOTES_TOOLS="Read,Write,Edit,Glob,Grep,Bash(python3:*),Bash(/usr/bin/python3:*),Bash(trove items:*),Bash(TROVE_WRITER=course-pages trove items:*),Bash(trove auth whoami:*),Bash($HOME/.academic-writer/bin/book-lock.sh:*),Bash(mkdir:*),Bash(mv:*),Bash(ls:*),Bash(cat:*),Bash(date:*)"
 
 # Tokens (2026-11-04): each claude -p call runs with --output-format json and a --max-budget-usd cap; job-tokens records the
 # usage it reports in ~/.claude/analytics/job-tokens.jsonl and jt_finish prints the text result into the log as before.
@@ -91,7 +90,6 @@ JT_BIN="${JOB_TOKENS_BIN:-$HOME/.local/bin/job-tokens}"
 WATCH_BUDGET="${COURSES_WATCH_BUDGET:-6.5}"
 LESSON_BUDGET="${COURSES_LESSON_BUDGET:-6.5}"
 EXTRACT_BUDGET="${COURSES_EXTRACT_BUDGET:-6.5}"
-NOTES_BUDGET="${COURSES_NOTES_BUDGET:-3}"
 CAL_BUDGET="${COURSES_CAL_BUDGET:-3}"
 jt_finish() { # RAW_FILE: record usage, print the text result (non-JSON output is printed unchanged), remove the file. Never fails.
   if [ -x "$JT_BIN" ] && "$JT_BIN" from-claude-json "$1" --job academic-courses-daily --result-out "$1.txt" >/dev/null 2>&1; then
@@ -491,6 +489,17 @@ run_publish() {
     step digest "$PY" "$COURSES" chores digest
     rec_rc local-writes $?
   fi
+  # f2. the page "Course · מועדים ומטלות" of every course book, built by code from the chores and the watch's notes. It stands after the
+  # interim result, because the page says when the dates were not read to the end
+  if ! dry_plan "$PY $REPO/tools/dates_page.py --all --apply"; then
+    OUT=$("$PY" "$REPO/tools/dates_page.py" --all --apply 2>&1)
+    rc=$?
+    printf '%s\n' "$OUT"
+    release_own_locks
+    echo "-- dates-page exit=$rc $(stamp)"
+    [ "$rc" -ne 0 ] && rec extras failed "$(cause_of "$OUT")"
+  fi
+
 
   # g. copy to the server; success needs the server to hand the same digest back
   if ! dry_plan "$SYNC"; then
@@ -569,28 +578,6 @@ run_extras() {
       OUT=$(jt_finish "$JT_RAW")
       printf '%s\n' "$OUT"
       echo "-- lesson-notes exit=$rc $(stamp)"
-      [ "$rc" -ne 0 ] && rec extras failed "$(cause_of "$OUT")"
-    fi
-  fi
-
-  # d2. course-page notes the watch wrote (announcements, assignments, events, links) -> the Trove course page
-  shopt -s nullglob
-  NOTES=("$TERM_DIR"/queue/trove-notes/*.json)
-  shopt -u nullglob
-  if [ ${#NOTES[@]} -eq 0 ]; then
-    echo "no trove notes"
-  else
-    echo "trove notes: ${#NOTES[@]}"
-    if ! dry_plan "printf '%s' '/academic-writer:courses trove-notes' | claude -p --model sonnet --plugin-dir $REPO/plugins/academic-writer --allowedTools \"$NOTES_TOOLS\""; then
-      JT_RAW="$(mktemp "${TMPDIR:-/tmp}/courses-claude.XXXXXX")"
-      printf '%s' "/academic-writer:courses trove-notes" | claude -p --model sonnet \
-        --output-format json --max-budget-usd "$NOTES_BUDGET" \
-        --plugin-dir "$REPO/plugins/academic-writer" --allowedTools "$NOTES_TOOLS" --disallowedTools "Agent,Task" >"$JT_RAW"
-      rc=$?
-      OUT=$(jt_finish "$JT_RAW")
-      printf '%s\n' "$OUT"
-      release_own_locks
-      echo "-- trove-notes exit=$rc $(stamp)"
       [ "$rc" -ne 0 ] && rec extras failed "$(cause_of "$OUT")"
     fi
   fi
